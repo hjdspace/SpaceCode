@@ -68,7 +68,7 @@ git log <latest-tag>..HEAD --pretty=format:"%h %s"
 
 ### 步骤 3：更新 package.json 版本号
 
-将 `package.json` 中的 `version` 字段更新为新版本号。
+将 `package.json` 中的 `version` 字段更新为新版本号。然后执行npm install，同步package-lock.json
 
 ### 步骤 3.5：生成 release-notes
 
