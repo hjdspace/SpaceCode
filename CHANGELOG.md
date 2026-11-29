@@ -1,3 +1,27 @@
+## [0.9.3](https://github.com/hjdspace/SpaceCode/compare/v0.9.2...v0.9.3) (2026-11-29)
+
+### Features
+
+- **chat:** 重试提示透出上游超时并保持到真实输出
+- **chat:** 推理与工具调用合并为步骤组并新增通知置顶逻辑
+- **explorer:** 添加删除失败时的永久删除兜底逻辑
+- 添加最大输出 token 配置与端点探测缓存支持
+
+### Bug Fixes
+
+- **chat:** 立即发送改为安全点打断，修复补充消息被丢弃
+- **superAgent:** 上下文行颜色改走主题变量，修复 CI 静态核验
+
+### Refactor
+
+- **chat:** 简化推理卡片组件，移除 inline 变体逻辑
+- 重构界面布局，统一壳层样式与面板结构
+
+### Build
+
+- 配置 vite 预构建 vue-flow 相关依赖
+- CSS 预算上调至 1.42MB
+
 ## [0.9.2](https://github.com/hjdspace/SpaceCode/compare/v0.9.1...v0.9.2) (2026-11-25)
 
 ### Features
