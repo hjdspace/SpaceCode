@@ -44,6 +44,11 @@ export default defineConfig({
   },
   // Vite 8: esbuildOptions 已废弃，使用 rolldownOptions.transform.define
   optimizeDeps: {
+    // 编排画布是懒加载模块（ChatPanel 的 defineAsyncComponent），其中的 @vue-flow/*
+    // 不会出现在启动扫描的依赖图里。若不显式声明，首次打开编排时 Vite 才会发现这些
+    // 包并现场重新预构建，此时浏览器已发出的旧 deps 请求会得到 504 Outdated Optimize Dep，
+    // 动态 import 失败 → 页面空白。显式 include 让它们在 dev server 启动时就预构建。
+    include: ['@vue-flow/core', '@vue-flow/minimap', '@vue-flow/background'],
     rolldownOptions: {
       transform: {
         define: {
