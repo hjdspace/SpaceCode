@@ -1215,6 +1215,17 @@ export function useTurnStore(injectedApi?: any) {
         : undefined
       if (!msg) return
       const isRateLimit = /429|rate.?limit/i.test(errorText)
+      // 无 HTTP 状态的连接类失败（超时 / 上游无响应）在引擎里叫 unknown；
+      // api_retry 契约明确 error_status=null 即「没有响应」。这类错误不能
+      // 归成服务器错误，否则 UI 只会显示一句错误的「服务器暂时不可用」。
+      const isUpstreamTimeout = !isRateLimit && (/timed?\s*out|timeout|超时/i.test(errorText) || errorText === 'unknown' || errorText === '')
+      const errorCategory = isRateLimit
+        ? ErrorCategory.RATE_LIMIT
+        : isUpstreamTimeout
+          ? ErrorCategory.TIMEOUT
+          : ErrorCategory.SERVER_ERROR
+      // 'unknown' 是引擎的分类占位符，不是可读摘要；别把它渲染给用户。
+      const displayError = errorText === 'unknown' ? '' : errorText
       if (/^\s*API Error:/i.test(msg.content)) {
         msg.content = ''
       }
@@ -1223,10 +1234,10 @@ export function useTurnStore(injectedApi?: any) {
         retryState: {
           attempt,
           maxRetries,
-          errorCategory: isRateLimit ? ErrorCategory.RATE_LIMIT : ErrorCategory.SERVER_ERROR,
-          errorTitle: isRateLimit ? '请求过于频繁' : '服务器暂时不可用',
-          errorMessage: errorText,
-          errorCode: errorText.match(/\b([45]\d{2})\b/)?.[1],
+          errorCategory,
+          errorTitle: isRateLimit ? '请求过于频繁' : isUpstreamTimeout ? '上游超时' : '服务器暂时不可用',
+          errorMessage: displayError,
+          errorCode: displayError.match(/\b([45]\d{2})\b/)?.[1],
           delayMs: retryInMs,
           startedAt: Date.now(),
           aborted: false,

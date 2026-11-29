@@ -367,15 +367,25 @@
         </div>
       </template>
 
-      <!-- Engine 内部重试中提示：429/529 等错误时 engine 自动重试 -->
-      <div v-if="engineRetryState && engineRetrySeconds > 0" class="timeline-engine-retry">
-        <div class="engine-retry-card">
+      <!-- Engine 内部重试中提示：429/529/上游超时等错误时 engine 自动重试。
+           retryState 会一直保留到真实 assistant 输出到达，因此这里不再只在退避
+           倒计时内显示 —— 长请求重试一次要等数分钟，倒计时归零后如果退回通用
+           「回复中」，用户仍然无法得知引擎正在重试第几次。 -->
+      <div v-if="engineRetryState" class="timeline-engine-retry">
+        <div class="engine-retry-card" data-testid="engine-retry">
           <AlertTriangle :size="14" class="engine-retry-icon" />
           <div class="engine-retry-body">
-            <span class="engine-retry-title">{{ engineRetryState.errorTitle }}</span>
+            <span class="engine-retry-title">{{ engineRetryTitle }}</span>
             <span class="engine-retry-detail">
-              {{ t('errors.retryCountdown', { attempt: engineRetryState.attempt, max: engineRetryState.maxRetries, seconds: engineRetrySeconds }) }}
+              {{ engineRetrySeconds > 0
+                ? t('errors.retryCountdown', { attempt: engineRetryState.attempt, max: engineRetryState.maxRetries, seconds: engineRetrySeconds })
+                : t('errors.retrying', { attempt: engineRetryState.attempt, max: engineRetryState.maxRetries }) }}
             </span>
+            <span
+              v-if="engineRetryState.errorMessage"
+              class="engine-retry-error"
+              :title="engineRetryState.errorMessage"
+            >{{ engineRetryState.errorMessage }}</span>
           </div>
           <Loader2 :size="12" class="spin-icon engine-retry-spinner" />
         </div>
@@ -401,6 +411,7 @@
 
 <script setup lang="ts">
 import type { Message, ToolCall, ReasoningBlock } from '@/types'
+import { ErrorCategory } from '@/types'
 import type { Component } from 'vue'
 import { computed, markRaw, onMounted, onUnmounted, reactive, watch, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -880,8 +891,8 @@ const overallStatus = computed(() => {
 // 几乎看不出在动，一条跑两分钟的命令会让整条时间线静止，被读成任务已经结束。
 const showActivityIndicator = computed(() => {
   if (!props.loading) return false
-  // 重试倒计时卡自带剩余秒数，自己会说话；倒计时归零后回到轮询提示
-  if (engineRetryState.value && engineRetrySeconds.value > 0) return false
+  // 重试卡本身就是当前状态（倒计时归零后仍在重试），不要退回通用轮询行
+  if (engineRetryState.value) return false
   // 无任何可见内容时属于「等待首个 token」，由 MessageList 的占位行负责
   if (!hasVisibleContent.value) return false
   // 卡在用户裁决上时不能说「进行中」—— 权限卡 / 扩展对话框才是此刻的承重 UI
@@ -932,6 +943,22 @@ const engineRetryState = computed(() => {
 const engineRetrySeconds = computed(() => {
   if (!engineRetryState.value) return 0
   return Math.max(0, Math.ceil((engineRetryState.value.startedAt + engineRetryState.value.delayMs - now.value) / 1000))
+})
+
+// 标题走 i18n；store 侧的 errorTitle 是中文兜底，不能直接渲染（会漏翻英文）。
+// 无 HTTP 状态的连接类失败（如 `Request timed out`）在引擎里报成 unknown，
+// 由 store 归一为 TIMEOUT，这里显示「上游超时」。
+const ENGINE_RETRY_TITLE_KEY: Partial<Record<ErrorCategory, string>> = {
+  [ErrorCategory.RATE_LIMIT]: 'errors.rateLimit',
+  [ErrorCategory.TIMEOUT]: 'errors.upstreamTimeout',
+  [ErrorCategory.NETWORK_ERROR]: 'errors.networkError',
+  [ErrorCategory.AUTH_ERROR]: 'errors.authError',
+}
+
+const engineRetryTitle = computed(() => {
+  const state = engineRetryState.value
+  if (!state) return ''
+  return t(ENGINE_RETRY_TITLE_KEY[state.errorCategory] ?? 'errors.serverError')
 })
 
 // ========== 优化3: 使用更轻量的监听替代deep watch ==========
@@ -1328,6 +1355,14 @@ function formatOutput(output: string): string {
 .engine-retry-detail {
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.engine-retry-error {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .engine-retry-spinner {

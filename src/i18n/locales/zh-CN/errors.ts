@@ -31,6 +31,8 @@ export default {
   technicalDetail: '技术详情',
   apiErrorPrefix: 'API 错误',
   reconnecting: '正在重连（{attempt}/{max}）',
+  retrying: '正在重试（{attempt}/{max}）',
+  upstreamTimeout: '上游超时',
   retryCountdown: '正在重试（{attempt}/{max}），{seconds} 秒后再次尝试',
   cancelRetry: '取消重试',
   timeoutError: '超时',

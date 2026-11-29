@@ -31,6 +31,8 @@ export default {
   technicalDetail: 'Technical Details',
   apiErrorPrefix: 'API Error',
   reconnecting: 'Reconnecting ({attempt}/{max})',
+  retrying: 'Retrying ({attempt}/{max})',
+  upstreamTimeout: 'Upstream timeout',
   retryCountdown: 'Retrying ({attempt}/{max}); trying again in {seconds}s',
   cancelRetry: 'Cancel Retry',
   timeoutError: 'Timeout',

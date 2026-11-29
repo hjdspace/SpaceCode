@@ -101,6 +101,47 @@ describe('Turn engine retry lifecycle', () => {
 
   // 引擎（Pi）自己也在为 429 退避重试。应用侧自动重试不等它确认停止就重发，
   // 那条 prompt 会撞上仍在 streaming 的 run 被引擎整条丢掉 —— 用户看到「发了没反应」。
+  it('上游超时（无 HTTP 状态、error=unknown）归一为 TIMEOUT，真实输出到达后清除', async () => {
+    const fake = makeFakeApi()
+    const { useTurnStore } = await import('../turn')
+    const turn = useTurnStore(fake as any)
+    const sessionStore = useChatSessionStore()
+    const sessionId = 'sess-engine-retry-timeout'
+    sessionStore.createSession('Test', undefined, sessionId)
+
+    ;(turn as any).beginTurn(sessionId, { isAutonomous: false })
+    fake._handlers.onSystem?.({
+      sessionId,
+      data: {
+        subtype: 'api_retry',
+        attempt: 2,
+        max_retries: 9,
+        retry_delay_ms: 563,
+        error_status: null,
+        error: 'unknown',
+      },
+    })
+
+    const session = sessionStore.sessions.find(s => s.id === sessionId)!
+    const assistant = session.messages[session.messages.length - 1]
+    expect(assistant.metadata?.retryState).toMatchObject({
+      attempt: 2,
+      maxRetries: 9,
+      delayMs: 563,
+      errorCategory: ErrorCategory.TIMEOUT,
+      errorMessage: '',
+    })
+
+    // 重试成功 → 真实 assistant 输出到达 → 提示清除
+    fake._handlers.onAssistant?.({
+      sessionId,
+      data: { message: { content: [{ type: 'text', text: 'recovered' }] } },
+    })
+
+    expect(assistant.metadata?.retryState).toBeUndefined()
+    await vi.runAllTimersAsync()
+  })
+
   it('auto-retry 重发前先等引擎确认停止', async () => {
     const fake = makeFakeApi()
     const order: string[] = []

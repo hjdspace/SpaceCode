@@ -167,4 +167,56 @@ describe('AgentTimeline 常驻活动指示行', () => {
     expect(wrapper.find('.timeline-engine-retry').exists()).toBe(true)
     expect(wrapper.find('.timeline-waiting').exists()).toBe(false)
   })
+
+  // 长请求重试一轮要等数分钟，倒计时归零时请求仍在飞；这时如果退回通用
+  // 「回复中」，用户仍然看不到「重试第几次」。卡片必须保留到真实输出到达。
+  it('退避倒计时结束后仍在重试：卡片保留并显示 attempt/max', () => {
+    const msg = bashRunning()
+    msg.metadata = {
+      retryState: {
+        attempt: 2,
+        maxRetries: 9,
+        errorCategory: ErrorCategory.TIMEOUT,
+        errorTitle: '上游超时',
+        errorMessage: '',
+        delayMs: 500,
+        startedAt: Date.now() - 10_000,
+        aborted: false,
+      },
+    }
+
+    const wrapper = mountTimeline([msg])
+
+    expect(wrapper.find('.timeline-engine-retry').exists()).toBe(true)
+    expect(wrapper.find('.engine-retry-detail').text()).toContain('正在重试（2/9）')
+    expect(wrapper.find('.timeline-waiting').exists()).toBe(false)
+  })
+
+  it('上游超时重试：标题走 i18n 并附最近一次错误摘要', () => {
+    const msg = bashRunning()
+    msg.metadata = {
+      retryState: {
+        attempt: 1,
+        maxRetries: 9,
+        errorCategory: ErrorCategory.TIMEOUT,
+        errorTitle: '上游超时',
+        errorMessage: 'Request timed out',
+        delayMs: 0,
+        startedAt: Date.now(),
+        aborted: false,
+      },
+    }
+
+    const wrapper = mountTimeline([msg])
+
+    expect(wrapper.find('.engine-retry-title').text()).toBe('上游超时')
+    expect(wrapper.find('.engine-retry-error').text()).toBe('Request timed out')
+  })
+
+  it('真实 assistant 输出到达（retryState 已清除）：重试卡消失', () => {
+    const msg = bashRunning()
+    const wrapper = mountTimeline([msg])
+
+    expect(wrapper.find('.timeline-engine-retry').exists()).toBe(false)
+  })
 })
