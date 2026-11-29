@@ -1789,23 +1789,11 @@ async function handleRestoreHistorySession(session: any) {
   height: 52px;
   flex-shrink: 0;
   padding: 0 24px;
-  background: var(--surface-glass);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border-bottom: 1px solid var(--surface-border);
+  // 头部融入中央面板：无底色、无分隔线，整块面板读起来是一个整体
+  background: transparent;
   @include flex-between;
   position: relative;
-  
-  &::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 1px;
-    background: var(--surface-border);
-  }
-  
+
   .header-left {
     display: flex;
     align-items: center;

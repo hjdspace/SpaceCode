@@ -383,8 +383,8 @@ onBeforeUnmount(() => {
 <style lang="scss" scoped>
 .titlebar {
   height: 44px;
-  background: var(--bg-primary);
-  border-bottom: 1px solid var(--surface-border);
+  // 与侧边栏同用画布底色，不再画分隔线，两者合成顶部一个整体色块
+  background: transparent;
   display: flex;
   align-items: center;
   padding: 0 12px;

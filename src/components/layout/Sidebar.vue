@@ -1099,10 +1099,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: row;
   height: 100%;
-  background: var(--surface-glass);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border-right: 1px solid var(--surface-border);
+  // 透明以露出 app-container 的画布色，与 TitleBar 连成一个整体色块
+  background: transparent;
   transition: width var(--transition-normal);
   overflow: hidden;
   position: relative;
@@ -1126,7 +1124,7 @@ onUnmounted(() => {
   padding: 12px 6px;
   gap: 4px;
   border-right: 1px solid var(--surface-border);
-  background: var(--surface-glass);
+  background: transparent;
   flex-shrink: 0;
 
   // macOS: extra top padding to avoid traffic lights overlap
@@ -1250,7 +1248,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--surface-glass);
+  background: transparent;
   transition: opacity var(--transition-normal);
   min-width: 300px;
   max-width: 380px;

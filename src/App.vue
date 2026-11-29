@@ -509,7 +509,7 @@ onUnmounted(() => {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--bg-primary);
+  background: var(--shell-canvas);
   color: var(--text-primary);
   position: relative;
   overflow: hidden;
@@ -521,12 +521,21 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+/*
+ * 中央区是一整块浮在画布上的圆角面板：侧边栏与 TitleBar 共用画布底色，
+ * 中间内容（含聊天头部与输入区）全部收进这张面板内，不再有分隔线。
+ */
 .center-panel {
   flex: 1;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
+  margin: 8px;
+  background: var(--shell-panel);
+  border: 1px solid var(--shell-panel-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shell-panel-shadow);
 }
 
 .info-panel-fullscreen {

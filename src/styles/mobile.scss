@@ -35,6 +35,8 @@ body.h5-mode {
     width: 280px !important;
     max-width: 80vw !important;
     z-index: 200 !important;
+    // 覆盖层需要实心背景（桌面端这里是透明的画布色）
+    background: var(--bg-primary) !important;
     transform: translateX(-100%);
     transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
     box-shadow: 2px 0 12px rgba(0, 0, 0, 0.3);
@@ -80,6 +82,12 @@ body.h5-mode {
   .center-panel {
     width: 100% !important;
     flex: 1 !important;
+    // 手机端满宽铺满，不套桌面端的圆角面板
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: var(--bg-primary) !important;
   }
 
   .center-content {

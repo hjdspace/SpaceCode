@@ -1730,11 +1730,11 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 
 .chat-input-container {
   padding: 16px 20px 20px;
-  background: var(--bg-primary);
+  // 输入区不再是独立色带，跟随面板底色，由输入框自身的描边承担层次
+  background: transparent;
   flex-shrink: 0;
   flex-grow: 0;
   position: relative;
-  border-top: 1px solid var(--surface-border);
   container-type: inline-size;
 }
 

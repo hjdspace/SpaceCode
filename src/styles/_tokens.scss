@@ -70,6 +70,12 @@
   --surface-card: #ecedf2;
   --surface-strong: #e3e5ec;
 
+  /* App Shell — 侧边栏 / TitleBar 同色的画布，中央聊天区是一张浮起的圆角面板 */
+  --shell-canvas: #f3f8f9;
+  --shell-panel: #ffffff;
+  --shell-panel-border: rgba(24, 25, 31, 0.07);
+  --shell-panel-shadow: 0 1px 3px rgba(24, 25, 31, 0.05), 0 10px 28px rgba(24, 25, 31, 0.04);
+
   --surface-glass: rgba(24, 25, 31, 0.02);
   --surface-glass-hover: rgba(24, 25, 31, 0.04);
   --surface-glass-active: rgba(24, 25, 31, 0.06);
@@ -182,6 +188,12 @@
   --surface-soft: #f5f0e8;
   --surface-card: #efe9de;
   --surface-strong: #e8e0d2;
+
+  /* App Shell — 暖色画布 + 奶油面板 */
+  --shell-canvas: #f1ebe1;
+  --shell-panel: #faf9f5;
+  --shell-panel-border: rgba(20, 20, 19, 0.08);
+  --shell-panel-shadow: 0 1px 2px rgba(20, 20, 19, 0.04), 0 10px 28px rgba(20, 20, 19, 0.03);
 
   /* Surface System - Color-block first, minimal transparency */
   --surface-glass: rgba(20, 20, 19, 0.015);
@@ -304,6 +316,12 @@
   --surface-card: #1c1b1a;
   --surface-strong: #1f1e1b;
 
+  /* App Shell — 深色画布 + 略亮的整块面板 */
+  --shell-canvas: #131210;
+  --shell-panel: #1d1c1a;
+  --shell-panel-border: rgba(250, 249, 245, 0.07);
+  --shell-panel-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 12px 32px rgba(0, 0, 0, 0.24);
+
   /* Surface System - Warm transparency on dark */
   --surface-glass: rgba(250, 249, 245, 0.025);
   --surface-glass-hover: rgba(250, 249, 245, 0.04);
@@ -425,6 +443,12 @@
   --surface-soft: #121212;
   --surface-card: #141414;
   --surface-strong: #1a1a1a;
+
+  /* App Shell — 纯黑画布 + 提亮的面板 */
+  --shell-canvas: #0a0a0a;
+  --shell-panel: #161616;
+  --shell-panel-border: rgba(255, 255, 255, 0.07);
+  --shell-panel-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.3);
 
   --surface-glass: rgba(255, 255, 255, 0.03);
   --surface-glass-hover: rgba(255, 255, 255, 0.05);
