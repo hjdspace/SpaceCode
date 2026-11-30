@@ -93,7 +93,7 @@ refactor(turn): 拆分 turn god object 为三个深模块
 
 ### 4. 测试
 
-- 修改代码后运行：`npm run test:changed`（只跑受改动影响的测试；Electron 主进程与渲染层共用同一个 Vitest runner，`vitest.config.ts` 的 include 覆盖 `tests/`、`src/`、`electron/`）
+- 修改代码后运行：`npm run test:changed`（只跑受改动影响的测试；Electron 主进程与渲染层共用同一个 Vitest runner，`vitest.config.mts` 的 include 覆盖 `tests/`、`src/`、`electron/`）
 - 需要全量回归时运行：`npm run test`
 - 修改构建相关后运行：`npm run build` 确保类型检查通过
 

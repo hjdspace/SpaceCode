@@ -7,7 +7,7 @@
  * 真实渲染归手工验收。
  *
  * 冷启动要 transform ~2000 个模块，超时放宽到 4 分钟（vitest 需要把 @opentiny 交给 Vite
- * 处理，配置见 vitest.config.ts 的 server.deps.inline）。
+ * 处理，配置见 vitest.config.mts 的 server.deps.inline）。
  */
 import { describe, it, expect } from 'vitest'
 import { miniMaterials } from '@opentiny/genui-sdk-materials-vue-opentiny-vue/materials'

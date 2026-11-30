@@ -99,7 +99,7 @@ jobs:
         run: npm ci
 
       - name: Run tests with coverage ratchet
-        # Coverage scope, reporters and thresholds live in vitest.config.ts.
+        # Coverage scope, reporters and thresholds live in vitest.config.mts.
         run: npm run test:coverage
 
       # Vitest writes no report when a suite fails (coverage.reportOnFailure is

@@ -29,7 +29,7 @@
 
 ## Testing
 
-单一 runner: **Vitest** (`npm run test`). 权威划分见 `vitest.config.ts` 的 `include`:
+单一 runner: **Vitest** (`npm run test`). 权威划分见 `vitest.config.mts` 的 `include`:
 
 - `tests/**/*.test.ts` — 单元与集成测试
 - `src/**/*.test.ts` — 与源码同处的单元测试
@@ -41,7 +41,7 @@
 
 **规则**: 测试文件必须 import 它被测的模块。若某模块在测试里 import 不进来, 就修那个缝 (注入依赖、把模块级读取挪到 getter 之后), 不要把手抄的实现放进测试里 —— 那种测试对模块是否可用零敏感。详见 `docs/adr/0011-tests-must-cross-the-seam.md`。
 
-覆盖率: `npm run test:coverage` (scope 与分路径阈值均在 `vitest.config.ts`). 阈值是棘轮 —— 只允许上调, 且必须与补测同一批提交; 想下调需在 PR 里说明理由. 语句率会被 mount-only 的测试刷高, 看分支/函数率判断覆盖是否真实。
+覆盖率: `npm run test:coverage` (scope 与分路径阈值均在 `vitest.config.mts`). 阈值是棘轮 —— 只允许上调, 且必须与补测同一批提交; 想下调需在 PR 里说明理由. 语句率会被 mount-only 的测试刷高, 看分支/函数率判断覆盖是否真实。
 
 CI: `.github/workflows/test.yml` 在 PR 与 push 到 `main` 时运行 `npm run test:coverage` 并上传 `coverage/` 报告。
 
@@ -86,7 +86,7 @@ npm run build         # vue-tsc --noEmit + vite build (已含类型检查)
 **默认只跑 `test:changed`** —— 无论改动大小, 包括收尾时, 都不要求跑全量 `npm run test`。全量仅在以下情况运行:
 
 - 用户明确要求全量测试
-- 改动命中 forceRerunTriggers (`vitest.config.ts`、`package.json` 依赖变更) —— 此时 `test:changed` 自身会升级为全量, 无需额外操作
+- 改动命中 forceRerunTriggers (`vitest.config.mts`、`package.json` 依赖变更) —— 此时 `test:changed` 自身会升级为全量, 无需额外操作
 - `test:changed` 显示 0 个受影响测试, 且改动疑似通过动态 import / 运行时路径影响其他模块
 
 提交前的全量兜底交给 CI (`.github/workflows/test.yml` 会跑 `test:coverage`), 本地不重复跑。
