@@ -1,0 +1,120 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { defineComponent, nextTick } from 'vue'
+import { mount, config } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { createPinia, setActivePinia } from 'pinia'
+import MessageList from '../MessageList.vue'
+import type { Message } from '@/types'
+import zhCN from '@/i18n/locales/zh-CN'
+import enUS from '@/i18n/locales/en-US'
+
+const i18n = createI18n({
+  legacy: false,
+  locale: 'zh-CN',
+  fallbackLocale: 'en-US',
+  messages: { 'zh-CN': zhCN, 'en-US': enUS },
+})
+const rootPinia = createPinia()
+config.global.plugins = [i18n, rootPinia]
+
+const AgentTimelineStub = defineComponent({
+  name: 'AgentTimeline',
+  props: {
+    messages: { type: Array, required: true },
+    loading: Boolean,
+  },
+  template: '<div class="agent-timeline-stub" />',
+})
+
+const STUBS = {
+  AgentTimeline: AgentTimelineStub,
+  MessageItem: true,
+  DesignBlocks: true,
+  CurrentTurnChangeCard: true,
+  ArtifactSummaryCard: true,
+  ConversationMinimap: true,
+  LoadingState: true,
+}
+
+function assistant(id: string): Message {
+  return {
+    id,
+    role: 'assistant',
+    content: id,
+    timestamp: 1,
+    timelineEvents: [{ id: `${id}-text`, type: 'text', timestamp: 1, status: 'completed', content: id }],
+  }
+}
+
+function user(id: string): Message {
+  return { id, role: 'user', content: id, timestamp: 2 }
+}
+
+async function flushRaf() {
+  // scrollToBottom 在 rAF 里执行滚动、再下一帧清除 isProgrammaticScrolling 标志
+  await new Promise(resolve => requestAnimationFrame(resolve))
+  await new Promise(resolve => requestAnimationFrame(resolve))
+}
+
+async function mountList(messages: Message[], sessionId: string) {
+  const wrapper = mount(MessageList, {
+    props: { messages, loading: false, sessionId },
+    global: { stubs: STUBS },
+  })
+  const el = wrapper.find('.message-list').element as HTMLElement
+  const scrollTo = vi.fn()
+  el.scrollTo = scrollTo
+  // jsdom 没有布局：手动给出距底 400px 的滚动 metrics
+  Object.defineProperty(el, 'scrollHeight', { value: 1000, configurable: true })
+  Object.defineProperty(el, 'clientHeight', { value: 500, configurable: true })
+  Object.defineProperty(el, 'scrollTop', { value: 100, configurable: true })
+  // 消耗掉 onMounted 的 scrollToBottom rAF，避免污染后续断言
+  await flushRaf()
+  scrollTo.mockClear()
+  return { wrapper, el, scrollTo }
+}
+
+describe('MessageList 自动滚动', () => {
+  beforeEach(() => {
+    setActivePinia(rootPinia)
+    // jsdom 没实现 Element.scrollTo
+    ;(HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = vi.fn()
+  })
+
+  it('回合结束后自动滚动被关掉时，发送新消息强制回底；流式期间向上滚动仍可打断', async () => {
+    const { wrapper, el, scrollTo } = await mountList([user('u1'), assistant('m1')], 'sid-a')
+
+    // 模拟回合结束时视口被推离底部（工具组折叠/卡片追加）→ 自动滚动被关闭
+    el.dispatchEvent(new Event('scroll'))
+    await nextTick()
+
+    // 关闭状态下追加 assistant 流式内容不应滚动 —— 用户在回溯历史，打断机制生效
+    await wrapper.setProps({ messages: [user('u1'), assistant('m1'), assistant('m2')] })
+    await flushRaf()
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    // 用户发送新消息 → 强制恢复自动滚动并回底
+    await wrapper.setProps({
+      messages: [user('u1'), assistant('m1'), assistant('m2'), user('u2')],
+    })
+    await flushRaf()
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'auto' })
+  })
+
+  it('切换会话时末尾即使出现 user 消息也不强制回底（滚动位置由恢复逻辑负责）', async () => {
+    const { wrapper, el, scrollTo } = await mountList([user('u1'), assistant('m1')], 'sid-a')
+
+    // 自动滚动处于关闭状态，切换到末尾恰好是等待回复 user 消息的另一会话
+    el.dispatchEvent(new Event('scroll'))
+    await nextTick()
+
+    await wrapper.setProps({
+      messages: [user('x1'), assistant('x2'), user('x3')],
+      sessionId: 'sid-b',
+    })
+    await flushRaf()
+
+    // 会话切换路径不应触发「新消息强制回底」
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+})

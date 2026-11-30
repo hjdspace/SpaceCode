@@ -569,6 +569,25 @@ watch(streamScrollSignal, () => {
   }
 }, { flush: 'post' })
 
+// 末尾出现新的 user 消息 = 用户主动发起（或重发）了一轮对话。
+// 上一轮结束时工具组折叠、turn/产物卡片延迟渲染都会让视口离底超过阈值，
+// shouldAutoScrollRef 可能已被关掉；但发消息意味着要看最新内容，此时强制
+// 恢复自动滚动并回底。流式期间向上滚动回溯历史不受影响 —— 那不会在末尾
+// 追加新的 user 消息，打断机制仍然生效。会话切换不触发，避免覆盖滚动位置恢复。
+const lastUserMessageId = computed(() => {
+  const last = props.messages[props.messages.length - 1]
+  return last && last.role === 'user' ? last.id : null
+})
+
+watch(
+  [lastUserMessageId, () => props.sessionId ?? sessionStore.currentSessionId],
+  ([userId, sessionId], [prevUserId, prevSessionId]) => {
+    if (!userId || userId === prevUserId || sessionId !== prevSessionId) return
+    shouldAutoScrollRef.value = true
+    scrollToBottom()
+  },
+)
+
 // 会话切换时恢复滚动位置
 watch(() => sessionStore.currentSessionId, (newSessionId, oldSessionId) => {
   if (!listRef.value || !newSessionId) return
