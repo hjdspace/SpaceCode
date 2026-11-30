@@ -89,6 +89,7 @@
 
               <!-- Hero 展示时隐藏 MessageList，避免其空状态提示与 Hero 同时渲染、平分高度 -->
               <MessageList
+                ref="messageListRef"
                 v-show="readonly || !showWelcomeHero"
                 :messages="paneMessages"
                 :loading="paneIsLoading"
@@ -150,6 +151,8 @@
             :show-open-project-action="showNoProjectWelcome"
             :session-id="paneSessionId || undefined"
             :compact="compact"
+            :show-scroll-to-latest="showScrollToLatest"
+            @scroll-to-latest="handleScrollToLatest"
           />
           <ToastNotification v-if="!compact && !readonly" />
 
@@ -517,6 +520,15 @@ const CHAT_MAIN_MIN_RESERVED_WIDTH = 640
 const CHAT_MAIN_RESERVE_THRESHOLD = CHAT_MAIN_MIN_RESERVED_WIDTH + ENV_PANEL_SHOULDER // 964px
 const chatMainRef = ref<HTMLElement | null>(null)
 const chatMainReservesEnvPanel = ref(false)
+
+// 「回到最新消息」悬浮按钮：滚动状态归 MessageList 管，这里只做转发。
+const messageListRef = ref<{ isAtLatest: boolean; scrollToLatest: () => void } | null>(null)
+const showScrollToLatest = computed(
+  () => !props.readonly && messageListRef.value !== null && !messageListRef.value.isAtLatest,
+)
+function handleScrollToLatest() {
+  messageListRef.value?.scrollToLatest()
+}
 
 // React to chat-main mounting/unmounting (e.g. terminal tab ↔ chat tab) and
 // to its width changing (window resize, sidebar toggle, right detail panel

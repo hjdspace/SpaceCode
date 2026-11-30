@@ -49,12 +49,26 @@
     />
 
     <div class="input-wrapper" :class="{ 'has-content': hasContent, 'is-sending': isSending, 'is-optimizing': isOptimizing, 'is-voice-active': voiceActive }">
-      <!-- 悬浮任务/改动状态栏 -->
-      <ComposerStatusBar
-        v-if="!compact || showStatusBar"
-        :session-id="sessionId"
-        :open-task-panel="!compact"
-      />
+      <!-- 输入框上方悬浮行：任务/改动胶囊 + 回到最新消息按钮 -->
+      <div v-if="(!compact || showStatusBar) || showScrollToLatest" class="composer-float-row">
+        <!-- 悬浮任务/改动状态栏 -->
+        <ComposerStatusBar
+          v-if="!compact || showStatusBar"
+          :session-id="sessionId"
+          :open-task-panel="!compact"
+        />
+        <button
+          v-if="showScrollToLatest"
+          type="button"
+          class="scroll-to-latest-btn"
+          :title="t('chat.scrollToBottom')"
+          :aria-label="t('chat.scrollToBottom')"
+          @click="emit('scroll-to-latest')"
+          @mousedown.middle.prevent="emit('scroll-to-latest')"
+        >
+          <ArrowDown :size="16" />
+        </button>
+      </div>
 
       <!-- 引用文本附件条（选中文本浮条"添加到对话"） -->
       <QuoteAttachmentsBar :quotes="attachedQuotes" @remove="removeQuoteAttachment" />
@@ -318,7 +332,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch, nextTick } from 'vue'
 import {
-  ArrowUp, Plus, Square, X,
+  ArrowUp, ArrowDown, Plus, Square, X,
   Loader2, Zap, FolderOpen, Brain,
   Sparkles, Image, Archive, LayoutGrid, AlertTriangle,
   Mic
@@ -401,6 +415,7 @@ const emit = defineEmits<{
   'update:permissionMode': [mode: PermissionMode]
   'open-skills': []
   stop: []
+  'scroll-to-latest': []
 }>()
 
 const props = withDefaults(defineProps<{
@@ -416,6 +431,8 @@ const props = withDefaults(defineProps<{
   compact?: boolean
   /** true = 紧凑模式下也渲染悬浮状态栏（Worker 接管态用；宿主自己负责显隐时机） */
   showStatusBar?: boolean
+  /** true = 输入框上方悬浮行里显示「回到最新消息」按钮（由宿主根据滚动位置控制） */
+  showScrollToLatest?: boolean
   /** 'none' = 不读也不写会话草稿。弹窗等临时宿主用它可避免把宿主会话的草稿冲掉 */
   draftScope?: 'session' | 'none'
   /** 受控权限模式：传入时选择器只 emit，不再读写本会话的权限模式 */
@@ -1745,6 +1762,42 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   flex-wrap: wrap;
 }
 
+// 输入框上方的悬浮行：状态胶囊与「回到最新消息」按钮共处一行。
+// 行整体居中 —— 只有按钮时它在正中，胶囊出现后按钮自然落在胶囊右侧。
+.composer-float-row {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 16px);
+  z-index: 30;
+}
+
+.scroll-to-latest-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--surface-border-strong);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover {
+    color: var(--text-primary);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  }
+}
+
 .input-wrapper {
   display: flex;
   flex-direction: column;
@@ -1763,7 +1816,7 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   &.is-sending {
     // 工具栏内的下拉是后代节点，祖先 opacity 会连整棵子树一起合成，
     // 面板压不到 1 就会透出底下的聊天流 —— 压暗只针对内容区，不含工具栏
-    > :not(.composer-status-bar):not(.input-toolbar) {
+    > :not(.composer-float-row):not(.input-toolbar) {
       opacity: 0.8;
     }
   }

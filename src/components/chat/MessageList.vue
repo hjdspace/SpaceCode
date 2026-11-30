@@ -497,6 +497,8 @@ const shouldAutoScrollRef = ref(true)
 const isProgrammaticScrollingRef = ref(false)
 const lastSessionIdRef = ref<string | null>(null)
 let _scrollRafScheduled = false
+// 平滑回底期间挂起普通 scroll 判定，结束后再按实际位置恢复自动跟随
+let scrollSettleCleanup: (() => void) | null = null
 
 const SCROLL_BOTTOM_THRESHOLD = 80 // 像素阈值，判断是否在底部附近
 
@@ -505,6 +507,7 @@ function isNearScrollBottom(element: HTMLElement): boolean {
 }
 
 function scrollToBottom(behavior: 'auto' | 'smooth' = 'auto') {
+  if (scrollSettleCleanup) return
   // 节流：流式期间 streamScrollSignal 每个 delta 都会触发 scrollToBottom，
   // 使用 rAF 合并同一帧内的多次调用，避免每个 delta 触发 3 次滚动（nextTick + rAF + setTimeout）。
   if (_scrollRafScheduled) return
@@ -537,6 +540,46 @@ function handleScroll() {
     rememberSessionScroll(sessionId, listRef.value)
   }
 }
+
+/**
+ * 回到最新消息：平滑滚到底部，并在滚动期间保持自动跟随。
+ * 平滑滚动的中间帧离底很远，若按 handleScroll 判定会把 autoScroll 关掉，
+ * 所以用 scrollend（+ 超时兜底）圈出程序滚动窗口，结束后再按实际位置恢复。
+ */
+function scrollToLatest() {
+  const el = listRef.value
+  if (!el) return
+
+  scrollSettleCleanup?.()
+  shouldAutoScrollRef.value = true
+  isProgrammaticScrollingRef.value = true
+  el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const finish = () => {
+    el.removeEventListener('scrollend', finish)
+    if (timer) clearTimeout(timer)
+    timer = null
+    scrollSettleCleanup = null
+    isProgrammaticScrollingRef.value = false
+    shouldAutoScrollRef.value = isNearScrollBottom(el)
+    const sessionId = sessionStore.currentSessionId
+    if (sessionId) rememberSessionScroll(sessionId, el)
+  }
+  el.addEventListener('scrollend', finish, { once: true })
+  timer = setTimeout(finish, 800)
+  scrollSettleCleanup = () => {
+    el.removeEventListener('scrollend', finish)
+    if (timer) clearTimeout(timer)
+    timer = null
+    scrollSettleCleanup = null
+  }
+}
+
+/** 视口是否停在最新消息处（false 时由宿主显示「回到最新」按钮）。 */
+const isAtLatest = computed(() => shouldAutoScrollRef.value)
+
+defineExpose({ isAtLatest, scrollToLatest })
 
 const streamScrollSignal = computed(() => {
   const lastMessage = props.messages[props.messages.length - 1]
@@ -705,6 +748,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  scrollSettleCleanup?.()
+
   if (listRef.value) {
     listRef.value.removeEventListener('scroll', handleScroll)
   }

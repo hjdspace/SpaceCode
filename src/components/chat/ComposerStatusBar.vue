@@ -322,10 +322,8 @@ onUnmounted(clearTimers)
 
 <style lang="scss" scoped>
 .composer-status-bar {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
+  // 定位交给 ChatInput 的悬浮行，这里保持 relative 供内部弹层定位
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;

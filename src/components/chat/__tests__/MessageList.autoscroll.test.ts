@@ -117,4 +117,25 @@ describe('MessageList 自动滚动', () => {
     // 会话切换路径不应触发「新消息强制回底」
     expect(scrollTo).not.toHaveBeenCalled()
   })
+
+  it('暴露「回到最新消息」能力：滚动离底后可平滑回底，并在收尾后恢复自动跟随', async () => {
+    const { wrapper, el, scrollTo } = await mountList([user('u1'), assistant('m1')], 'sid-a')
+    const vm = wrapper.vm as unknown as { isAtLatest: boolean; scrollToLatest: () => void }
+
+    // 用户向上滚，离底 400px → 自动跟随关闭
+    el.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(vm.isAtLatest).toBe(false)
+
+    vm.scrollToLatest()
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' })
+
+    // 平滑滚动到到底部后 scrollend 收尾，恢复自动跟随（后续流式输出继续贴底）
+    Object.defineProperty(el, 'scrollTop', { value: 500, configurable: true })
+    el.dispatchEvent(new Event('scrollend'))
+    await nextTick()
+    expect(vm.isAtLatest).toBe(true)
+
+    wrapper.unmount()
+  })
 })
