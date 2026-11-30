@@ -86,14 +86,14 @@ export function useSessionTaskProgress(
 
     let latestTodos: SessionTaskItem[] | null = null
     for (const msg of msgs) {
-      const toolCalls = (msg as any)?.toolCalls
+      const toolCalls = msg.toolCalls
       if (!toolCalls || !Array.isArray(toolCalls)) continue
       for (const tc of toolCalls as ToolCall[]) {
         if (tc.name === 'TodoWrite' && Array.isArray(tc.input?.todos)) {
-          latestTodos = (tc.input.todos as any[]).map(t => ({
-            id: t.id,
-            content: t.content || '',
-            status: (t.status as SessionTaskItem['status']) || 'pending',
+          latestTodos = (tc.input.todos as Array<Record<string, unknown>>).map(t => ({
+            id: String(t.id ?? t.content ?? ''),
+            content: typeof t.content === 'string' ? t.content : '',
+            status: (t.status as SessionTaskItem['status'] | undefined) || 'pending',
             isSubtask: !!t.isSubtask,
           }))
         } else if (tc.name === 'TaskCreate' || tc.name === 'TaskUpdate' || tc.name === 'TaskList') {

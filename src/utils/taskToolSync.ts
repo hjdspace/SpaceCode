@@ -21,6 +21,13 @@ function asTaskStatus(value: unknown): TaskStatus | undefined {
     : undefined
 }
 
+/** TodoWrite input.todos 的宽松条目形状（引擎侧不校验，逐字段兜底）。 */
+interface TodoItemLike {
+  id?: unknown
+  content?: unknown
+  status?: unknown
+}
+
 export function syncTaskStateFromToolCall(
   taskManager: TaskSyncManager,
   toolCall: Pick<ToolCall, 'name' | 'input'>,
@@ -30,7 +37,7 @@ export function syncTaskStateFromToolCall(
   if (toolName === 'TaskCreate') {
     const match = resultOutput.match(/^Task #(\d+) created successfully: (.+)$/m)
     if (match) {
-      taskManager.createTask(match[1], match[2], toolCall.input?.description)
+      taskManager.createTask(match[1], match[2], toolCall.input?.description as string | undefined)
     }
   } else if (toolName === 'TaskUpdate') {
     const idFromOutput = resultOutput.match(/^Updated task #(\d+)/)?.[1]
@@ -87,9 +94,9 @@ export function syncTaskStateFromToolCall(
     const todos = toolCall.input?.todos
     if (Array.isArray(todos)) {
       taskManager.syncTasksFromList(
-        todos
-          .filter((t: any) => t && typeof t.content === 'string')
-          .map((t: any) => ({
+        (todos as TodoItemLike[])
+          .filter((t): t is TodoItemLike & { content: string } => !!t && typeof t.content === 'string')
+          .map(t => ({
             id: String(t.id ?? t.content),
             content: t.content,
             status: asTaskStatus(t.status) || 'pending',

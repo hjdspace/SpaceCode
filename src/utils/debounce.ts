@@ -4,7 +4,7 @@
  * @param delay 延迟时间（毫秒）
  * @returns 防抖后的函数
  */
-export function debounce<T extends (...args: any[]) => any>(
+export function debounce<T extends (...args: never[]) => unknown>(
   fn: T,
   delay: number
 ): (...args: Parameters<T>) => void {
@@ -28,7 +28,7 @@ export function debounce<T extends (...args: any[]) => any>(
  * @param limit 限制时间（毫秒）
  * @returns 节流后的函数
  */
-export function throttle<T extends (...args: any[]) => any>(
+export function throttle<T extends (...args: never[]) => unknown>(
   fn: T,
   limit: number
 ): (...args: Parameters<T>) => void {
@@ -52,7 +52,7 @@ export function throttle<T extends (...args: any[]) => any>(
  * @param immediate 是否立即执行
  * @returns 防抖后的函数
  */
-export function debounceWithImmediate<T extends (...args: any[]) => any>(
+export function debounceWithImmediate<T extends (...args: never[]) => unknown>(
   fn: T,
   delay: number,
   immediate = false

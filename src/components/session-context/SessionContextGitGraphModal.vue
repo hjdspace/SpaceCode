@@ -176,7 +176,7 @@ async function loadGraph() {
       date: entry.date,
       refs: entry.refs,
     }))
-  } catch (e: any) {
+  } catch (e) {
     errorMsg.value = t('sessionContext.loadGraphFailed')
     console.error('[GitGraph] Failed to load log:', e)
   } finally {

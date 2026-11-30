@@ -186,7 +186,7 @@ async function loadPreviewFromDisk() {
     if (!fullSession?.messages || !Array.isArray(fullSession.messages)) return
 
     // 使用 buildMessagesFromHistory 解析 JSONL 消息
-    const restored = buildMessagesFromHistory(fullSession.messages as any[])
+    const restored = buildMessagesFromHistory(fullSession.messages)
     if (ac.signal.aborted) return
 
     // 从恢复的消息中提取预览

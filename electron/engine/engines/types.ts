@@ -95,7 +95,8 @@ export interface UnifiedEngineEvent {
     | 'elicitation_request'
     | 'extension_dialog_request'
     | 'extension_dialog_closed'
-  data: any
+  /** 事件负载由引擎透传，消费方按 type 收窄；主进程不改写。 */
+  data: unknown
 }
 
 export interface EngineSessionStatus {
@@ -182,7 +183,7 @@ export interface IEngine {
   getActiveSessions(): EngineSessionStatus[]
   listAgents?(cwd?: string): Promise<AgentInfo[]>
   setMainWindow(window: BrowserWindow): void
-  onRouteEvent?(listener: (sessionId: string, eventType: string, data: any) => void): () => void
+  onRouteEvent?(listener: (sessionId: string, eventType: string, data: unknown) => void): () => void
   submitToolAnswer?(sessionId: string, toolCallId: string, answers: Record<string, string>): Promise<void>
   skipToolAnswer?(sessionId: string, toolCallId: string): Promise<void>
 

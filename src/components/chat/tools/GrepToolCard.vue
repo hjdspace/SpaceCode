@@ -56,7 +56,7 @@ const formattedOutput = computed(() => props.toolCall.output || t('toolCards.gre
 function toggleExpand() { isExpanded.value = !isExpanded.value }
 
 function openInPanel() {
-  const q = props.toolCall.input?.query || props.toolCall.input?.pattern || ''
+  const q = ((props.toolCall.input?.query || props.toolCall.input?.pattern) as string | undefined) || ''
   appStore.showToolDiff({
     type: 'grep',
     filePath: `Grep: ${q}`,

@@ -11,15 +11,15 @@ import type { PermissionMode } from '@/shared/channels/claudeCode'
 // Renderer Logger (permissionPolicy store local copy)
 // ============================================================
 const logger = {
-  info: (scope: string, message: string, data?: any) => {
+  info: (scope: string, message: string, data?: unknown) => {
     console.log(`[${scope}] ${message}`, data ?? '')
     api.trace.event({ source: 'renderer', sessionId: '', actor: 'system', type: 'log', title: `${scope}: ${message}`, metadata: { level: 'info', data } })
   },
-  warn: (scope: string, message: string, data?: any) => {
+  warn: (scope: string, message: string, data?: unknown) => {
     console.warn(`[${scope}] ${message}`, data ?? '')
     api.trace.event({ source: 'renderer', sessionId: '', actor: 'system', type: 'log', title: `${scope}: ${message}`, metadata: { level: 'warn', data } })
   },
-  error: (scope: string, message: string, data?: any) => {
+  error: (scope: string, message: string, data?: unknown) => {
     console.error(`[${scope}] ${message}`, data ?? '')
     api.trace.event({ source: 'renderer', sessionId: '', actor: 'system', type: 'log', title: `${scope}: ${message}`, metadata: { level: 'error', data } })
   },

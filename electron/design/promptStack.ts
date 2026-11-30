@@ -379,20 +379,19 @@ function isLightColor(hexColor: string): boolean {
 async function replaceAsync(
   str: string,
   regex: RegExp,
-  asyncFn: (...args: any[]) => Promise<string>,
+  asyncFn: (match: string) => Promise<string>,
 ): Promise<string> {
   const parts: string[] = [];
   let lastIndex = 0;
   const promises: Promise<{ replacement: string; index: number }>[] = [];
 
-  str.replace(regex, (...args) => {
-    const match = args[0];
-    const offset = args[args.length - 2];
+  str.replace(regex, (match, ...rest) => {
+    const offset: number = rest[rest.length - 2];
     parts.push(str.slice(lastIndex, offset));
     // index 必须在同步回调里捕获；放进 .then 回调会在整个 replace 循环结束后
     // 才求值，多资源时全部拿到同一个越界下标 —— 占位符留空、替换体丢到文档末尾。
     const index = parts.length;
-    promises.push(asyncFn(...args).then(replacement => ({ replacement, index })));
+    promises.push(asyncFn(match).then(replacement => ({ replacement, index })));
     parts.push('');
     lastIndex = offset + match.length;
     return '';
@@ -468,12 +467,22 @@ export async function getSystemPreviewHtml(
   return html;
 }
 
+/** manifest.json 里本模块会读的字段；磁盘文件，任何一项都可能缺失。 */
+interface DesignSystemManifest {
+  name?: string;
+  category?: string;
+  description?: string;
+  officialUrl?: string;
+  website?: string;
+  preview?: { pages?: PreviewPage[] };
+}
+
 async function describeDesignSystem(
   systemPath: string,
   id: string,
   source: DesignSystemSource
 ): Promise<DesignSystemSummary> {
-  let manifest: any = { name: id, category: 'General', previewPages: [] };
+  let manifest: DesignSystemManifest = { name: id, category: 'General' };
   try {
     const manifestStr = await fs.readFile(path.join(systemPath, 'manifest.json'), 'utf-8');
     manifest = JSON.parse(manifestStr);

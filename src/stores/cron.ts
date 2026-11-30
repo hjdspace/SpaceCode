@@ -64,8 +64,8 @@ export const useCronStore = defineStore('cron', () => {
     error.value = null
     try {
       tasks.value = await api.cron.list(projectRoot)
-    } catch (e: any) {
-      error.value = e.message
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
     } finally {
       loading.value = false
     }

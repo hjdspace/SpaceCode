@@ -4,7 +4,7 @@
 import { getH5Config } from './h5ApiClient'
 import type { H5PushMessage } from '../../electron/h5/h5Types'
 
-type EventCallback = (data: { sessionId: string; data: any }) => void
+type EventCallback = (data: { sessionId: string; data: unknown }) => void
 
 class H5WebSocketClient {
   private ws: WebSocket | null = null

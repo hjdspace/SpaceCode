@@ -3,9 +3,31 @@ import { isEngineBlockedPayload } from '@/shared/engineErrors'
 import type { UnifiedEngineEvent } from './types'
 import { mapPiToolName } from './piToolNames'
 
+/** pi RPC 帧里 message 字段的最小形状（message_start / message_end / agent_end）。 */
+export interface PiAgentMessage {
+  role?: string
+  content?: unknown
+  model?: unknown
+  usage?: unknown
+  stopReason?: string
+  errorMessage?: string
+  [key: string]: unknown
+}
+
+/**
+ * pi RPC 帧的最小形状：type 之外的字段随帧类型变化，未声明的按 unknown 读取、
+ * 用 typeof 守卫收窄（与引擎 dist 的 wire 形状对齐，跨版本字段可能缺失）。
+ */
 export interface PiAgentEvent {
   type: string
-  [key: string]: any
+  message?: PiAgentMessage | string
+  assistantMessageEvent?: PiAgentEvent
+  toolCallId?: string
+  toolName?: string
+  id?: unknown
+  method?: string
+  options?: unknown
+  [key: string]: unknown
 }
 
 /**
@@ -28,17 +50,14 @@ export const EXTENSION_NO_REPLY_UI_METHODS: ReadonlySet<string> = new Set([
  * 认不出的 method 或缺 id 的对话框 —— 那些一旦出现就是异常信号。
  * 注意对话框帧即使 method 认得，缺 id 也算异常，不能顺手静默掉。
  */
-export function isExpectedDroppedPiEvent(event: {
-  type: string
-  method?: unknown
-  id?: unknown
-  message?: { role?: string }
-}): boolean {
+export function isExpectedDroppedPiEvent(event: PiAgentEvent): boolean {
   if (event.type === 'turn_start' || event.type === 'turn_end' || event.type === 'queue_update' || event.type === 'session_info_changed') {
     return true
   }
   if (event.type === 'message_start' || event.type === 'message_end') {
-    const role = event.message?.role
+    // 畸形字符串帧读不到 role（undefined）→ 不算预期内，保持可见
+    const msg = typeof event.message === 'object' ? event.message : undefined
+    const role = msg?.role
     // 缺 message 字段的畸形帧不算预期内，保持可见
     return typeof role === 'string' && role !== 'assistant' && role !== 'user'
   }
@@ -75,7 +94,8 @@ export function mapPiEvent(sessionId: string, event: PiAgentEvent): UnifiedEngin
 
     case 'message_start': {
       const msg = event.message
-      if (msg?.role === 'assistant') {
+      // wire 上 message 偶见畸形字符串帧：只在对象形状下读 role（与原 any 时代行为一致）
+      if (typeof msg === 'object' && msg?.role === 'assistant') {
         // content 必须抹掉：这一帧带的是**流式进行中的活对象**。pi-ai 在
         // `stream.push({type:'start', partial: output})` 之后继续原地改 output.content
         // （ensureThinkingBlock 往里 push 块、再 `block.thinking += delta`），而
@@ -90,7 +110,7 @@ export function mapPiEvent(sessionId: string, event: PiAgentEvent): UnifiedEngin
           data: { message: { ...mapAssistantMessage(msg), content: [] } },
         }
       }
-      if (msg?.role === 'user') {
+      if (typeof msg === 'object' && msg?.role === 'user') {
         return {
           sessionId,
           type: 'user',
@@ -114,7 +134,7 @@ export function mapPiEvent(sessionId: string, event: PiAgentEvent): UnifiedEngin
 
     case 'message_end': {
       const msg = event.message
-      if (msg?.role === 'assistant') {
+      if (typeof msg === 'object' && msg?.role === 'assistant') {
         return {
           sessionId,
           type: 'assistant',
@@ -286,7 +306,13 @@ function toExtensionDialog(dialogId: string, method: ExtensionDialogMethod, even
   return dialog
 }
 
-function mapAssistantMessage(msg: any): any {
+/** assistant 消息只透传渲染层关心的四个字段（content 在 message_start 帧会被抹空）。 */
+function mapAssistantMessage(msg: PiAgentMessage): {
+  role: 'assistant'
+  content: unknown
+  model: unknown
+  usage: unknown
+} {
   return {
     role: 'assistant',
     content: msg.content,
@@ -317,7 +343,7 @@ function extractFinalText(messages: unknown): string {
   return ''
 }
 
-function formatToolResult(result: any): string {
+function formatToolResult(result: unknown): string {
   if (result === undefined || result === null) return ''
   if (typeof result === 'string') return result
   try {
@@ -327,7 +353,8 @@ function formatToolResult(result: any): string {
   }
 }
 
-function mapStreamDelta(delta: any): any {
+/** pi 的流式 delta 帧 → Anthropic stream-event 形状；认不出的原样透传。 */
+function mapStreamDelta(delta: PiAgentEvent): unknown {
   switch (delta.type) {
     case 'thinking_start':
       return {
@@ -391,5 +418,6 @@ function mapStreamDelta(delta: any): any {
  * 同一次调用渲染两行。
  */
 function toolCallIdentity(delta: PiAgentEvent): { id?: string; name?: string } {
-  return { id: delta.id, name: delta.toolName }
+  // type-assertion: wire 上 toolcall_start 的 id 恒为字符串（见上注释），字段缺失即 undefined
+  return { id: delta.id as string | undefined, name: delta.toolName }
 }

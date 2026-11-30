@@ -4,7 +4,7 @@
 import type { TurnState } from '../types'
 import { createUuid } from '@/utils/uuid'
 import { partialToolResultText, truncateLiveToolOutput } from './helpers'
-import type { EventHandlerContext } from './types'
+import type { EngineStreamEventPayload, EventHandlerContext } from './types'
 
 export function createStreamHandlers(ctx: EventHandlerContext) {
   const {
@@ -24,7 +24,7 @@ export function createStreamHandlers(ctx: EventHandlerContext) {
     addToolTimelineEvent,
   } = timeline
 
-  const handleStreamEvent = (sessionId: string, ts: TurnState, streamEvent: any) => {
+  const handleStreamEvent = (sessionId: string, ts: TurnState, streamEvent: EngineStreamEventPayload) => {
     const ev = streamEvent.event || streamEvent
 
     // ── 内容块边界收口 ──

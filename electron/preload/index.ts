@@ -9,12 +9,17 @@ import { createSessionApi } from './session'
 import { createToolsApi } from './tools'
 import { createIntegrationsApi } from './integrations'
 import { createSkillManagerApi } from './skillManager'
+import type { PreloadIpc } from './types'
+
+// type-assertion: 真实 IpcRenderer 的 listener 官方签名把可变参数声明为 any 数组，
+// 与 PreloadIpc 收窄的 (...args: never[]) 子集仅参数逆变位不同，运行时行为一致。
+const preloadIpc = ipcRenderer as unknown as PreloadIpc
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  ...createCoreApi(ipcRenderer),
-  ...createFsApi(ipcRenderer),
-  ...createSessionApi(ipcRenderer),
-  ...createToolsApi(ipcRenderer),
-  ...createIntegrationsApi(ipcRenderer),
-  ...createSkillManagerApi(ipcRenderer),
+  ...createCoreApi(preloadIpc),
+  ...createFsApi(preloadIpc),
+  ...createSessionApi(preloadIpc),
+  ...createToolsApi(preloadIpc),
+  ...createIntegrationsApi(preloadIpc),
+  ...createSkillManagerApi(preloadIpc),
 })

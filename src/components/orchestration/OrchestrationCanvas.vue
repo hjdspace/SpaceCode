@@ -164,7 +164,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { VueFlow, type Node as FlowNode, type Edge as FlowEdge, type Connection } from '@vue-flow/core'
+import { VueFlow, type Node as FlowNode, type Edge as FlowEdge, type Connection, type NodeChange, type EdgeChange } from '@vue-flow/core'
 import { MiniMap } from '@vue-flow/minimap'
 import { Background } from '@vue-flow/background'
 import { Map as MapIcon, Workflow, Plus, Play as PlayIcon, Square as SquareIcon, RefreshCw } from 'lucide-vue-next'
@@ -218,7 +218,13 @@ const showBackground = ref(true)
 reloadFromStorage()
 
 // ── Vue Flow 节点同步 ──
-const flowNodes = ref<FlowNode[]>(
+/** 渲染节点携带的数据（与 CanvasTaskNode 的画布展示字段对应） */
+interface TaskNodeData {
+  sessionId: string
+  draft: string
+}
+
+const flowNodes = ref<FlowNode<TaskNodeData>[]>(
   taskNodes.value.map(n => ({
     id: n.id,
     type: 'task',
@@ -260,7 +266,7 @@ watch(
 
 // Vue Flow 位置变更 → composable
 // 位置变更始终落盘：运行中移动节点只改变布局、不改变 DAG 结构，不属于"锁结构"范围。
-function onNodesChange(changes: any[]) {
+function onNodesChange(changes: NodeChange[]) {
   for (const change of changes) {
     if (change.type === 'position' && change.position) {
       updateNodePosition(change.id, { x: change.position.x, y: change.position.y })
@@ -286,7 +292,7 @@ function onConnect(connection: Connection) {
   createEdge(source, target)
 }
 
-function onEdgesChange(changes: any[]) {
+function onEdgesChange(changes: EdgeChange[]) {
   if (isRunning.value) return // 运行中锁结构
   for (const change of changes) {
     if (change.type === 'remove') {
@@ -346,8 +352,9 @@ function handleRemoveNode(nodeId: string) {
 // ── 草稿更新 ──
 function handleUpdateDraft(nodeId: string, draft: string) {
   setDraft(nodeId, draft)
-  const node = flowNodes.value.find((n: any) => n.id === nodeId)
-  if (node) (node as any).data = { ...(node as any).data, draft }
+  // type-assertion: vue ref 对 FlowNode 的深层 UnwrapRef 推导在 find 谓词处过深（TS2589），直接给出数组元素类型绕开
+  const node = (flowNodes.value as FlowNode<TaskNodeData>[]).find(n => n.id === nodeId)
+  if (node?.data) node.data = { ...node.data, draft }
 }
 
 // ── 抽屉 ──

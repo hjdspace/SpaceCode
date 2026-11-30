@@ -224,9 +224,9 @@ function toggleItem(toolId: string) {
 
 function formatInput(tool: ToolCall): string {
   const input = tool.input || {}
-  if (input.command && Object.keys(input).length <= 2) return input.command
-  if ((input.file_path || input.path) && Object.keys(input).length <= 2) return input.file_path || input.path
-  if (input.query && Object.keys(input).length <= 2) return input.query
+  if (input.command && Object.keys(input).length <= 2) return String(input.command)
+  if ((input.file_path || input.path) && Object.keys(input).length <= 2) return String(input.file_path || input.path)
+  if (input.query && Object.keys(input).length <= 2) return String(input.query)
   return JSON.stringify(input, null, 2)
 }
 

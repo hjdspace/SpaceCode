@@ -62,18 +62,23 @@ function listCandidatePtyBinaries(nodePtyDir: string): string[] {
   ]
 }
 
-function preloadNativeBinding(absPath: string): { module: any | null; error: Error | null } {
+/** node-pty 模块的静态类型（运行时仍通过动态 require/dlopen 加载） */
+type NodePtyModule = typeof import('node-pty')
+type NodePtyProcess = import('node-pty').IPty
+
+function preloadNativeBinding(absPath: string): { module: unknown; error: Error | null } {
   try {
-    const m: any = { exports: {} }
     // 使用 process.dlopen 直接装载 .node，避免再次走 require 解析逻辑
-    ;(process as any).dlopen(m, absPath)
+    // type-assertion: process.dlopen 的参数要求 NodeJS.Module 形状，此处仅需提供其读写的 exports 字段
+    const m = { exports: {} } as unknown as NodeJS.Module
+    process.dlopen(m, absPath)
     return { module: m.exports, error: null }
   } catch (err) {
     return { module: null, error: err instanceof Error ? err : new Error(String(err)) }
   }
 }
 
-function injectIntoRequireCache(absPath: string, exportsObj: any) {
+function injectIntoRequireCache(absPath: string, exportsObj: unknown) {
   const Module = require('module')
   // 命中 require.cache 的 key 必须是 path.resolve 后的规范化绝对路径
   const key = path.resolve(absPath)
@@ -86,7 +91,7 @@ function injectIntoRequireCache(absPath: string, exportsObj: any) {
   Module._cache[key] = fakeMod
 }
 
-function loadNodePty(): any {
+function loadNodePty(): NodePtyModule {
   const nodePtyDir = resolveNodePtyDir()
   const candidates = listCandidatePtyBinaries(nodePtyDir)
   const platArch = `${process.platform}-${process.arch}`
@@ -101,7 +106,7 @@ function loadNodePty(): any {
   }
 
   const errors: string[] = []
-  let nativeBinding: any = null
+  let nativeBinding: unknown = null
   let nativeBindingPath: string | null = null
 
   for (const c of candidates) {
@@ -179,7 +184,7 @@ function loadNodePty(): any {
   }
 }
 
-let pty: any
+let pty: NodePtyModule | undefined
 let ptyLoadError: Error | null = null
 let ptyLoaded = false
 
@@ -200,7 +205,7 @@ function ensurePtyLoaded() {
 
 interface TerminalInstance {
   id: string
-  ptyProcess: any
+  ptyProcess: NodePtyProcess
   isAlive: boolean
   shell: string
 }

@@ -8,7 +8,7 @@ import { resolveThinkingParams, isThinkingRequested, readRequestedEffort } from 
  * to keep the context-usage indicator from sitting at 0 until the real value
  * (if any) arrives via message_delta.
  */
-export function estimateInputTokens(body: Record<string, any>): number {
+export function estimateInputTokens(body: Record<string, unknown>): number {
   let chars = 0
 
   if (body.system) {
@@ -48,8 +48,8 @@ function contentCharLength(content: unknown): number {
   return chars
 }
 
-export function anthropicToOpenAIRequest(body: Record<string, any>): Record<string, any> {
-  const messages: Array<Record<string, any>> = []
+export function anthropicToOpenAIRequest(body: Record<string, unknown>): Record<string, unknown> {
+  const messages: Array<Record<string, unknown>> = []
 
   if (body.system) {
     const systemContent = typeof body.system === 'string'
@@ -64,7 +64,7 @@ export function anthropicToOpenAIRequest(body: Record<string, any>): Record<stri
     }
   }
 
-  const result: Record<string, any> = {
+  const result: Record<string, unknown> = {
     model: body.model,
     messages,
     stream: body.stream || false,
@@ -83,8 +83,8 @@ export function anthropicToOpenAIRequest(body: Record<string, any>): Record<stri
   // 调用当成纯文本（如 DeepSeek 的 <｜DSML｜tool_calls｜>）吐出来。
   if (Array.isArray(body.tools) && body.tools.length > 0) {
     const tools = body.tools
-      .filter((t: any) => t && t.name)
-      .map((t: any) => ({
+      .filter((t) => t && t.name)
+      .map((t) => ({
         type: 'function',
         function: {
           name: t.name,
@@ -115,9 +115,10 @@ export function anthropicToOpenAIRequest(body: Record<string, any>): Record<stri
  * - user tool_result blocks   → separate { role: 'tool', tool_call_id } messages
  * - user image blocks         → image_url parts on a multimodal user content array
  */
-function convertMessage(msg: any, out: Array<Record<string, any>>): void {
-  const role = msg.role
-  const content = msg.content
+function convertMessage(msg: unknown, out: Array<Record<string, unknown>>): void {
+  const record = (msg ?? {}) as { role?: unknown; content?: unknown }
+  const role = record.role
+  const content = record.content
 
   if (typeof content === 'string') {
     out.push({ role, content })
@@ -131,7 +132,7 @@ function convertMessage(msg: any, out: Array<Record<string, any>>): void {
   if (role === 'assistant') {
     let text = ''
     let reasoning = ''
-    const toolCalls: Array<Record<string, any>> = []
+    const toolCalls: Array<Record<string, unknown>> = []
     for (const block of content) {
       if (block.type === 'text') {
         text += block.text || ''
@@ -151,7 +152,7 @@ function convertMessage(msg: any, out: Array<Record<string, any>>): void {
         })
       }
     }
-    const m: Record<string, any> = { role: 'assistant', content: text || null }
+    const m: Record<string, unknown> = { role: 'assistant', content: text || null }
     if (reasoning) m.reasoning_content = reasoning
     if (toolCalls.length > 0) m.tool_calls = toolCalls
     out.push(m)
@@ -160,8 +161,8 @@ function convertMessage(msg: any, out: Array<Record<string, any>>): void {
 
   // role === 'user'：可能混有 text / image / tool_result
   const textParts: string[] = []
-  const imageParts: Array<Record<string, any>> = []
-  const toolResultImageParts: Array<Record<string, any>> = []
+  const imageParts: Array<Record<string, unknown>> = []
+  const toolResultImageParts: Array<Record<string, unknown>> = []
   for (const block of content) {
     if (block.type === 'text') {
       textParts.push(block.text || '')
@@ -211,8 +212,8 @@ function convertMessage(msg: any, out: Array<Record<string, any>>): void {
  *
  * base64 源拼成 data URL；url 源直接透传。其余（如 file source）返回 null。
  */
-function toOpenAIImagePart(block: any): Record<string, any> | null {
-  const source = block?.source
+function toOpenAIImagePart(block: unknown): Record<string, unknown> | null {
+  const source = (block as { source?: Record<string, unknown> } | null | undefined)?.source
   if (!source) return null
   if (source.type === 'base64' && typeof source.data === 'string' && source.data.length > 0) {
     const mediaType = typeof source.media_type === 'string' ? source.media_type : 'image/png'
@@ -225,9 +226,9 @@ function toOpenAIImagePart(block: any): Record<string, any> | null {
 }
 
 /** 从任意 content（block 数组）里收集可转换的 image_url part */
-function collectImageParts(content: any): Array<Record<string, any>> {
+function collectImageParts(content: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(content)) return []
-  const parts: Array<Record<string, any>> = []
+  const parts: Array<Record<string, unknown>> = []
   for (const block of content) {
     if (block?.type !== 'image') continue
     const part = toOpenAIImagePart(block)
@@ -242,12 +243,15 @@ function collectImageParts(content: any): Array<Record<string, any>> {
  *   就是因为兼容网关默认吐 reasoning_content 而这里无条件映射过它。
  */
 export function openAIToAnthropicResponse(
-  body: Record<string, any>,
+  body: Record<string, unknown>,
   opts: { includeReasoning?: boolean } = {},
-): Record<string, any> {
+): Record<string, unknown> {
   const { includeReasoning = true } = opts
-  const choice = body.choices?.[0]
-  const message = choice?.message || {}
+  const usage = body.usage as { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } | undefined
+  const choice = (body.choices as Array<{ message?: Record<string, unknown>; finish_reason?: string }> | undefined)?.[0]
+  const message: Record<string, unknown> = choice?.message ?? {}
+  const id = typeof body.id === 'string' ? body.id : undefined
+  const model = typeof body.model === 'string' ? body.model : undefined
 
   const contentBlocks: Array<Record<string, any>> = []
   // OpenAI reasoning_content → Anthropic thinking block. DeepSeek and other
@@ -275,18 +279,18 @@ export function openAIToAnthropicResponse(
   }
 
   return {
-    id: body.id?.replace('chatcmpl-', 'msg_') || `msg_${Date.now()}`,
+    id: id?.replace('chatcmpl-', 'msg_') || `msg_${Date.now()}`,
     type: 'message',
     role: 'assistant',
     content: contentBlocks,
-    model: body.model || '',
+    model: model || '',
     stop_reason: mapFinishReason(choice?.finish_reason),
     stop_sequence: null,
     usage: {
-      input_tokens: body.usage?.prompt_tokens || 0,
-      output_tokens: body.usage?.completion_tokens || 0,
+      input_tokens: usage?.prompt_tokens || 0,
+      output_tokens: usage?.completion_tokens || 0,
       cache_creation_input_tokens: 0,
-      cache_read_input_tokens: body.usage?.prompt_tokens_details?.cached_tokens || 0,
+      cache_read_input_tokens: usage?.prompt_tokens_details?.cached_tokens || 0,
     },
   }
 }
@@ -296,46 +300,47 @@ export function openAIToAnthropicResponse(
  * （它们在服务端就把字符串反序列化成 dict 了）。JSON.parse(对象) 会先把参数强转成
  * "[object Object]" 再抛错，异常被吞掉后工具入参静默变空 —— 所以先判类型再解析。
  */
-function toToolInput(args: unknown): Record<string, any> {
+function toToolInput(args: unknown): Record<string, unknown> {
   if (args == null || args === '') return {}
-  if (typeof args === 'object') return args as Record<string, any>
+  if (typeof args === 'object') return args as Record<string, unknown>
   try {
     const parsed = JSON.parse(String(args))
-    return parsed !== null && typeof parsed === 'object' ? parsed as Record<string, any> : {}
+    return parsed !== null && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}
   } catch {
     return {}
   }
 }
 
-function extractTextFromContent(content: any): string {
+function extractTextFromContent(content: unknown): string {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
     return content
-      .filter((block: any) => block.type === 'text')
-      .map((block: any) => block.text || '')
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text || '')
       .join('')
   }
   return String(content)
 }
 
-function extractToolResultText(content: any): string {
+function extractToolResultText(content: unknown): string {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
     return content
-      .filter((block: any) => block.type === 'text')
-      .map((block: any) => block.text || '')
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text || '')
       .join('')
   }
   return content == null ? '' : String(content)
 }
 
-function mapToolChoice(toolChoice: any): any {
+function mapToolChoice(toolChoice: unknown): string | Record<string, unknown> {
   if (typeof toolChoice === 'string') return toolChoice
-  switch (toolChoice?.type) {
+  const choice = (toolChoice ?? {}) as { type?: unknown; name?: unknown }
+  switch (choice.type) {
     case 'auto': return 'auto'
     case 'any': return 'required'
     case 'none': return 'none'
-    case 'tool': return { type: 'function', function: { name: toolChoice.name } }
+    case 'tool': return { type: 'function', function: { name: choice.name } }
     default: return 'auto'
   }
 }

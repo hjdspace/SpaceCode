@@ -105,6 +105,7 @@ import type {
   PetConfig,
   PetPreferences,
   PetSyncPayload,
+  PetWindowEvent,
 } from './pet'
 
 // ── 子接口定义 ──────────────────────────────────────────────────
@@ -306,10 +307,10 @@ export interface ElectronPetAPI {
  * 独立窗口通过 window.petWindowAPI 访问。
  */
 export interface PetWindowAPI {
-  getInitialState: () => Promise<any>
-  onStateUpdate: (handler: (state: any) => void) => () => void
-  emitWindowEvent: (event: any) => void
-  requestReaction: (req: any) => Promise<string | null>
+  getInitialState: () => Promise<unknown>
+  onStateUpdate: (handler: (state: PetSyncPayload) => void) => () => void
+  emitWindowEvent: (event: PetWindowEvent) => void
+  requestReaction: (req: unknown) => Promise<string | null>
   getLocale: () => Promise<'zh-CN' | 'en-US'>
 }
 

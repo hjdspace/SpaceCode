@@ -39,6 +39,7 @@ import { api } from '@/services/electronAPI'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useSplitLayoutStore } from '@/stores/splitLayout'
 import { buildMessagesFromHistory } from '@/utils/sessionRestore'
+import type { HistorySessionSummary } from '@/shared/channels/claudeCode'
 
 const HistorySessionList = defineAsyncComponent(() => import('../explorer/HistorySessionList.vue'))
 
@@ -58,7 +59,7 @@ const splitLayout = useSplitLayoutStore()
 
 const historySearchQuery = ref('')
 
-async function handleRestoreHistorySession(session: any) {
+async function handleRestoreHistorySession(session: HistorySessionSummary) {
   try {
     const claudeCode = api.claudeCode
     if (!claudeCode || !session?.sessionId) return
@@ -89,7 +90,11 @@ async function handleRestoreHistorySession(session: any) {
       session.sessionId,
       session.engineType,
     )
-    if (!fullSession?.messages) return
+    // getFullSession 的 IPC 面按宽松记录声明（H5 侧同名方法另有实现），逐字段收窄后再用。
+    if (!fullSession || !Array.isArray(fullSession.messages)) return
+    const historyMessages: unknown[] = fullSession.messages
+    const historyEngineType = fullSession.engineType
+    const historyEngineSessionId = fullSession.engineSessionId
 
     const restoredSession = sessionStore.createSession(
       session.metadata?.customTitle ||
@@ -99,11 +104,13 @@ async function handleRestoreHistorySession(session: any) {
     )
     // 恢复出的会话必须记住历史条目的引擎：pi 的续聊只认
     // pi-sessions.json 里原来的 SpaceCode sessionId，换 id 或换引擎都会变空白会话。
-    restoredSession.engineType = session.engineType || fullSession.engineType
-    restoredSession.engineSessionId = session.engineSessionId || fullSession.engineSessionId
+    restoredSession.engineType =
+      session.engineType || (historyEngineType === 'claude-code' || historyEngineType === 'pi' ? historyEngineType : undefined)
+    restoredSession.engineSessionId =
+      session.engineSessionId || (typeof historyEngineSessionId === 'string' ? historyEngineSessionId : undefined)
     sessionStore.saveToStorage()
 
-    const restoredMessages = buildMessagesFromHistory(fullSession.messages as any[])
+    const restoredMessages = buildMessagesFromHistory(historyMessages)
 
     for (const msg of restoredMessages) {
       // 子代理（sidechain）消息会被构建成 teammate-message，仅用于队友转录，
@@ -113,7 +120,7 @@ async function handleRestoreHistorySession(session: any) {
       sessionStore.addMessage(msg, restoredSession.id)
     }
 
-    for (const raw of fullSession.messages as any[]) {
+    for (const raw of historyMessages) {
       sessionStore.recordTeammateMessage(raw, restoredSession.id)
     }
 

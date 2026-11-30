@@ -2,6 +2,7 @@
 // 核心域：日志/调试/追踪、窗口控制、应用与设置、shell、通知、预览、版本。
 
 import type { EffortLevel } from '@/shared/effort'
+import type { AgentTraceEvent } from '@/services/electronAPI'
 import type { PreloadIpc } from './types'
 
 export function createCoreApi(ipcRenderer: PreloadIpc) {
@@ -9,13 +10,13 @@ export function createCoreApi(ipcRenderer: PreloadIpc) {
   // Renderer Logger — 将前端日志转发到主进程写入文件
   // ============================================================
   const rendererLogger = {
-    debug: (scope: string, message: string, data?: any) =>
+    debug: (scope: string, message: string, data?: unknown) =>
       ipcRenderer.send('log:debug', scope, message, data),
-    info: (scope: string, message: string, data?: any) =>
+    info: (scope: string, message: string, data?: unknown) =>
       ipcRenderer.send('log:info', scope, message, data),
-    warn: (scope: string, message: string, data?: any) =>
+    warn: (scope: string, message: string, data?: unknown) =>
       ipcRenderer.send('log:warn', scope, message, data),
-    error: (scope: string, message: string, data?: any) =>
+    error: (scope: string, message: string, data?: unknown) =>
       ipcRenderer.send('log:error', scope, message, data),
   }
 
@@ -29,7 +30,7 @@ export function createCoreApi(ipcRenderer: PreloadIpc) {
   }
 
   const traceApi = {
-    event: (event: any) => ipcRenderer.send('trace:event', event),
+    event: (event: AgentTraceEvent) => ipcRenderer.send('trace:event', event),
     /** cc-haha 复刻: 获取 trace 会话列表 */
     list: (params?: { limit?: number; offset?: number; query?: string }) =>
       ipcRenderer.invoke('trace:list', params),
@@ -57,7 +58,7 @@ export function createCoreApi(ipcRenderer: PreloadIpc) {
     // Platform info for titlebar rendering
     platform: process.platform,
     sendMessage: (text: string) => ipcRenderer.invoke('cli:sendMessage', text),
-    onMessage: (callback: (msg: any) => void) =>
+    onMessage: (callback: (msg: unknown) => void) =>
       ipcRenderer.on('cli:message', (_, msg) => callback(msg)),
 
     getAppState: () => ipcRenderer.invoke('cli:getAppState'),
@@ -69,7 +70,7 @@ export function createCoreApi(ipcRenderer: PreloadIpc) {
       close: () => ipcRenderer.send('window:close'),
       isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:isMaximized'),
       onMaximizeChanged: (callback: (maximized: boolean) => void) => {
-        const wrapper = (_: any, maximized: boolean) => callback(maximized)
+        const wrapper = (_: unknown, maximized: boolean) => callback(maximized)
         ipcRenderer.on('window:maximizeChanged', wrapper)
         return () => ipcRenderer.removeListener('window:maximizeChanged', wrapper)
       },
@@ -78,8 +79,8 @@ export function createCoreApi(ipcRenderer: PreloadIpc) {
     getEnv: (key: string): Promise<string | undefined> =>
       ipcRenderer.invoke('env:get', key),
 
-    showDiff: (diff: any) => ipcRenderer.send('ui:showDiff', diff),
-    onDiffRequested: (callback: (diff: any) => void) =>
+    showDiff: (diff: unknown) => ipcRenderer.send('ui:showDiff', diff),
+    onDiffRequested: (callback: (diff: unknown) => void) =>
       ipcRenderer.on('ui:showDiff', (_, diff) => callback(diff)),
 
     showInfoPanel: (mode: 'diff' | 'file' | 'markdown') =>
@@ -90,7 +91,7 @@ export function createCoreApi(ipcRenderer: PreloadIpc) {
     onHideInfoPanel: (callback: () => void) =>
       ipcRenderer.on('ui:hideInfoPanel', () => callback()),
 
-    onToolResult: (callback: (result: any) => void) =>
+    onToolResult: (callback: (result: unknown) => void) =>
       ipcRenderer.on('cli:toolResult', (_, result) => callback(result)),
 
     onMenuNewChat: (callback: () => void) =>

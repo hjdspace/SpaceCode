@@ -52,7 +52,7 @@ const { t } = useI18n()
 
 const statusClass = computed(() => `status-${props.toolCall.status}`)
 const urlDisplay = computed(() => {
-  const url = props.toolCall.input?.url || ''
+  const url = (props.toolCall.input?.url as string | undefined) || ''
   try {
     const u = new URL(url)
     return u.hostname + u.pathname.slice(0, 40) + (u.pathname.length > 40 ? '...' : '')
@@ -67,7 +67,7 @@ const truncatedContent = computed(() => {
 function toggleExpand() { isExpanded.value = !isExpanded.value }
 
 function openInPanel() {
-  const url = props.toolCall.input?.url || 'WebFetch Result'
+  const url = (props.toolCall.input?.url as string | undefined) || 'WebFetch Result'
   appStore.showToolDiff({
     type: 'webfetch',
     filePath: url,

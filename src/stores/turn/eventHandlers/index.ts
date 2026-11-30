@@ -40,7 +40,7 @@ export function createEventHandlers(opts: EventReducerOptions): EventReducer {
    * 写文件工具成功落盘后记入账本。路径口径与会话改动列表必须一致，所以复用
    * store 里的解析（含工作目录补全与仓库相对化）。
    */
-  const recordWriteToLedger = (sessionId: string, toolName: string, input: Record<string, any> | undefined) => {
+  const recordWriteToLedger = (sessionId: string, toolName: string, input: Record<string, unknown> | undefined) => {
     if (!FILE_TOOLS.has(toolName)) return
     fileWriteLedger.recordToolWrite({
       projectRoot: getProjectRoot(),
@@ -57,7 +57,7 @@ export function createEventHandlers(opts: EventReducerOptions): EventReducer {
    * 内存态，创建即打开的时机比 turn 结束的产物扫描更贴近"实时预览"。
    * design 模式有自己的预览区，不抢。
    */
-  function maybeAutoPreviewArtifact(sessionId: string, toolName: string, toolInput: any): void {
+  function maybeAutoPreviewArtifact(sessionId: string, toolName: string, toolInput: Record<string, unknown>): void {
     const s = sink.get(sessionId)
     if (!s || s.mode === 'design' || !openArtifactPreview) return
     const target = extractAutoPreviewTarget(toolName, toolInput, s.workingDirectory)

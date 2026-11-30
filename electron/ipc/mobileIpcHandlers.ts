@@ -5,10 +5,10 @@
 import { ipcMain, app } from 'electron'
 import { info, warn, error } from '../infra/logger'
 import { MobileServer } from '../h5/mobileServer'
-import type { QRCodeData, ServerStatus } from '../h5/mobileServerTypes'
+import type { MobilePush, QRCodeData, ServerStatus } from '../h5/mobileServerTypes'
 import { engineGateway } from '../engine/engineGateway'
 import { EngineFactory } from '../engine/engines/EngineFactory'
-import type { EngineSessionStatus, EngineType, PermissionMode } from '../engine/engines/types'
+import type { EngineSessionStatus, EngineType, PermissionMode, ImageAttachment } from '../engine/engines/types'
 import { buildThemeSyncData } from '../h5/themeSyncBuilder'
 import { getMainWindow } from '../windows/mainWindow'
 
@@ -121,7 +121,7 @@ async function startMobileSession(
 async function ensureMobileSessionThenSend(
   sessionId: string,
   content: string,
-  images?: any[],
+  images?: ImageAttachment[],
   agentId?: string,
 ): Promise<void> {
   const status = engineGateway.getSessionStatus(sessionId)
@@ -234,13 +234,19 @@ function subscribeEngineEventsForMobile(): void {
     if (!mobileServer) return
     // 手机端没有 i18n：拦截事件（issue #55）仍给它原始 detail 作为可显示文本，
     // 同时保留 reason 供客户端后续自行本地化。
+    // engine 侧 data 是宽松 JSON：收窄成 record 再做 error 事件的补 message 与拼 sessionId。
+    const dataRecord = data as Record<string, unknown>
     const payload = eventType === 'error'
       && data && typeof data === 'object'
-      && data.message === undefined
-      && typeof data.detail === 'string'
-      ? { ...data, message: data.detail }
+      && dataRecord.message === undefined
+      && typeof dataRecord.detail === 'string'
+      ? { ...dataRecord, message: dataRecord.detail }
       : data
-    mobileServer.sendToClient({ type: eventType as any, data: { ...payload, sessionId: sid } })
+    mobileServer.sendToClient({
+      // type-assertion: eventType 是 engine 的 wire 事件后缀，取值集合与 MobilePush['type'] 一致
+      type: eventType as MobilePush['type'],
+      data: { ...(payload as Record<string, unknown> | null | undefined), sessionId: sid },
+    })
   })
 }
 
@@ -272,7 +278,13 @@ export function registerMobileIPCHandlers(): void {
 
     const qrData = await mobileServer.start()
 
-    mobileServer.on('send_message', async ({ sessionId, content, images, agentId }: any) => {
+    mobileServer.on('send_message', async (payload: Record<string, unknown>) => {
+      const { sessionId, content, images, agentId } = payload as {
+        sessionId: string
+        content: string
+        images?: ImageAttachment[]
+        agentId?: unknown
+      }
       try {
         await withSessionLock(sessionId, () => ensureMobileSessionThenSend(
           sessionId,
@@ -289,7 +301,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('abort', async ({ sessionId }: any) => {
+    mobileServer.on('abort', async (payload: Record<string, unknown>) => {
+      const { sessionId } = payload as { sessionId: string }
       try {
         await engineGateway.abort(sessionId)
       } catch (err) {
@@ -297,7 +310,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('allow_permission', async ({ sessionId, requestId }: any) => {
+    mobileServer.on('allow_permission', async (payload: Record<string, unknown>) => {
+      const { sessionId, requestId } = payload as { sessionId: string; requestId: string }
       try {
         await engineGateway.allowPermission(sessionId, requestId)
       } catch (err) {
@@ -309,7 +323,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('deny_permission', async ({ sessionId, requestId }: any) => {
+    mobileServer.on('deny_permission', async (payload: Record<string, unknown>) => {
+      const { sessionId, requestId } = payload as { sessionId: string; requestId: string }
       try {
         await engineGateway.denyPermission(sessionId, requestId)
       } catch (err) {
@@ -321,7 +336,12 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('submit_tool_answer', async ({ sessionId, toolUseId, answer }: any) => {
+    mobileServer.on('submit_tool_answer', async (payload: Record<string, unknown>) => {
+      const { sessionId, toolUseId, answer } = payload as {
+        sessionId: string
+        toolUseId: string
+        answer: Record<string, string>
+      }
       try {
         await engineGateway.submitToolAnswer(sessionId, toolUseId, typeof answer === 'string' ? { answer } : answer)
       } catch (err) {
@@ -341,7 +361,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('new_session', async ({ sessionId }: any) => {
+    mobileServer.on('new_session', async (payload: Record<string, unknown>) => {
+      const { sessionId } = payload as { sessionId?: string }
       try {
         if (sessionId) {
           getMainWindow()?.webContents.send('mobile:sessionChanged', { sessionId, source: 'mobile' })
@@ -352,7 +373,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('switch_session', async ({ sessionId }: any) => {
+    mobileServer.on('switch_session', async (payload: Record<string, unknown>) => {
+      const { sessionId } = payload as { sessionId?: string }
       try {
         if (sessionId) {
           getMainWindow()?.webContents.send('mobile:sessionChanged', { sessionId, source: 'mobile' })
@@ -363,7 +385,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('list_agents', async ({ sessionId }: any = {}) => {
+    mobileServer.on('list_agents', async (payload: Record<string, unknown> = {}) => {
+      const { sessionId } = payload as { sessionId?: string }
       try {
         // 会话已有启动记录时按它自己的 cwd 查；否则退回桌面当前会话。
         const runtime = sessionId ? mobileSessionRuntime.get(sessionId) : undefined
@@ -379,7 +402,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('set_agent', async ({ sessionId, agentId }: any) => {
+    mobileServer.on('set_agent', async (payload: Record<string, unknown>) => {
+      const { sessionId, agentId } = payload as { sessionId: string; agentId?: unknown }
       if (!sessionId || !agentId) {
         warn('MobileServer', 'set_agent missing params', { hasSid: !!sessionId, hasAgent: !!agentId })
         if (sessionId) {
@@ -395,7 +419,8 @@ export function registerMobileIPCHandlers(): void {
       }
     })
 
-    mobileServer.on('set_permission_mode', async ({ sessionId, mode }: any) => {
+    mobileServer.on('set_permission_mode', async (payload: Record<string, unknown>) => {
+      const { sessionId, mode } = payload as { sessionId: string; mode?: PermissionMode }
       try {
         if (!sessionId || !mode) {
           warn('MobileServer', 'set_permission_mode missing params', { hasSid: !!sessionId, hasMode: !!mode })

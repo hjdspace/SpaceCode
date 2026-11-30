@@ -9,6 +9,19 @@ import type { SuperAgentSessionKind } from '@/shared/channels/superAgent'
 
 export type HistoryEngineType = 'claude-code' | 'pi'
 
+/**
+ * getFullSession 的返回：transcript 行由各引擎写入磁盘，宿主原样透传给渲染层，
+ * 行形状按引擎协议各自定义，这里统一按 unknown 数组承载。
+ */
+export interface FullSession {
+  messages: unknown[]
+  metadata?: SessionMetadata | null
+  projectPath: string
+  sessionId: string
+  engineType?: HistoryEngineType
+  engineSessionId?: string
+}
+
 export interface SessionLite {
   projectPath: string
   sessionId: string
@@ -177,7 +190,7 @@ async function readSessionLiteFromFile(
           const rawText = typeof content === 'string'
             ? content
             : Array.isArray(content)
-              ? (content.find((c: any) => c.type === 'text')?.text || '')
+              ? (content.find((c: { type?: string; text?: string }) => c.type === 'text')?.text || '')
               : ''
 
           // 引擎正文带着 @"路径" + Attachments 说明块；侧栏标题/预览只该显示用户输入。
@@ -315,7 +328,7 @@ async function loadAllProjectsSessions(): Promise<SessionLite[]> {
 async function loadFullSession(
   projectPath: string,
   sessionId: string
-): Promise<any> {
+): Promise<FullSession | null> {
   const sessionPath = path.join(getProjectDir(projectPath), `${sessionId}.jsonl`)
   
   if (!fs.existsSync(sessionPath)) {
@@ -323,7 +336,7 @@ async function loadFullSession(
     return null
   }
   
-  const messages: any[] = []
+  const messages: unknown[] = []
   const fileContent = fs.readFileSync(sessionPath, 'utf8')
   const lines = fileContent.split('\n').filter(line => line.trim())
   
@@ -414,7 +427,7 @@ export const SessionHistoryManager = {
     projectPath: string,
     sessionId: string,
     engineType?: HistoryEngineType,
-  ): Promise<any> {
+  ): Promise<FullSession | null> {
     if (engineType === 'pi') return getPiFullSession(sessionId, projectPath)
     if (!engineType && findPiSessionRecord(sessionId)) {
       // 老会话没有 engineType：注册表里有这个 id 就说明它跑过 pi。

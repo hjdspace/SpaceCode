@@ -10,7 +10,7 @@ import { extractErrorCode } from '@/composables/useAutoRetry'
 import { playTaskCompleteSound } from '@/utils/notificationSound'
 import { api } from '@/services/electronAPI'
 import { i18n } from '@/i18n'
-import type { EventHandlerContext } from './types'
+import type { EngineResultPayload, EventHandlerContext } from './types'
 
 export function createTurnEndHandlers(ctx: EventHandlerContext) {
   const {
@@ -93,7 +93,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
   const notifiedSessions = new Map<string, number>()
   const NOTIFICATION_DEBOUNCE_MS = 5_000
 
-  const handleResult = (sessionId: string, ts: TurnState, result: any) => {
+  const handleResult = (sessionId: string, ts: TurnState, result: EngineResultPayload) => {
     const isError = !!result?.is_error
     const observed = isObserved(sessionId)
     const resultText = typeof result?.result === 'string' ? result.result : ''
@@ -261,7 +261,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
           ?.filter(tc => ['Write', 'FileWrite', 'Edit', 'FileEdit', 'MultiEdit'].includes(tc.name))
           .map(tc => ({
             kind: tc.name,
-            path: tc.input?.file_path || tc.input?.path || '',
+            path: (tc.input?.file_path || tc.input?.path || '') as string,
           })) || []
         const verifications = msg.toolCalls
           ?.filter(tc => tc.name === 'Bash' && tc.output)
@@ -324,7 +324,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
               const artifactsApi = getArtifactsApi()
               if (!artifactsApi?.list) return
               const { artifacts } = await artifactsApi.list(workingDir, { scanWorkspaceRoot })
-              const produced = (artifacts || []).filter((a: any) => a.mtime >= turnStart - 1000)
+              const produced = (artifacts || []).filter((a) => a.mtime >= turnStart - 1000)
               if (produced.length === 0) return
               const sess = sink.get(sessionId)
               const target = sess?.messages.find(m => m.id === targetMsgId)
@@ -339,8 +339,8 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
               // design 模式跳过：它有 DesignFileWorkspace 自己的预览区，不去抢。
               if (s.mode !== 'design' && openArtifactPreview) {
                 const previewable = produced
-                  .filter((a: any) => isAutoPreviewPath(a.path) && !autoPreviewedPaths.has(a.path))
-                  .sort((a: any, b: any) => b.mtime - a.mtime)
+                  .filter((a) => isAutoPreviewPath(a.path) && !autoPreviewedPaths.has(a.path))
+                  .sort((a, b) => b.mtime - a.mtime)
                 if (previewable.length > 0) {
                   autoPreviewedPaths.add(previewable[0].path)
                   openArtifactPreview(previewable[0].path)
@@ -442,7 +442,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
     }
   }
 
-  const handleError = (sessionId: string, ts: TurnState, error: any) => {
+  const handleError = (sessionId: string, ts: TurnState, error: unknown) => {
     if (ts.settled) return
     flushContentPatch(sessionId, ts)
     // 回合以任何非 result 方式终结（报错 / 自动重试挂起 / 中止后错误压制）都要

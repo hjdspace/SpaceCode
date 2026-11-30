@@ -256,21 +256,31 @@ export function useModelSelector(options?: {
       }
 
       if (result.ok) {
-        const data = JSON.parse(result.data)
-        let models: any[] = []
+        const data: unknown = JSON.parse(result.data)
+        let models: unknown[] = []
 
         if (Array.isArray(data)) {
           models = data
-        } else if (data.data && Array.isArray(data.data)) {
-          models = data.data
-        } else if (data.models && Array.isArray(data.models)) {
-          models = data.models
+        } else if (data && typeof data === 'object') {
+          // OpenAI 风格 { data: [...] } 与 Ollama 风格 { models: [...] } 两种包装
+          const record = data as { data?: unknown; models?: unknown }
+          if (Array.isArray(record.data)) {
+            models = record.data
+          } else if (Array.isArray(record.models)) {
+            models = record.models
+          }
         }
 
         if (models.length > 0) {
-          fetchedModels.value = models.map((m: any) => ({
-            label: m.name || m.id || String(m),
-            value: m.id || m.name || String(m)
+          const fieldOf = (m: unknown, key: string): string | null => {
+            const value = typeof m === 'object' && m !== null
+              ? (m as Record<string, unknown>)[key]
+              : undefined
+            return value ? String(value) : null
+          }
+          fetchedModels.value = models.map(m => ({
+            label: fieldOf(m, 'name') ?? fieldOf(m, 'id') ?? String(m),
+            value: fieldOf(m, 'id') ?? fieldOf(m, 'name') ?? String(m)
           }))
         }
       } else {

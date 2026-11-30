@@ -133,6 +133,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import type { WebviewTag } from 'electron'
 import { useI18n } from 'vue-i18n'
 import { Loader2, ExternalLink, FolderOpen, Download } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
@@ -172,7 +173,7 @@ const htmlPreviewUrl = ref('')
 const screenshotPages = ref<ScreenshotPage[]>([])
 const watchUrl = ref('')
 const watchId = ref('')
-const previewWebviewRef = ref<any>(null)
+const previewWebviewRef = ref<WebviewTag | null>(null)
 
 /** OfficeCLI binary 缺失检测 */
 const binaryMissing = computed(() =>

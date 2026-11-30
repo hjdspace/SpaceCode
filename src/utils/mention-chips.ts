@@ -238,7 +238,7 @@ export function renderContentWithAttachments(text: string, images?: ImageAttachm
 /**
  * Generate a plain text string that includes image markers.
  */
-export function buildContentWithMarkers(text: string, _attachments: any[]): string {
+export function buildContentWithMarkers(text: string, _attachments: unknown[]): string {
   let content = text || ''
   
   // Add @file / @folder markers

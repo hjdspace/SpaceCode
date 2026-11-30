@@ -198,9 +198,67 @@ export interface SessionConfig {
 
 export type ProcessStatus = 'starting' | 'active' | 'idle' | 'suspended' | 'exited'
 
+/**
+ * 引擎 stream_event 内嵌/扁平化的流事件最小形状（`msg.event || msg` 两条路都可能是它）。
+ */
+export interface SDKStreamEvent {
+  type?: string
+  message?: { content?: unknown; model?: unknown }
+  content_block?: { type?: string; name?: string; id?: string }
+  delta?: { type?: string }
+  [key: string]: unknown
+}
+
+/** assistant / user 轮 message.content 数组里 block 的最小形状（工具账与日志需要）。 */
+export interface SDKContentBlock {
+  type?: string
+  text?: string
+  thinking?: string
+  name?: string
+  id?: string
+  tool_use_id?: string
+  [key: string]: unknown
+}
+
+/**
+ * 引擎 stdout 的 stream-json 消息。协议字段由 CLI 写入、跨版本可能缺失：
+ * 常用字段显式声明，其余走 unknown 索引签名、由调用处守卫收窄。
+ */
 export interface SDKMessage {
   type: string
-  [key: string]: any
+  event?: SDKStreamEvent
+  /** stream_event 也可能整体扁平在消息本身上（`msg.event || msg` 兜底），这两个字段同款。 */
+  delta?: { type?: string }
+  content_block?: { type?: string; name?: string; id?: string }
+  id?: string
+  name?: string
+  uuid?: string
+  subtype?: string
+  session_id?: string
+  parent_tool_use_id?: string
+  tool_use_id?: string
+  tool_use?: { id?: string; name?: string; input?: unknown }
+  tool_result?: { tool_use_id?: string; is_error?: unknown; output?: unknown; content?: unknown }
+  message?: { content?: unknown; model?: unknown }
+  input?: unknown
+  output?: unknown
+  content?: unknown
+  result?: unknown
+  stop_reason?: unknown
+  is_error?: unknown
+  num_turns?: number
+  cost_usd?: number
+  duration_ms?: number
+  tools?: unknown[]
+  permissionMode?: unknown
+  permission_mode?: unknown
+  [key: string]: unknown
+}
+
+/** 渲染端传来的聊天附件图片：data 是完整 data URL，用于内联或落盘。 */
+export interface ChatImageAttachment {
+  name: string
+  data: string
 }
 
 const isWindowsCmdLauncher = (p: string): boolean =>
@@ -311,7 +369,7 @@ export class SessionProcess extends EventEmitter {
     debug('SessionProcess', `Constructed | sessionId=${sessionId.slice(0, 8)} | cwd=${config.cwd} | provider=${config.provider} | model=${config.model}`)
 
     this.controlProtocol = new ControlProtocolHandler((message) => this.writeStdin(message))
-    this.controlProtocol.on('sdk_message', (msg: any) => this.handleSDKMessage(msg))
+    this.controlProtocol.on('sdk_message', (msg: unknown) => this.handleSDKMessage(msg as SDKMessage))
     this.controlProtocol.on('permission_request', (req: CanUseToolRequest) => {
       // ── 主机侧 bypass 闸门 ──
       // 完全信任模式下，引擎仍会对模式切换类工具（ExitPlanMode）发 ask——那是引擎
@@ -688,7 +746,7 @@ export class SessionProcess extends EventEmitter {
   /** 侧边任务快照只随本进程首条消息注入一次；进程重建后不重复（历史里已带）。 */
   private sideTaskContextConsumed = false
 
-  sendMessage(content: string, images?: any[]): void {
+  sendMessage(content: string, images?: ChatImageAttachment[]): void {
     if (!this.process?.stdin?.writable) throw new Error('No active process')
     
     info('SessionProcess', `[${this.sessionId.slice(0, 8)}] Sending user message | contentLen=${content.length} | images=${images?.length || 0} | preview="${content.slice(0, 100)}"`)
@@ -852,7 +910,7 @@ export class SessionProcess extends EventEmitter {
     return uploadDir
   }
   
-  private saveImageToTemp(img: any, uploadDir: string): string {
+  private saveImageToTemp(img: ChatImageAttachment, uploadDir: string): string {
     // 从 data URL 提取 base64 数据
     const matches = img.data.match(/^data:([^;]+);base64,(.+)$/)
     if (!matches) {
@@ -1202,7 +1260,7 @@ export class SessionProcess extends EventEmitter {
    * 增量：input_json_delta 是工具入参、tool_execution_delta 是主进程合成的 Bash
    * 旁路，两者都不代表模型开始吐字。
    */
-  private maybeReportFirstTokenLatency(ev: any): void {
+  private maybeReportFirstTokenLatency(ev: SDKStreamEvent | SDKMessage): void {
     const deltaType = ev?.delta?.type
     if (deltaType !== 'text_delta' && deltaType !== 'thinking_delta') return
     const stdinAt = this.latencyMarks.stdinAt
@@ -1263,7 +1321,7 @@ export class SessionProcess extends EventEmitter {
     this.trackLiveToolOutput(msg)
 
     if (msg.type === 'result') {
-      const resultIsError = !!(msg as any).is_error
+      const resultIsError = !!msg.is_error
       // 引擎"空转"result：成功但零输出、num_turns=0 —— 引擎这轮连 API 都没调。
       // 典型成因：--resume 恢复时，被中断轮次合成的 task-notification 排在用户
       // prompt 前面先被处理（shouldQuery=false），引擎随后才会处理排队的真正
@@ -1271,8 +1329,8 @@ export class SessionProcess extends EventEmitter {
       // canSafelySuspend 会放行挂起，SIGTERM 会把还在处理中的用户 prompt 一起杀掉。
       const isNoOpResult =
         !resultIsError &&
-        !String((msg as any).result ?? '').trim() &&
-        (msg as any).num_turns === 0
+        !String(msg.result ?? '').trim() &&
+        msg.num_turns === 0
       if (isNoOpResult) {
         this.status = 'active'
         this.isProcessing = true
@@ -1389,15 +1447,15 @@ export class SessionProcess extends EventEmitter {
     if (msg.type === 'assistant') {
       const content = msg.message?.content
       if (Array.isArray(content)) {
-        const textItem = content.find((c: any) => c.type === 'text')
-        const thinkingItem = content.find((c: any) => c.type === 'thinking')
-        const toolUses = content.filter((c: any) => c.type === 'tool_use')
+        const textItem = content.find((c: SDKContentBlock) => c.type === 'text')
+        const thinkingItem = content.find((c: SDKContentBlock) => c.type === 'thinking')
+        const toolUses = content.filter((c: SDKContentBlock) => c.type === 'tool_use')
         for (const toolUse of toolUses) {
           if (toolUse.id) {
             this.pendingToolCalls.add(toolUse.id)
           }
         }
-        info('SessionProcess', `[${this.sessionId.slice(0, 8)}] assistant message | textLen=${textItem?.text?.length || 0} | thinkingLen=${thinkingItem?.thinking?.length || thinkingItem?.text?.length || 0} | toolCalls=${toolUses.length} | toolNames=[${toolUses.map((t: any) => t.name).join(',')}]`)
+        info('SessionProcess', `[${this.sessionId.slice(0, 8)}] assistant message | textLen=${textItem?.text?.length || 0} | thinkingLen=${thinkingItem?.thinking?.length || thinkingItem?.text?.length || 0} | toolCalls=${toolUses.length} | toolNames=[${toolUses.map((t: SDKContentBlock) => t.name).join(',')}]`)
         traceEvent({
           sessionId: this.sessionId,
           engineSessionId: this.engineSessionId || undefined,
@@ -1406,7 +1464,7 @@ export class SessionProcess extends EventEmitter {
           status: 'completed',
           title: 'Assistant message',
           output: { text: textItem?.text, thinking: thinkingItem?.thinking || thinkingItem?.text },
-          metadata: { toolCalls: toolUses.length, toolNames: toolUses.map((t: any) => t.name) },
+          metadata: { toolCalls: toolUses.length, toolNames: toolUses.map((t: SDKContentBlock) => t.name) },
         })
       } else if (typeof content === 'string') {
         info('SessionProcess', `[${this.sessionId.slice(0, 8)}] assistant message (string) | contentLen=${content.length}`)
@@ -2061,7 +2119,7 @@ export class SessionProcess extends EventEmitter {
       if (!raw.trim()) return null
       const guiSettings = JSON.parse(raw)
       if (!guiSettings || typeof guiSettings !== 'object') return null
-      return buildProxyConfigFromSettings(guiSettings as Record<string, any>)
+      return buildProxyConfigFromSettings(guiSettings)
     } catch (err) {
       warn('SessionProcess', `[${this.sessionId.slice(0, 8)}] Failed to read gui-settings.json for proxy config`, { error: String(err) })
       return null

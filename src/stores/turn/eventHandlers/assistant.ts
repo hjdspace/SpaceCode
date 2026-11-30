@@ -5,7 +5,7 @@ import type { TurnState } from '../types'
 import { createUuid } from '@/utils/uuid'
 import { recordAgentToolCall } from '@/services/teamTranscriptService'
 import { isSyntheticApiErrorAssistant } from './helpers'
-import type { EventHandlerContext } from './types'
+import type { EngineAssistantPayload, EngineTextBlock, EngineThinkingBlock, EngineToolUseBlock, EventHandlerContext } from './types'
 
 export function createAssistantHandlers(ctx: EventHandlerContext) {
   const {
@@ -27,7 +27,7 @@ export function createAssistantHandlers(ctx: EventHandlerContext) {
     addToolTimelineEvent,
   } = timeline
 
-  const handleAssistant = (sessionId: string, ts: TurnState, assistant: any) => {
+  const handleAssistant = (sessionId: string, ts: TurnState, assistant: EngineAssistantPayload) => {
     logger.info('ChatStore', `[${sessionId.slice(0, 8)}] assistant event received`)
 
     // Claude engine writes retry failures as synthetic assistant messages. They
@@ -151,8 +151,8 @@ export function createAssistantHandlers(ctx: EventHandlerContext) {
           }
         } else {
           const textContent = content
-            .filter((c: any) => c.type === 'text')
-            .map((c: any) => c.text || '')
+            .filter((c): c is EngineTextBlock => c.type === 'text')
+            .map((c) => c.text || '')
             .join('')
 
           if (textContent && textContent.length > ts.accumulatedContent.length) {
@@ -175,8 +175,8 @@ export function createAssistantHandlers(ctx: EventHandlerContext) {
           }
 
           const reasoningContent = content
-            .filter((c: any) => c.type === 'thinking')
-            .map((c: any) => c.thinking || c.text || '')
+            .filter((c): c is EngineThinkingBlock => c.type === 'thinking')
+            .map((c) => c.thinking || c.text || '')
             .join('')
 
           if (reasoningContent && !ts.streamingHandledThinking) {
@@ -214,7 +214,7 @@ export function createAssistantHandlers(ctx: EventHandlerContext) {
           }
         }
 
-        const toolUses = content.filter((c: any) => c.type === 'tool_use')
+        const toolUses = content.filter((c): c is EngineToolUseBlock => c.type === 'tool_use')
         for (const toolUse of toolUses) {
           const s = sink.get(sessionId)
           if (s) {

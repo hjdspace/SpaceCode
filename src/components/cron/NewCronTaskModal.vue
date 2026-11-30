@@ -821,8 +821,8 @@ async function submit(content: string, images: ImageAttachment[]) {
       await cronStore.createTask(projectRoot, { ...payload, enabled: true })
     }
     close()
-  } catch (err: any) {
-    await showAlert(t('cron.modal.saveFailed', { error: err?.message || String(err) }))
+  } catch (err) {
+    await showAlert(t('cron.modal.saveFailed', { error: (err instanceof Error ? err.message : '') || String(err) }))
     restorePrompt(prompt)
   } finally {
     submitting.value = false

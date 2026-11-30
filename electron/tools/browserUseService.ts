@@ -686,6 +686,15 @@ interface DesktopLlmCredentials {
   model: string
 }
 
+/** gui-settings.json 里单个 provider 段中 browser-use 需要的字段。 */
+interface GuiProviderConfig {
+  apiKey?: string
+  baseUrl?: string
+  sonnetModel?: string
+  opusModel?: string
+  haikuModel?: string
+}
+
 /**
  * 从桌面程序 GUI 设置中提取当前启用的 LLM 凭证。
  *
@@ -699,7 +708,7 @@ function getDesktopLlmCredentials(): DesktopLlmCredentials | null {
   if (!gui) return null
   const authMethod = gui.authMethod as string | undefined
 
-  const pick = (cfg: any, provider: DesktopLlmCredentials['provider']): DesktopLlmCredentials | null => {
+  const pick = (cfg: GuiProviderConfig | undefined, provider: DesktopLlmCredentials['provider']): DesktopLlmCredentials | null => {
     if (!cfg) return null
     const apiKey = (cfg.apiKey || '').trim()
     if (!apiKey) return null

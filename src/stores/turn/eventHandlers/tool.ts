@@ -8,7 +8,7 @@ import {
   recordAgentToolCall,
   isAgentLaunchResult,
 } from '@/services/teamTranscriptService'
-import type { EventHandlerContext } from './types'
+import type { EngineToolResultPayload, EngineToolUsePayload, EventHandlerContext } from './types'
 
 export function createToolHandlers(ctx: EventHandlerContext) {
   const {
@@ -23,7 +23,7 @@ export function createToolHandlers(ctx: EventHandlerContext) {
   } = ctx
   const { updateTimelineEvent, addToolTimelineEvent } = timeline
 
-  const handleToolUse = (sessionId: string, ts: TurnState, toolUse: any) => {
+  const handleToolUse = (sessionId: string, ts: TurnState, toolUse: EngineToolUsePayload) => {
     const toolNameLog = toolUse.name || toolUse.tool_use?.name || 'Unknown Tool'
     logger.info('ChatStore', `[${sessionId.slice(0, 8)}] tool_use event | name=${toolNameLog}`)
     const s = sink.get(sessionId)
@@ -78,7 +78,7 @@ export function createToolHandlers(ctx: EventHandlerContext) {
     }
   }
 
-  const handleToolResult = (sessionId: string, ts: TurnState, toolResult: any) => {
+  const handleToolResult = (sessionId: string, ts: TurnState, toolResult: EngineToolResultPayload) => {
     const resultToolUseIdLog = toolResult.tool_use_id || toolResult.tool_result?.tool_use_id
     const resultIsErrorLog = toolResult.is_error || toolResult.tool_result?.is_error
     logger.info('ChatStore', `[${sessionId.slice(0, 8)}] tool_result event | toolUseId=${resultToolUseIdLog?.slice(0, 8)} | error=${!!resultIsErrorLog}`)

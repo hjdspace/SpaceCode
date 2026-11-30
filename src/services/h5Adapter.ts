@@ -3,10 +3,24 @@
 
 import { h5ApiClient } from './h5ApiClient'
 import { h5WebSocketClient } from './h5WebSocketClient'
-import type { ExtensionDialogAnswer } from '@/shared/channels/claudeCode'
+import type { EngineExitEvent, EngineEvictionBlockedEvent, EngineSuspendedEvent, ExtensionDialogAnswer, PermissionMode } from '@/shared/channels/claudeCode'
+import type { EffortLevel } from '@/shared/effort'
 import type { ElectronClaudeCodeAPI } from '@/types/electron'
+import type { CliUpdateState, InstallProgress } from '@/services/electronAPI'
 
-type EventCallback = (data: { sessionId: string; data: any }) => void
+type EventCallback = (data: { sessionId: string; data: unknown }) => void
+
+/**
+ * control_request 协议的 permission decision 载荷 — 引擎经主进程原样透传
+ * （形状见 electron/engine/engines/types 的 PermissionDecision）。
+ */
+interface PermissionDecision {
+  behavior?: 'allow' | 'deny' | 'ask'
+  updatedInput?: Record<string, unknown>
+  decisionClassification?: 'user_temporary' | 'user_permanent'
+  message?: string
+  interrupt?: boolean
+}
 
 /** 显式提示但不中断：桌面端专属能力（H5 无对应入口），调用方为 fire-and-forget */
 function h5DesktopOnly(feature: string): Promise<void> {
@@ -22,13 +36,13 @@ function h5DesktopOnly(feature: string): Promise<void> {
 export function createH5Adapter(): ElectronClaudeCodeAPI {
   return {
     // ── 会话生命周期 ──
-    startSession: (sessionId: string, config: any) =>
+    startSession: (sessionId: string, config: unknown) =>
       h5ApiClient.startSession(sessionId, config),
 
     sendMessage: (
       sessionId: string,
       content: string,
-      images?: any[],
+      images?: unknown[],
       meta?: { clientMessageId?: string; displayContent?: string },
     ) =>
       h5ApiClient.sendMessage(sessionId, content, images, meta),
@@ -91,27 +105,29 @@ export function createH5Adapter(): ElectronClaudeCodeAPI {
     respondPermission: async (
       sessionId: string,
       requestId: string,
-      decision: any,
+      decision: unknown,
     ) => {
-      if (decision?.behavior === 'allow') {
+      // type-assertion: decision 由引擎经主进程原样透传（unknown 入参），形状见 PermissionDecision
+      const d = decision as PermissionDecision | undefined
+      if (d?.behavior === 'allow') {
         return h5ApiClient.allowPermission(
           sessionId,
           requestId,
-          decision.updatedInput,
-          decision.decisionClassification,
+          d.updatedInput,
+          d.decisionClassification,
         )
       } else {
         return h5ApiClient.denyPermission(
           sessionId,
           requestId,
-          decision?.message || 'Denied',
-          decision?.interrupt ? { interrupt: true } : undefined,
+          d?.message || 'Denied',
+          d?.interrupt ? { interrupt: true } : undefined,
         )
       }
     },
 
     // H5: 权限模式/模型/思考等级换挡走真实引擎 control_request
-    setPermissionMode: (sessionId: string, mode: any) =>
+    setPermissionMode: (sessionId: string, mode: PermissionMode) =>
       h5ApiClient.setPermissionMode(sessionId, mode),
     setModel: (sessionId: string, model: string | undefined) =>
       h5ApiClient.setModel(sessionId, model),
@@ -119,7 +135,7 @@ export function createH5Adapter(): ElectronClaudeCodeAPI {
       const res = await h5ApiClient.updateThinkingLevel(sessionId, enabled)
       return res.timing
     },
-    updateEffortLevel: async (sessionId: string, level: any) => {
+    updateEffortLevel: async (sessionId: string, level: EffortLevel) => {
       const res = await h5ApiClient.updateEffortLevel(sessionId, level)
       return res.timing
     },
@@ -160,8 +176,8 @@ export function createH5Adapter(): ElectronClaudeCodeAPI {
     getCliUpdateState: () => Promise.resolve(null),
     checkCliUpdate: (_options?: { force?: boolean }) => Promise.resolve(null),
     updateCli: () => Promise.resolve(null),
-    onInstallProgress: (_callback: (progress: any) => void) => () => {},
-    onCliUpdateState: (_callback: (state: any) => void) => () => {},
+    onInstallProgress: (_callback: (progress: InstallProgress) => void) => () => {},
+    onCliUpdateState: (_callback: (state: CliUpdateState | null) => void) => () => {},
 
     // H5: 代理开关 / 引擎来源切换属桌面端设置（H5 下设置面板不渲染）
     getProxyStatus: () => Promise.resolve(null),
@@ -175,55 +191,55 @@ export function createH5Adapter(): ElectronClaudeCodeAPI {
       h5ApiClient.findAgentTranscriptByToolUse(projectPath, sessionId, toolUseId),
 
     // ── 事件监听（通过 WebSocket）──
-    onAssistant: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onAssistant: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('assistant', callback),
 
-    onUser: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onUser: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('user', callback),
 
-    onSystem: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onSystem: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('system', callback),
 
-    onToolUse: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onToolUse: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('tool_use', callback),
 
-    onToolResult: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onToolResult: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('tool_result', callback),
 
-    onResult: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onResult: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('result', callback),
 
-    onStreamEvent: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onStreamEvent: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('stream_event', callback),
 
     onLog: (callback: (data: { sessionId: string; data: string }) => void) =>
       h5WebSocketClient.on('log', callback as EventCallback),
 
-    onExit: (callback: (data: { sessionId: string; data: any }) => void) =>
-      h5WebSocketClient.on('exit', callback),
+    onExit: (callback: (data: EngineExitEvent) => void) =>
+      h5WebSocketClient.on('exit', callback as EventCallback),
 
-    onSuspended: (callback: (data: { sessionId: string; data: any }) => void) =>
-      h5WebSocketClient.on('suspended', callback),
+    onSuspended: (callback: (data: EngineSuspendedEvent) => void) =>
+      h5WebSocketClient.on('suspended', callback as EventCallback),
 
-    onEvictionBlocked: (callback: (data: { sessionId: string; data: any }) => void) =>
-      h5WebSocketClient.on('eviction_blocked', callback),
+    onEvictionBlocked: (callback: (data: EngineEvictionBlockedEvent) => void) =>
+      h5WebSocketClient.on('eviction_blocked', callback as EventCallback),
 
-    onPermissionRequest: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onPermissionRequest: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('permission_request', callback),
 
-    onPermissionRequestCancelled: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onPermissionRequestCancelled: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('permission_request_cancelled', callback),
 
-    onElicitationRequest: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onElicitationRequest: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('elicitation_request', callback),
 
-    onExtensionDialogRequest: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onExtensionDialogRequest: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('extension_dialog_request', callback),
 
-    onExtensionDialogClosed: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onExtensionDialogClosed: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('extension_dialog_closed', callback),
 
-    onError: (callback: (data: { sessionId: string; data: any }) => void) =>
+    onError: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('error', callback),
   } satisfies ElectronClaudeCodeAPI
 }

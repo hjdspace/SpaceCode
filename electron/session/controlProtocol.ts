@@ -41,7 +41,7 @@ export interface CanUseToolRequest {
   blockedPath?: string
   decisionReason?: string
   permissionSuggestions?: PermissionUpdate[]
-  raw: any
+  raw: unknown
 }
 
 export interface ElicitationRequest {
@@ -53,7 +53,7 @@ export interface ElicitationRequest {
   url?: string
   elicitationId?: string
   requestedSchema?: Record<string, unknown>
-  raw: any
+  raw: unknown
 }
 
 export interface HookCallbackRequest {
@@ -62,44 +62,44 @@ export interface HookCallbackRequest {
   callbackId: string
   input: unknown
   toolUseId?: string
-  raw: any
+  raw: unknown
 }
 
 export interface UnknownControlRequest {
   kind: 'unknown_control_request'
   requestId: string
   subtype: string
-  raw: any
+  raw: unknown
 }
 
 export interface ControlResponseSuccess {
   kind: 'control_response_success'
   requestId: string
   response?: Record<string, unknown>
-  raw: any
+  raw: unknown
 }
 
 export interface ControlResponseError {
   kind: 'control_response_error'
   requestId: string
   error: string
-  raw: any
+  raw: unknown
 }
 
 export interface ControlCancel {
   kind: 'control_cancel_request'
   requestId: string
-  raw: any
+  raw: unknown
 }
 
 export interface KeepAlive {
   kind: 'keep_alive'
-  raw: any
+  raw: unknown
 }
 
 export interface PassThroughMessage {
   kind: 'sdk_message'
-  raw: any
+  raw: unknown
 }
 
 export type ParsedInbound =
@@ -118,15 +118,18 @@ export type ParsedInbound =
  * recognized control envelope is wrapped as `sdk_message` so callers can
  * forward it untouched to their existing SDK-message handler.
  */
-export function classifyInboundMessage(msg: any): ParsedInbound {
+export function classifyInboundMessage(msg: unknown): ParsedInbound {
   if (!msg || typeof msg !== 'object') {
     return { kind: 'sdk_message', raw: msg }
   }
 
-  if (msg.type === 'control_request') {
+  // type-assertion: stdout JSON 已知是引擎的信封对象；字段跨版本可能缺失，按 unknown 读。
+  const envelope = msg as Record<string, unknown>
+
+  if (envelope.type === 'control_request') {
     const requestId: string =
-      typeof msg.request_id === 'string' ? msg.request_id : ''
-    const inner = msg.request ?? {}
+      typeof envelope.request_id === 'string' ? envelope.request_id : ''
+    const inner = (envelope.request ?? {}) as Record<string, unknown>
     const subtype: string =
       typeof inner.subtype === 'string' ? inner.subtype : ''
 
@@ -202,8 +205,8 @@ export function classifyInboundMessage(msg: any): ParsedInbound {
     }
   }
 
-  if (msg.type === 'control_response') {
-    const resp = msg.response ?? {}
+  if (envelope.type === 'control_response') {
+    const resp = (envelope.response ?? {}) as Record<string, unknown>
     const requestId: string =
       typeof resp.request_id === 'string' ? resp.request_id : ''
     if (resp.subtype === 'success') {
@@ -225,15 +228,15 @@ export function classifyInboundMessage(msg: any): ParsedInbound {
     }
   }
 
-  if (msg.type === 'control_cancel_request') {
+  if (envelope.type === 'control_cancel_request') {
     return {
       kind: 'control_cancel_request',
-      requestId: typeof msg.request_id === 'string' ? msg.request_id : '',
+      requestId: typeof envelope.request_id === 'string' ? envelope.request_id : '',
       raw: msg,
     }
   }
 
-  if (msg.type === 'keep_alive') {
+  if (envelope.type === 'keep_alive') {
     return { kind: 'keep_alive', raw: msg }
   }
 
@@ -471,7 +474,7 @@ import { EventEmitter } from 'events'
 import { randomUUID as randomUUIDFn } from 'crypto'
 
 export interface ControlProtocolHandlerEvents {
-  sdk_message: (msg: any) => void
+  sdk_message: (msg: unknown) => void
   permission_request: (req: CanUseToolRequest) => void
   permission_request_cancelled: (info: { requestId: string; reason?: string }) => void
   elicitation_request: (req: ElicitationRequest) => void
@@ -508,7 +511,7 @@ export class ControlProtocolHandler extends EventEmitter {
     this.buffer = remainder
     const parseErrors: { line: string; error: Error }[] = []
     for (const line of lines) {
-      let parsed: any
+      let parsed: unknown
       try {
         parsed = JSON.parse(line)
       } catch (e) {
@@ -520,7 +523,7 @@ export class ControlProtocolHandler extends EventEmitter {
     return { parseErrors }
   }
 
-  private routeInbound(msg: any): void {
+  private routeInbound(msg: unknown): void {
     const parsed = classifyInboundMessage(msg)
     switch (parsed.kind) {
       case 'can_use_tool':
@@ -660,7 +663,9 @@ export class ControlProtocolHandler extends EventEmitter {
   ): Promise<Record<string, unknown> | undefined> {
     return new Promise((resolve, reject) => {
       const requestId = message.request_id
-      const subtype = String((message.request as any)?.subtype ?? message.type ?? 'unknown')
+      // type-assertion: request 是构造方拼的 Record 负载，subtype 只是日志展示用字段
+      const req = message.request as Record<string, unknown> | undefined
+      const subtype = String(req?.subtype ?? message.type ?? 'unknown')
       const timer =
         timeoutMs > 0
           ? setTimeout(() => {

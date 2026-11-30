@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events'
 import { spawn, execFile } from 'child_process'
+import type { IncomingMessage } from 'http'
 import { app } from 'electron'
 import * as path from 'path'
 import * as fs from 'fs'
@@ -35,6 +36,45 @@ export interface RtkGainStats {
   weekly?: Array<{ weekStart: string; weekEnd: string; commands: number; savedTokens: number }>
   monthly?: Array<{ month: string; commands: number; savedTokens: number }>
   byCommand?: Record<string, { commands: number; savedTokens: number }>
+}
+
+/**
+ * `rtk gain --format json` 的 wire 载荷。字段跨版本会缺失或改名（snake_case 与
+ * camelCase 并存），解析侧全部按可选处理；格式说明见 parseGainStats。
+ */
+interface RtkStatsRow {
+  date?: string
+  week_start?: string
+  week_end?: string
+  month?: string
+  commands?: number
+  saved_tokens?: number
+  savedTokens?: number
+}
+
+interface RtkStatsPayload {
+  total_commands?: number
+  total_tokens?: number
+  total_saved_tokens?: number
+  tokens_saved?: number
+  total_saved_usd?: number
+  usd_saved?: number
+  save_rate?: number
+  daily?: RtkStatsRow[]
+  weekly?: RtkStatsRow[]
+  monthly?: RtkStatsRow[]
+  by_command?: RtkGainStats['byCommand']
+  summary?: {
+    total_commands?: number
+    total_input?: number
+    total_saved?: number
+    total_saved_tokens?: number
+    total_saved_usd?: number
+    avg_savings_pct?: number
+    daily?: RtkStatsRow[]
+    weekly?: RtkStatsRow[]
+    monthly?: RtkStatsRow[]
+  }
 }
 
 export interface RtkStatus {
@@ -526,7 +566,7 @@ class RtkManager extends EventEmitter {
           reject(err)
         }
 
-        const handleResponse = (res: any) => {
+        const handleResponse = (res: IncomingMessage) => {
           responseStarted = true
           cleanup()
           if ((res.statusCode === 301 || res.statusCode === 302) && redirects < 5) {
@@ -544,7 +584,7 @@ class RtkManager extends EventEmitter {
             return
           }
 
-          const total = parseInt(res.headers['content-length'] || '0', 10)
+          const total = parseInt(String(res.headers['content-length'] || '0'), 10)
           let downloaded = 0
 
           res.on('data', (chunk: Buffer) => {
@@ -778,7 +818,7 @@ class RtkManager extends EventEmitter {
    * 旧版扁平格式（兼容）:
    * { "total_commands", "total_saved_tokens", ... }
    */
-  private parseGainStats(data: any): RtkGainStats {
+  private parseGainStats(data: RtkStatsPayload): RtkGainStats {
     const stats: RtkGainStats = {}
 
     // ── 新格式：summary 嵌套对象 (v0.43+) ──
@@ -830,7 +870,7 @@ class RtkManager extends EventEmitter {
     // daily: RTK v0.43+ 使用 saved_tokens (snake_case)，前端期望 savedTokens (camelCase)
     const dailyRaw = data.daily ?? summary.daily
     if (Array.isArray(dailyRaw)) {
-      stats.daily = dailyRaw.map((d: any) => ({
+      stats.daily = dailyRaw.map((d) => ({
         date: d.date ?? '',
         commands: d.commands ?? 0,
         savedTokens: d.saved_tokens ?? d.savedTokens ?? 0,
@@ -840,7 +880,7 @@ class RtkManager extends EventEmitter {
     // weekly
     const weeklyRaw = data.weekly ?? summary.weekly
     if (Array.isArray(weeklyRaw)) {
-      stats.weekly = weeklyRaw.map((w: any) => ({
+      stats.weekly = weeklyRaw.map((w) => ({
         weekStart: w.week_start ?? '',
         weekEnd: w.week_end ?? '',
         commands: w.commands ?? 0,
@@ -851,7 +891,7 @@ class RtkManager extends EventEmitter {
     // monthly
     const monthlyRaw = data.monthly ?? summary.monthly
     if (Array.isArray(monthlyRaw)) {
-      stats.monthly = monthlyRaw.map((m: any) => ({
+      stats.monthly = monthlyRaw.map((m) => ({
         month: m.month ?? '',
         commands: m.commands ?? 0,
         savedTokens: m.saved_tokens ?? m.savedTokens ?? 0,

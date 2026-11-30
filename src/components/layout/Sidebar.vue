@@ -411,6 +411,7 @@
 import { defineAsyncComponent, ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useChatSessionStore } from '@/stores/chatSession'
+import type { Message } from '@/types'
 import { useAppStore, type AppMode } from '@/stores/app'
 import { useSettingsStore } from '@/stores/settings'
 import { useScmStore } from '@/stores/scm'
@@ -827,8 +828,8 @@ async function handleSelectSession(sessionId: string) {
           if (restoredMessages.length > 0) {
             selected.messages = restoredMessages.map((m, i) => ({
               ...m,
-              timestamp: (m as any).timestamp ?? Date.now() - (restoredMessages.length - i) * 1000,
-            })) as any
+              timestamp: m.timestamp ?? Date.now() - (restoredMessages.length - i) * 1000,
+            })) as unknown as Message[] // type-assertion: RestoredMessage 的 id/timestamp 为可选而 Message 必填，恢复路径保证运行时字段完整；保持原逻辑不变
             sessionStore.saveToStorage()
             console.log('[H5] Loaded', restoredMessages.length, 'messages for session', sessionId.slice(0, 8))
           }

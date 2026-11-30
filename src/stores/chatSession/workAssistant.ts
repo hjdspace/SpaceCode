@@ -1,8 +1,16 @@
 import type { ComputedRef } from 'vue'
 import type { Session, Message } from '@/types'
 import type { WorkAssistantBinding } from '@/types/workRouting'
+import type { PermissionMode } from '@/shared/channels/claudeCode'
 import { api } from '@/services/electronAPI'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
+
+/** assistant.permission 配置里合法的权限模式；越界值回落到 default。 */
+const PERMISSION_MODES = ['default', 'plan', 'acceptEdits', 'bypassPermissions'] as const
+
+function toPermissionMode(value: string): PermissionMode {
+  return PERMISSION_MODES.find(mode => mode === value) ?? 'default'
+}
 
 export interface WorkAssistantSliceDeps {
   appStore: { workWorkspace?: string; projectRoot?: string }
@@ -78,7 +86,7 @@ export function createWorkAssistantSlice(deps: WorkAssistantSliceDeps) {
     if (assistant.permission) {
       const { usePermissionPolicyStore } = await import('../permissionPolicy')
       const policyStore = usePermissionPolicyStore()
-      await policyStore.setPermissionMode(session.id, assistant.permission as any)
+      await policyStore.setPermissionMode(session.id, toPermissionMode(assistant.permission))
     }
 
     // 不在此处立即展开 Artifacts 面板：用户尚未发送消息、LLM 尚未生成产物。
@@ -195,7 +203,7 @@ export function createWorkAssistantSlice(deps: WorkAssistantSliceDeps) {
     if (assistant.permission) {
       const { usePermissionPolicyStore } = await import('../permissionPolicy')
       const policyStore = usePermissionPolicyStore()
-      await policyStore.setPermissionMode(session.id, assistant.permission as any)
+      await policyStore.setPermissionMode(session.id, toPermissionMode(assistant.permission))
     }
   }
 

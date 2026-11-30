@@ -6,7 +6,8 @@ export type UpdateStatus = 'idle' | 'checking' | 'available' | 'downloading' | '
 export interface UpdateInfo {
   version: string
   releaseDate?: string
-  releaseNotes?: any
+  /** electron-updater 的 releaseNotes（本仓库 channel 定义为 string） */
+  releaseNotes?: string | null
   releaseName?: string
 }
 
@@ -125,9 +126,9 @@ export function useAutoUpdate() {
         scheduleReset(5000)
       }
       // 成功时由 onAvailable / onNotAvailable 回调设置状态
-    } catch (err: any) {
+    } catch (err) {
       status.value = 'error'
-      errorMessage.value = err.message
+      errorMessage.value = err instanceof Error ? err.message : String(err)
       scheduleReset(5000)
     }
   }
@@ -157,10 +158,10 @@ export function useAutoUpdate() {
         scheduleReset(5000)
       }
       // 下载成功时由 onDownloaded 回调设置状态
-    } catch (err: any) {
+    } catch (err) {
       clearDownloadTimeout()
       status.value = 'error'
-      errorMessage.value = err.message
+      errorMessage.value = err instanceof Error ? err.message : String(err)
       scheduleReset(5000)
     }
   }

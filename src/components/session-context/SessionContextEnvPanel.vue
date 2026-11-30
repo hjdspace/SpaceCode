@@ -329,7 +329,7 @@ async function handleCheckout(branchName: string) {
   try {
     await scmStore.checkoutBranch(branchName)
     sessionContext.closeBranchDropdown()
-  } catch (e: any) {
+  } catch (e) {
     console.error('[EnvPanel] Checkout failed:', e)
   }
 }

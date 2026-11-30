@@ -1,4 +1,4 @@
-import type { Session } from '@/types'
+import type { Session, Message, ImageAttachment, Attachment } from '@/types'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { applyGenuiCardBudget, sanitizeGenuiSession } from '@/lib/genui/cardLifecycle'
 
@@ -39,15 +39,32 @@ interface StorageStats {
   compressionRatio: number
 }
 
+/**
+ * 落盘链路里图片附件的动态形状：运行时 ImageAttachment 之外，
+ * 还允许上一轮落盘往返带回的旁挂字段 contentUrl（剥离 base64 时有意保留）。
+ */
+type ImageAttachmentLike = ImageAttachment & { contentUrl?: string }
+
+/**
+ * 消息附件在落盘链路里的动态形状：运行时 Attachment/ImageAttachment 之外，
+ * 还允许历史 JSONL 数据带回的 id/type/mimeType/contentUrl 旁挂字段。
+ */
+type PersistableAttachment = (Attachment | ImageAttachment) & {
+  id?: string
+  type?: string
+  mimeType?: string
+  contentUrl?: string
+}
+
 // ============================================================
 // Logger (injectable)
 // ============================================================
 
 export interface PersistenceLogger {
-  debug: (scope: string, message: string, data?: any) => void
-  info: (scope: string, message: string, data?: any) => void
-  warn: (scope: string, message: string, data?: any) => void
-  error: (scope: string, message: string, data?: any) => void
+  debug: (scope: string, message: string, data?: unknown) => void
+  info: (scope: string, message: string, data?: unknown) => void
+  warn: (scope: string, message: string, data?: unknown) => void
+  error: (scope: string, message: string, data?: unknown) => void
 }
 
 const defaultLogger: PersistenceLogger = {
@@ -128,7 +145,7 @@ export function stripPersistedPayload(
   return sessions.map(session => ({
     ...session,
     messages: session.messages.map(msg => {
-      const next: any = { ...msg }
+      const next: Message = { ...msg }
 
       if (next.content && next.content.length > maxContent) {
         next.content = truncateText(next.content, maxContent, '\n\n[Truncated for storage]')
@@ -142,7 +159,7 @@ export function stripPersistedPayload(
       }
 
       if (next.toolCalls?.length) {
-        next.toolCalls = next.toolCalls.map((toolCall: any) => ({
+        next.toolCalls = next.toolCalls.map((toolCall) => ({
           ...toolCall,
           output:
             toolCall.output && toolCall.output.length > maxToolOutput
@@ -152,7 +169,7 @@ export function stripPersistedPayload(
       }
 
       if (next.toolResults?.length) {
-        next.toolResults = next.toolResults.map((toolResult: any) => ({
+        next.toolResults = next.toolResults.map((toolResult) => ({
           ...toolResult,
           output:
             toolResult.output.length > maxToolOutput
@@ -162,7 +179,7 @@ export function stripPersistedPayload(
       }
 
       if (next.timelineEvents?.length) {
-        next.timelineEvents = next.timelineEvents.map((event: any) => ({
+        next.timelineEvents = next.timelineEvents.map((event) => ({
           ...event,
           content:
             event.content && event.content.length > maxTimelineContent
@@ -246,25 +263,25 @@ export function stripLargeAttachmentData(sessions: Session[]): Session[] {
     ...session,
     messages: session.messages.map(msg => {
       const hasImages = !!msg.imageAttachments?.length
-      const hasAttImages = Array.isArray(msg.attachments) && msg.attachments.some((a: any) => a?.type === 'image')
+      const hasAttImages = Array.isArray(msg.attachments) && msg.attachments.some((a: PersistableAttachment) => a?.type === 'image')
       if (!hasImages && !hasAttImages) return msg
-      const next: any = { ...msg }
+      const next: Message = { ...msg }
       if (hasImages) {
-        next.imageAttachments = msg.imageAttachments!.map((img: any) => ({
+        next.imageAttachments = msg.imageAttachments!.map((img: ImageAttachmentLike) => ({
           id: img.id,
           name: img.name,
           type: img.type,
           mimeType: img.mimeType,
           contentUrl: img.contentUrl,
           // 丢弃 data / previewUrl（base64），重新加载时显示占位
-        }))
+        })) as unknown as ImageAttachment[] // type-assertion: 剥离 base64 后的形状与运行时 ImageAttachment 有意不同（无 previewUrl/data，带 contentUrl），重载侧按占位渲染
       }
       if (hasAttImages) {
-        next.attachments = (msg.attachments as any[]).map(att =>
+        next.attachments = (msg.attachments as PersistableAttachment[]).map(att =>
           att?.type === 'image'
             ? { id: att.id, name: att.name, type: att.type, mimeType: att.mimeType, contentUrl: att.contentUrl }
             : att
-        )
+        ) as Message['attachments'] // type-assertion: 落盘附件是剥离后的动态形状，与运行时 Attachment/ImageAttachment 有意不同
       }
       return next
     })
@@ -312,22 +329,22 @@ export function prepareSessionsForStorage(
   const prepared = persistable.map(session => ({
     ...session,
     messages: session.messages.map(msg => {
-      const next: any = { ...msg }
+      const next: Message = { ...msg }
 
       // ── 剥离大附件 base64（原 stripLargeAttachmentData 逻辑）──
       const hasImages = !!next.imageAttachments?.length
-      const hasAttImages = Array.isArray(next.attachments) && next.attachments.some((a: any) => a?.type === 'image')
+      const hasAttImages = Array.isArray(next.attachments) && next.attachments.some((a: PersistableAttachment) => a?.type === 'image')
       if (hasImages) {
-        next.imageAttachments = next.imageAttachments.map((img: any) => ({
+        next.imageAttachments = next.imageAttachments!.map((img: ImageAttachmentLike) => ({
           id: img.id, name: img.name, type: img.type, mimeType: img.mimeType, contentUrl: img.contentUrl,
-        }))
+        })) as unknown as ImageAttachment[] // type-assertion: 剥离 base64 后的形状与运行时 ImageAttachment 有意不同（无 previewUrl/data，带 contentUrl），重载侧按占位渲染
       }
       if (hasAttImages) {
-        next.attachments = next.attachments.map((att: any) =>
+        next.attachments = (next.attachments as PersistableAttachment[]).map(att =>
           att?.type === 'image'
             ? { id: att.id, name: att.name, type: att.type, mimeType: att.mimeType, contentUrl: att.contentUrl }
             : att
-        )
+        ) as Message['attachments'] // type-assertion: 落盘附件是剥离后的动态形状，与运行时 Attachment/ImageAttachment 有意不同
       }
 
       // ── 截断 payload（原 stripPersistedPayload 逻辑）──
@@ -338,7 +355,7 @@ export function prepareSessionsForStorage(
         next.reasoning = { ...next.reasoning, content: truncateText(next.reasoning.content, maxReasoning, '…') }
       }
       if (next.toolCalls?.length) {
-        next.toolCalls = next.toolCalls.map((toolCall: any) => ({
+        next.toolCalls = next.toolCalls.map((toolCall) => ({
           ...toolCall,
           output: toolCall.output && toolCall.output.length > maxToolOutput
             ? truncateText(toolCall.output, maxToolOutput, '\n[Truncated for storage]')
@@ -346,7 +363,7 @@ export function prepareSessionsForStorage(
         }))
       }
       if (next.toolResults?.length) {
-        next.toolResults = next.toolResults.map((toolResult: any) => ({
+        next.toolResults = next.toolResults.map((toolResult) => ({
           ...toolResult,
           output: toolResult.output.length > maxToolOutput
             ? truncateText(toolResult.output, maxToolOutput, '\n[Truncated for storage]')
@@ -354,7 +371,7 @@ export function prepareSessionsForStorage(
         }))
       }
       if (next.timelineEvents?.length) {
-        next.timelineEvents = next.timelineEvents.map((event: any) => ({
+        next.timelineEvents = next.timelineEvents.map((event) => ({
           ...event,
           content: event.content && event.content.length > maxTimelineContent
             ? truncateText(event.content, maxTimelineContent, '…')
@@ -418,9 +435,10 @@ export function loadSessionsFromStorage(): Session[] {
       const data = saved.startsWith('C:') || saved.startsWith('R:')
         ? decompressData(saved)
         : saved
-      const sessions = JSON.parse(data)
+      // localStorage 里的历史数据形状以 Session 为准，但字段可能有缺省/漂移，读取侧逐项兜底
+      const sessions = JSON.parse(data) as Session[]
       if (!Array.isArray(sessions)) return []
-      const loaded = (sessions || []).map((s: any) => ({
+      const loaded = (sessions || []).map((s) => ({
         ...s,
         processStatus: s.processStatus || 'none',
         isTabOpen: s.isTabOpen ?? false,

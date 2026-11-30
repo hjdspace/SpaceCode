@@ -5,9 +5,10 @@ import type { TurnState } from '../types'
 import { MAX_INMEMORY_TOOL_OUTPUT } from '../types'
 import { isAgentLaunchResult, recordAgentToolCall } from '@/services/teamTranscriptService'
 import { buildMessagesFromHistory } from '@/utils/sessionRestore'
+import type { MessageMetadata } from '@/types'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import { remoteUserContent } from './helpers'
-import type { EventHandlerContext } from './types'
+import type { EngineToolResultBlock, EngineUserMessagePayload, EventHandlerContext, RemoteUserMessagePayload } from './types'
 
 export function createUserHandlers(ctx: EventHandlerContext) {
   const {
@@ -27,7 +28,7 @@ export function createUserHandlers(ctx: EventHandlerContext) {
   } = ctx
   const { updateTimelineEvent } = timeline
 
-  const handleRemoteUserMessage = (sessionId: string, data: any): void => {
+  const handleRemoteUserMessage = (sessionId: string, data: RemoteUserMessagePayload): void => {
     if (!sessionId) return
     const content = remoteUserContent(data)
     const startTurn = data?.startTurn !== false
@@ -101,7 +102,8 @@ export function createUserHandlers(ctx: EventHandlerContext) {
         ...(messageId ? { id: messageId } : {}),
         role: data?.role === 'assistant' ? 'assistant' : 'user',
         content,
-        metadata: { source: 'h5' } as any,
+        // type-assertion: source 是推送来源标记（'h5'），MessageMetadata 未声明该字段，仅写入不读取
+        metadata: { source: 'h5' } as unknown as MessageMetadata,
       })
     }
 
@@ -115,9 +117,9 @@ export function createUserHandlers(ctx: EventHandlerContext) {
     beginTurn(sessionId, { isAutonomous: true })
   }
 
-  const handleUser = (sessionId: string, ts: TurnState, userMsg: any) => {
+  const handleUser = (sessionId: string, ts: TurnState, userMsg: EngineUserMessagePayload) => {
     if (userMsg.message?.content && Array.isArray(userMsg.message.content)) {
-      const toolResults = userMsg.message.content.filter((c: any) => c.type === 'tool_result')
+      const toolResults = userMsg.message.content.filter((c): c is EngineToolResultBlock => c.type === 'tool_result')
       for (const toolResult of toolResults) {
         const s = sink.get(sessionId)
         if (s) {

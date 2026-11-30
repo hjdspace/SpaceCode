@@ -92,9 +92,9 @@ export function registerCronIPCHandlers(): void {
   ipcMain.handle('cron:create', async (_event, projectRoot: string, task: Omit<CronTask, 'id' | 'createdAt' | 'enabled'> & { enabled?: boolean }) => {
     try {
       return await addCronTask(task, projectRoot)
-    } catch (err: any) {
+    } catch (err) {
       error('Cron', 'cron:create failed', err)
-      return { error: err.message || String(err) }
+      return { error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -102,9 +102,9 @@ export function registerCronIPCHandlers(): void {
     try {
       await updateCronTask(id, updates, projectRoot)
       return { success: true }
-    } catch (err: any) {
+    } catch (err) {
       error('Cron', 'cron:update failed', err)
-      return { success: false, error: err.message || String(err) }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -112,9 +112,9 @@ export function registerCronIPCHandlers(): void {
     try {
       await deleteCronTask(id, projectRoot)
       return { success: true }
-    } catch (err: any) {
+    } catch (err) {
       error('Cron', 'cron:delete failed', err)
-      return { success: false, error: err.message || String(err) }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -127,9 +127,9 @@ export function registerCronIPCHandlers(): void {
       // 用户点了「立即执行」就是要看过程：把新会话切到前台
       const run = await scheduler.executeTask(task, projectRoot, { activate: true })
       return run
-    } catch (err: any) {
+    } catch (err) {
       error('Cron', 'cron:run failed', err)
-      return { error: err.message || String(err) }
+      return { error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -166,9 +166,9 @@ export function registerCronIPCHandlers(): void {
   ipcMain.handle('cron:saveAttachment', async (_event, projectRoot: string, input: { id: string; name: string; dataUrl: string }) => {
     try {
       return { path: saveCronAttachment(projectRoot, input) }
-    } catch (err: any) {
+    } catch (err) {
       error('Cron', 'cron:saveAttachment failed', err)
-      return { error: err.message || String(err) }
+      return { error: err instanceof Error ? err.message : String(err) }
     }
   })
 

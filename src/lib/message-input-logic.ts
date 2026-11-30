@@ -263,7 +263,8 @@ export function dispatchCommandChip(
     label: chip.label,
     description: '',
     kind: chip.kind,
-    source: chip.source as any,
+    // type-assertion: chip.source 来自编辑器 DOM 反序列化（string），回填徽章时收窄回来源联合
+    source: chip.source as CommandBadge['source'],
   }))
 
   return dispatchBadge(badges, userContent)
@@ -341,7 +342,7 @@ export function resolveDirectSlash(content: string): DirectSlashResult {
         command: `/${cmd.name}`,
         label: cmd.name,
         kind: cmd.kind || 'slash_command',
-        source: (cmd as any).source || 'builtin',
+        source: cmd.source || 'builtin',
       },
     }
   }

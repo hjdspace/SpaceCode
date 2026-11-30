@@ -332,7 +332,9 @@ export function useOrchestrationRun() {
     const perms = turnStore.pendingPermissions as unknown as Map<string, Map<string, unknown>>
     if (!perms) return false
     // 兼容 Ref<Map> 和 Map 两种情况（mock 与真实 store）
-    const map = (perms as any).value ?? perms
+    // type-assertion: Pinia 属性自动解包后可能是 Ref 包装，无法用常规收窄表达
+    const refShaped = perms as unknown as { value?: Map<string, Map<string, unknown>> }
+    const map = refShaped.value ?? perms
     if (!(map instanceof Map)) return false
     return map.has(node.sessionId)
   }

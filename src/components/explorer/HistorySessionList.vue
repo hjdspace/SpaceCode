@@ -53,31 +53,17 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useChatSessionStore } from '@/stores/chatSession'
+import type { HistorySessionSummary } from '@/shared/channels/claudeCode'
 
 const props = defineProps<{
   searchQuery?: string
 }>()
 
 const emit = defineEmits<{
-  (e: 'select', session: any): void
+  (e: 'select', session: HistorySessionSummary): void
 }>()
 
-interface SessionLite {
-  id?: string
-  sessionId?: string
-  title?: string
-  projectPath?: string
-  lastMessageAt?: number
-  lastMessageTimestamp?: number
-  updatedAt?: number
-  lastMessagePreview?: string
-  firstUserMessage?: string
-  engineType?: 'claude-code' | 'pi'
-  engineSessionId?: string
-  metadata?: any
-}
-
-const sessions = ref<SessionLite[]>([])
+const sessions = ref<HistorySessionSummary[]>([])
 const loading = ref(false)
 const loadingMore = ref(false)
 const displayLimit = ref(20) // 初始显示数量
@@ -117,11 +103,11 @@ async function loadSessions() {
   try {
     const claudeCode = window.electronAPI?.claudeCode
     if (claudeCode) {
-      let loadedSessions: SessionLite[] = []
+      let loadedSessions: HistorySessionSummary[] = []
       if (sessionStore.currentProjectRoot) {
-        loadedSessions = await claudeCode.listProjectSessions(sessionStore.currentProjectRoot) as SessionLite[]
+        loadedSessions = await claudeCode.listProjectSessions(sessionStore.currentProjectRoot) as HistorySessionSummary[]
       } else {
-        loadedSessions = await claudeCode.listAllSessions() as SessionLite[]
+        loadedSessions = await claudeCode.listAllSessions() as HistorySessionSummary[]
       }
       // 限制总加载数量
       sessions.value = loadedSessions.slice(0, 200)
@@ -145,7 +131,7 @@ function loadMore() {
   }, 50)
 }
 
-function handleSelectSession(session: SessionLite) {
+function handleSelectSession(session: HistorySessionSummary) {
   emit('select', session)
 }
 
@@ -183,7 +169,7 @@ function getEngineLabel(engineType: 'claude-code' | 'pi'): string {
   return engineType === 'pi' ? t('explorer.enginePi') : t('explorer.engineClaudeCode')
 }
 
-function getSessionTitle(session: SessionLite): string {
+function getSessionTitle(session: HistorySessionSummary): string {
   if (session.metadata?.customTitle) {
     return session.metadata.customTitle
   }

@@ -129,7 +129,7 @@ async function handleGenerateAndCommit() {
       try {
         message = await scmStore.generateCommitMessage()
         localMessage.value = message
-      } catch (e: any) {
+      } catch {
         errorMsg.value = t('sessionContext.generateCommitFailed')
         isGenerating.value = false
         return
@@ -141,8 +141,8 @@ async function handleGenerateAndCommit() {
     isSubmitting.value = true
     await scmStore.commitChanges(message)
     handleClose()
-  } catch (e: any) {
-    errorMsg.value = e.message || t('sessionContext.commitFailed')
+  } catch (e) {
+    errorMsg.value = (e instanceof Error ? e.message : '') || t('sessionContext.commitFailed')
   } finally {
     isGenerating.value = false
     isSubmitting.value = false

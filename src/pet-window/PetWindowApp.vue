@@ -42,7 +42,7 @@ function getPetAPI(): PetWindowAPIFull {
 }
 
 function emit(event: PetWindowEvent): void {
-  // emitWindowEvent 在 d.ts 中声明为 (event: any) => void，PetWindowEvent 可直接传入。
+  // emitWindowEvent 在 d.ts 中已有 PetWindowEvent 精确签名，可直接传入。
   window.petWindowAPI?.emitWindowEvent(event)
 }
 

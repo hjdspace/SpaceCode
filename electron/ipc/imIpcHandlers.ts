@@ -3,6 +3,7 @@
  */
 import { ipcMain, app } from 'electron'
 import { getImSidecarManager } from '../imServer/imSidecarManager'
+import type { PlatformName, AdapterConfig } from '../im/adapters/common/config'
 
 export function registerImIPCHandlers(): void {
   const manager = getImSidecarManager()
@@ -11,7 +12,7 @@ export function registerImIPCHandlers(): void {
     return manager.getAdapterConfig()
   })
 
-  ipcMain.handle('im:updateConfig', (_, config: any) => {
+  ipcMain.handle('im:updateConfig', (_, config: Partial<AdapterConfig>) => {
     manager.updateAdapterConfig(config)
   })
 
@@ -28,11 +29,12 @@ export function registerImIPCHandlers(): void {
   })
 
   ipcMain.handle('im:startAdapter', async (_, platform: string) => {
-    await manager.startAdapter(platform as any)
+    // type-assertion: wire 上传来的 platform 字符串，合法取值即 PlatformName 并集
+    await manager.startAdapter(platform as PlatformName)
   })
 
   ipcMain.handle('im:stopAdapter', (_, platform: string) => {
-    manager.stopAdapter(platform as any)
+    manager.stopAdapter(platform as PlatformName)
   })
 
   ipcMain.handle('im:getAdapterStatuses', () => {

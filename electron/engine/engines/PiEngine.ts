@@ -23,7 +23,7 @@ export class PiEngine implements IEngine {
   }
 
   /** 注册事件路由监听器，供 H5 Server 订阅引擎事件 */
-  onRouteEvent(listener: (sessionId: string, eventType: string, data: any) => void): () => void {
+  onRouteEvent(listener: (sessionId: string, eventType: string, data: unknown) => void): () => void {
     return this.pool.onRouteEvent(listener)
   }
 

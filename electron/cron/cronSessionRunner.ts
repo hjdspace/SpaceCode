@@ -67,7 +67,7 @@ export interface CronSessionRunnerDeps {
   startSession: (sessionId: string, config: EngineSessionConfig) => Promise<EngineSessionStatus | null>
   sendMessage: (sessionId: string, content: string) => Promise<void>
   stop: (sessionId: string) => Promise<void>
-  onRouteEvent: (listener: (sessionId: string, eventType: string, data: any) => void) => () => void
+  onRouteEvent: (listener: (sessionId: string, eventType: string, data: unknown) => void) => () => void
   pushSession: (push: CronSessionPush) => void
 }
 
@@ -138,17 +138,18 @@ export function createCronSessionRunner(
 
     const unsubscribe = deps.onRouteEvent((sid, eventType, data) => {
       if (sid !== sessionId || settled) return
+      const record = (data ?? {}) as Record<string, unknown>
       if (eventType === 'result') {
-        const text = typeof data?.result === 'string' ? data.result : ''
-        const isError = !!data?.is_error
+        const text = typeof record.result === 'string' ? record.result : ''
+        const isError = !!record.is_error
         finish(isError ? 1 : 0, text, isError ? (text || 'Engine reported an error') : '')
       } else if (eventType === 'error') {
-        finish(1, '', String(data?.message ?? 'Engine error'))
+        finish(1, '', String(record.message ?? 'Engine error'))
       } else if (eventType === 'exit') {
         finish(
-          typeof data?.exitCode === 'number' ? data.exitCode : 1,
+          typeof record.exitCode === 'number' ? record.exitCode : 1,
           '',
-          String(data?.error ?? 'Engine process exited before result'),
+          String(record.error ?? 'Engine process exited before result'),
         )
       }
     })
@@ -189,6 +190,6 @@ export function createCronSessionRunner(
         return
       }
       await deps.sendMessage(sessionId, prompt)
-    })().catch((err: any) => finish(1, '', err?.message || String(err)))
+    })().catch((err: unknown) => finish(1, '', err instanceof Error ? err.message : String(err)))
   })
 }

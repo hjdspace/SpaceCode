@@ -25,7 +25,7 @@ export function registerRtkIPCHandlers(): void {
       await rtkManager.install()
       info('RTK', 'RTK enabled and hook installed')
       return { success: true, status: await rtkManager.getStatus() }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('RTK', 'Failed to enable RTK', { error: String(err) })
       return { success: false, error: String(err), status: await rtkManager.getStatus() }
     }
@@ -36,7 +36,7 @@ export function registerRtkIPCHandlers(): void {
       await rtkManager.uninstall()
       info('RTK', 'RTK disabled and hook uninstalled')
       return { success: true, status: await rtkManager.getStatus() }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('RTK', 'Failed to disable RTK', { error: String(err) })
       return { success: false, error: String(err), status: await rtkManager.getStatus() }
     }
@@ -47,7 +47,7 @@ export function registerRtkIPCHandlers(): void {
       await rtkManager.downloadBinary()
       info('RTK', 'RTK binary downloaded')
       return { success: true, status: await rtkManager.getStatus() }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('RTK', 'Failed to download RTK binary', { error: String(err) })
       return { success: false, error: String(err) }
     }

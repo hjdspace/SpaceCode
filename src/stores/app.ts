@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed, markRaw, watch } from 'vue'
+import type { LucideIcon } from 'lucide-vue-next'
 import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat } from 'lucide-vue-next'
 import { useChatSessionStore } from './chatSession'
 import { useSuperAgentStore } from './superAgent'
@@ -82,12 +83,18 @@ export interface SideTask {
   title: string
 }
 
+/** office-preview 标签的数据（openOfficePreview 写入，面板按 tab.type='office-preview' 读取） */
+export interface OfficePreviewTabData {
+  filePath: string
+  mode: 'html' | 'screenshots' | 'watch'
+}
+
 export interface InfoPanelTab {
   id: string
   type: InfoPanelTabType
   title: string
-  icon: any
-  data: FileInfo | ToolDiffData | WebviewTabData | ScmDiffTabData | WorkerTabData | null
+  icon: LucideIcon | null
+  data: FileInfo | ToolDiffData | WebviewTabData | ScmDiffTabData | WorkerTabData | OfficePreviewTabData | null
   closeable: boolean
 }
 
@@ -115,7 +122,7 @@ export interface SubagentPanelState {
 export interface CenterTab {
   id: string
   label: string
-  icon: any
+  icon: LucideIcon | null
   closable: boolean
 }
 
@@ -1117,7 +1124,7 @@ export const useAppStore = defineStore('app', () => {
       type: 'office-preview',
       title: fileName,
       icon: markRaw(FileText),
-      data: { filePath, mode } as any,
+      data: { filePath, mode },
       closeable: true,
     })
   }

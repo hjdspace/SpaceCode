@@ -182,7 +182,7 @@ function syncApiConfigToSettingsJson(guiSettingsJson: string): void {
     ensureClaudeDir()
     writeFileSync(settingsPath, JSON.stringify(existingSettings, null, 2), 'utf-8')
     debug('Settings', `Settings.json updated at ${settingsPath}`)
-  } catch (err: any) {
+  } catch (err: unknown) {
     error('Settings', 'Failed to sync API config to settings.json', err)
   }
 }
@@ -251,7 +251,7 @@ async function applyGuiSettingsSave(data: string): Promise<{ success: boolean; e
     }
 
     return { success: true, proxy }
-  } catch (err: any) {
+  } catch (err: unknown) {
     error('Settings', 'Failed to save GUI settings', err)
     return { success: false, error: String(err) }
   }
@@ -272,7 +272,7 @@ export function registerSettingsIPCHandlers(): void {
       }
       debug('Settings', `No GUI settings file at ${settingsPath}`)
       return { success: true, data: null }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Settings', 'Failed to load GUI settings', err)
       return { success: false, data: null, error: String(err) }
     }
@@ -303,7 +303,7 @@ export function registerSettingsIPCHandlers(): void {
         return { success: true, data: raw }
       }
       return { success: true, data: null }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Profiles', 'Failed to load profiles', err)
       return { success: false, data: null, error: String(err) }
     }
@@ -318,7 +318,7 @@ export function registerSettingsIPCHandlers(): void {
       chmodSync(p, 0o600)
       debug('Profiles', `Profiles saved to ${p}`)
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Profiles', 'Failed to save profiles', err)
       return { success: false, error: String(err) }
     }
@@ -333,7 +333,7 @@ export function registerSettingsIPCHandlers(): void {
       writeFileSync(backupPath, data, 'utf-8')
       debug('Profiles', `Corrupt profiles backed up to ${backupPath}`)
       return { success: true, backupPath }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Profiles', 'Failed to backup corrupt profiles', err)
       return { success: false, error: String(err) }
     }
@@ -344,8 +344,8 @@ export function registerSettingsIPCHandlers(): void {
   ipcMain.handle('stats:getTokenUsage', async () => {
     try {
       return { success: true, data: aggregateLocalTokenStats() }
-    } catch (err: any) {
-      return { success: false, error: err?.message || 'Failed to load token usage stats' }
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : 'Failed to load token usage stats' }
     }
   })
 
@@ -366,7 +366,7 @@ export function registerSettingsIPCHandlers(): void {
       const parsed = raw.trim() ? JSON.parse(raw) : {}
       const hooksData = parsed.hooks ?? {}
       return { success: true, data: JSON.stringify(hooksData) }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Settings', 'Failed to load hooks settings', err)
       return { success: false, data: null, error: String(err) }
     }
@@ -407,7 +407,7 @@ export function registerSettingsIPCHandlers(): void {
 
       info('Settings', `Hooks settings saved to ${settingsPath}`)
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Settings', 'Failed to save hooks settings', err)
       return { success: false, error: String(err) }
     }
@@ -424,7 +424,7 @@ export function registerSettingsIPCHandlers(): void {
         return { success: true, path: prodPath }
       }
       return { success: false, error: 'Builtin hooks directory not found' }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Settings', 'Failed to resolve builtin hooks root', err)
       return { success: false, error: String(err) }
     }
@@ -443,7 +443,7 @@ export function registerSettingsIPCHandlers(): void {
       }
       const version = String(result.stdout || '').trim()
       return { success: true, version }
-    } catch (err: any) {
+    } catch (err: unknown) {
       return { success: false, error: String(err) }
     }
   })
@@ -517,7 +517,7 @@ export function registerSettingsIPCHandlers(): void {
       })
 
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('Settings', 'Failed to inject GUI models', err)
       return { success: false, error: String(err) }
     }

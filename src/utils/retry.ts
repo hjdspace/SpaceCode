@@ -13,46 +13,57 @@ export const INITIAL_RETRY_DELAY_MS = 1000 // 1秒初始延迟
 export const MAX_RETRY_DELAY_MS = 30000 // 30秒最大延迟
 export const RETRY_JITTER_RANGE_MS = 500 // 0-500ms 抖动
 
+/** 可重试性探测需要的错误形状：错误名、消息、HTTP 状态码、API 错误体与自定义重试标志。 */
+interface RetryableErrorShape {
+  name?: string
+  message?: string
+  status?: number
+  isRetryable?: boolean
+  error?: { type?: string }
+}
+
 // 判断是否是可重试错误
-export function isRetryableError(error: any): boolean {
+export function isRetryableError(error: unknown): boolean {
+  // type-assertion: 调用方传入任意抛出的错误对象，这里只探测其形状
+  const e = error as RetryableErrorShape
   // 网络错误
-  if (error.name === 'NetworkError' || error.name === 'FetchError') {
+  if (e.name === 'NetworkError' || e.name === 'FetchError') {
     return true
   }
 
   // 超时错误
-  if (error.name === 'TimeoutError' || error.message?.includes('timeout')) {
+  if (e.name === 'TimeoutError' || e.message?.includes('timeout')) {
     return true
   }
 
   // 连接错误
   if (
-    error.message?.includes('ECONNRESET') ||
-    error.message?.includes('ECONNREFUSED') ||
-    error.message?.includes('ETIMEDOUT') ||
-    error.message?.includes('ENOTFOUND')
+    e.message?.includes('ECONNRESET') ||
+    e.message?.includes('ECONNREFUSED') ||
+    e.message?.includes('ETIMEDOUT') ||
+    e.message?.includes('ENOTFOUND')
   ) {
     return true
   }
 
   // 5xx 服务器错误
-  if (error.status && error.status >= 500 && error.status < 600) {
+  if (e.status && e.status >= 500 && e.status < 600) {
     return true
   }
 
   // 429 限流错误
-  if (error.status === 429) {
+  if (e.status === 429) {
     return true
   }
 
   // 特定于 API 的错误码
-  if (error.error?.type === 'api_error' || error.error?.type === 'overloaded_error') {
+  if (e.error?.type === 'api_error' || e.error?.type === 'overloaded_error') {
     return true
   }
 
   // 检查自定义重试标志
-  if (error.isRetryable !== undefined) {
-    return error.isRetryable
+  if (e.isRetryable !== undefined) {
+    return e.isRetryable
   }
 
   return false
@@ -117,9 +128,9 @@ export async function withRetryAndTimeout<T>(
           fn(),
           new Promise<never>((_, reject) => {
             controller.signal.addEventListener('abort', () => {
-              const timeoutError = new Error(`API 调用超时 (${timeoutMs}ms)`)
-              ;(timeoutError as any).name = 'TimeoutError'
-              ;(timeoutError as any).isRetryable = true
+              const timeoutError = new Error(`API 调用超时 (${timeoutMs}ms)`) as Error & { isRetryable: boolean }
+              timeoutError.name = 'TimeoutError'
+              timeoutError.isRetryable = true
               reject(timeoutError)
             })
           }),
@@ -170,11 +181,17 @@ export async function withRetryAndTimeout<T>(
 }
 
 // 创建可重试错误
-export function createRetryableError(message: string, originalError?: any): Error & { isRetryable: boolean } {
-  const error = new Error(message) as Error & { isRetryable: boolean }
+export function createRetryableError(
+  message: string,
+  originalError?: unknown
+): Error & { isRetryable: boolean; originalError?: unknown } {
+  const error: Error & { isRetryable: boolean; originalError?: unknown } = Object.assign(
+    new Error(message),
+    { isRetryable: true }
+  )
   error.isRetryable = true
   if (originalError) {
-    ;(error as any).originalError = originalError
+    error.originalError = originalError
   }
   return error
 }

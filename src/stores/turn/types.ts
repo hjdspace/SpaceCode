@@ -24,7 +24,7 @@ export interface TurnState {
   isAutonomous: boolean
   settled: boolean
   resolve?: () => void
-  reject?: (e: any) => void
+  reject?: (e: unknown) => void
   /** 流式期间正在生成的 tool_use ID（content_block_start → stop 窗口期） */
   currentStreamingToolId: string | null
   /** 累积每个工具的 input_json_delta 分片，content_block_stop 时整体解析 */

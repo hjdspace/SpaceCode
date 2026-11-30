@@ -21,6 +21,20 @@ export interface McpProbeTool {
   description?: string
 }
 
+/**
+ * MCP JSON-RPC 响应里探测流程真正读取的字段。stdio 与 HTTP 两条路径共用同一读法，
+ * 未列出的字段（notifications、log 等）一律忽略。
+ */
+interface JsonRpcWireMessage {
+  jsonrpc?: string
+  id?: number
+  result?: {
+    serverInfo?: { name?: string; version?: string }
+    tools?: McpProbeTool[]
+  }
+  error?: { code?: number; message?: string }
+}
+
 export interface McpProbeResult {
   status: 'connected' | 'failed'
   serverInfo?: { name: string; version: string }
@@ -66,6 +80,7 @@ function probeStdio(
     let buffer = ''
     let settled = false
     let stderrBuffer = ''
+    let handshakeServerInfo: McpProbeResult['serverInfo']
 
     const timer = setTimeout(() => {
       if (!settled) {
@@ -161,7 +176,7 @@ function probeStdio(
       proc?.stdin?.write(JSON.stringify(msg) + '\n')
     }
 
-    function handleJsonRpcMessage(msg: any) {
+    function handleJsonRpcMessage(msg: JsonRpcWireMessage) {
       // initialize 响应
       if (msg.id === 1 && msg.result) {
         const serverInfo = msg.result.serverInfo
@@ -170,7 +185,7 @@ function probeStdio(
         // 3) 请求 tools/list
         send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
         // 暂存 serverInfo 供后续使用
-        ;(proc as any).__serverInfo = serverInfo
+        handshakeServerInfo = serverInfo
           ? { name: serverInfo.name || '', version: serverInfo.version || '' }
           : undefined
         return
@@ -178,13 +193,13 @@ function probeStdio(
 
       // tools/list 响应
       if (msg.id === 2 && msg.result) {
-        const tools: McpProbeTool[] = (msg.result.tools || []).map((t: any) => ({
+        const tools: McpProbeTool[] = (msg.result.tools || []).map((t) => ({
           name: t.name,
           description: t.description || undefined,
         }))
         settle({
           status: 'connected',
-          serverInfo: (proc as any).__serverInfo,
+          serverInfo: handshakeServerInfo,
           tools,
         })
         return
@@ -322,7 +337,7 @@ async function probeHttp(
       }
     }
 
-    const tools: McpProbeTool[] = (toolsResult.message.result?.tools || []).map((t: any) => ({
+    const tools: McpProbeTool[] = (toolsResult.message.result?.tools || []).map((t) => ({
       name: t.name,
       description: t.description || undefined,
     }))
@@ -352,7 +367,7 @@ async function mcpHttpPost(
   headers: Record<string, string>,
   body: object,
   timeoutMs: number,
-): Promise<{ ok: boolean; status: number; statusText: string; message: any | null }> {
+): Promise<{ ok: boolean; status: number; statusText: string; message: JsonRpcWireMessage | null }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
@@ -373,7 +388,7 @@ async function mcpHttpPost(
     const contentType = response.headers.get('content-type') || ''
     const text = await response.text()
 
-    let message: any = null
+    let message: JsonRpcWireMessage | null = null
 
     if (contentType.includes('text/event-stream')) {
       // SSE 格式：解析 data: 行

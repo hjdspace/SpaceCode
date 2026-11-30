@@ -8,7 +8,7 @@ import { spawn, type ChildProcess } from 'child_process'
 import { StringDecoder } from 'string_decoder'
 import type { ProcessStatus } from '../../session/sessionProcess'
 import type { EngineSessionConfig, ExtensionDialogAnswer, ExtensionDialogCloseReason, ExtensionDialogMethod, ImageAttachment } from './types'
-import { EXTENSION_DIALOG_METHODS, isExpectedDroppedPiEvent } from './PiEventMapper'
+import { EXTENSION_DIALOG_METHODS, isExpectedDroppedPiEvent, type PiAgentEvent, type PiAgentMessage } from './PiEventMapper'
 import { toPiThinkingLevel } from '@/shared/effort'
 import { EXTENSION_DIALOG_WATCHDOG_MS } from '@/shared/channels/claudeCode'
 import { info, warn, error, debug } from '../../infra/logger'
@@ -93,25 +93,56 @@ function planModeStateOfStatus(text: unknown): boolean | null {
 }
 
 /**
+ * pi RPC 的 response 帧（type=response）。字段随命令而变，除 success 外都按可选
+ * unknown 读取；调用方用 typeof 守卫收窄自己关心的字段。
+ */
+interface PiRpcResponse {
+  type?: unknown
+  id?: unknown
+  command?: unknown
+  success?: unknown
+  error?: unknown
+  data?: { sessionFile?: unknown }
+  [key: string]: unknown
+}
+
+/** ~/.pi/agent/models.json 的最小写入形状：只写本文件关心的字段，其余原样保留。 */
+interface PiModelsJson {
+  providers: Record<string, {
+    name?: string
+    api?: string
+    baseUrl?: string
+    apiKey?: string
+    compat?: Record<string, unknown>
+    models?: Array<{ id: string; name: string; [key: string]: unknown }>
+    [key: string]: unknown
+  }>
+}
+
+/**
  * pi 发来的扩展 UI 帧：type/id/method 恒有，其余按 method 变化。
  *
  * 其中会 await 宿主回帧的四类（见 PiEventMapper 的 EXTENSION_DIALOG_METHODS）不带
  * toolCallId，挂不上按 toolUseId 索引的现有权限卡片，所以过去宿主一律回 cancelled (#45)；
  * #54 给它们做了专门的卡片，cancelled 退回成「没人可应答时的兜底」而不是默认动作。
  */
+/**
+ * 扩展 UI 帧按 method 变化，字段实际取值以 pi 的 wire 形状为准；能确定是字符串的
+ * （method）保持 string，其余放宽为 unknown 并由调用处的 typeof 守卫收窄。
+ */
 interface PiExtensionUiRequest {
-  type: 'extension_ui_request'
-  id?: string
+  type: string
+  id?: unknown
   method?: string
-  title?: string
-  message?: string
+  title?: unknown
+  message?: unknown
   options?: unknown
-  placeholder?: string
-  prefill?: string
+  placeholder?: unknown
+  prefill?: unknown
   timeout?: unknown
-  statusKey?: string
-  statusText?: string
-  notifyType?: string
+  statusKey?: unknown
+  statusText?: unknown
+  notifyType?: unknown
 }
 
 /** 一条在飞的对话框：pi 停在那儿等 stdin，回之前这一轮不会往下走 */
@@ -168,7 +199,7 @@ export class PiSessionProcess extends EventEmitter {
 
   // RPC request tracking
   private _requestId: number = 0
-  private _pendingRequests: Map<string, { resolve: (response: any) => void; reject: (error: Error) => void }> = new Map()
+  private _pendingRequests: Map<string, { resolve: (response: PiRpcResponse) => void; reject: (error: Error) => void }> = new Map()
 
   /** pi 自己生成的会话文件名：构造时由池注入以接上历史，运行中由 get_state 补记 */
   private _piSessionFile: string | null
@@ -470,7 +501,7 @@ export class PiSessionProcess extends EventEmitter {
       if (!response.success) {
         this.status = 'idle'
         this._isProcessing = false
-        throw new Error(response.error || 'Prompt failed')
+        throw new Error(String(response.error || 'Prompt failed'))
       }
 
       info('PiSessionProcess', `[${this.sessionId.slice(0, 8)}] Prompt accepted`)
@@ -601,9 +632,9 @@ export class PiSessionProcess extends EventEmitter {
     command: Record<string, unknown>,
     timeoutMs: number,
     timeoutMessage: string,
-  ): Promise<any> {
+  ): Promise<PiRpcResponse> {
     const id = `req_${++this._requestId}`
-    return new Promise<any>((resolve, reject) => {
+    return new Promise<PiRpcResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         this._pendingRequests.delete(id)
         reject(new Error(timeoutMessage))
@@ -854,11 +885,11 @@ export class PiSessionProcess extends EventEmitter {
     return this._process !== null && this.status !== 'exited' && this.status !== 'suspended'
   }
 
-  private handleAgentEvent(event: any): void {
+  private handleAgentEvent(event: PiAgentEvent): void {
     this.lastActivityAt = Date.now()
 
     // Check if this is a response to a pending request
-    if (event.type === 'response' && event.id && this._pendingRequests.has(event.id)) {
+    if (event.type === 'response' && typeof event.id === 'string' && event.id && this._pendingRequests.has(event.id)) {
       const pending = this._pendingRequests.get(event.id)!
       this._pendingRequests.delete(event.id)
       pending.resolve(event)
@@ -877,7 +908,9 @@ export class PiSessionProcess extends EventEmitter {
       // 预期丢弃的噪音帧（turn 生命周期、system 消息框架等）不打日志，见 PiEventMapper
       const suppressed = this._deltaSuppressedCount
       this._deltaSuppressedCount = 0
-      info('PiSessionProcess', `[${this.sessionId.slice(0, 8)}] Agent event | type=${event.type}${event.assistantMessageEvent ? ` | subType=${event.assistantMessageEvent.type}` : ''}${event.message ? ` | msgRole=${event.message.role} | msgContentLen=${Array.isArray(event.message.content) ? event.message.content.length : typeof event.message.content === 'string' ? event.message.content.length : -1}` : ''}${suppressed > 0 ? ` | suppressedDeltas=${suppressed}` : ''}`)
+      // type-assertion: 日志按对象帧读取；wire 畸形字符串帧时字段为 undefined，与 any 时代一致
+      const msgForLog = event.message as PiAgentMessage | undefined
+      info('PiSessionProcess', `[${this.sessionId.slice(0, 8)}] Agent event | type=${event.type}${event.assistantMessageEvent ? ` | subType=${event.assistantMessageEvent.type}` : ''}${msgForLog ? ` | msgRole=${msgForLog.role} | msgContentLen=${Array.isArray(msgForLog.content) ? msgForLog.content.length : typeof msgForLog.content === 'string' ? msgForLog.content.length : -1}` : ''}${suppressed > 0 ? ` | suppressedDeltas=${suppressed}` : ''}`)
     }
 
     if (event.type === 'response') {
@@ -908,9 +941,9 @@ export class PiSessionProcess extends EventEmitter {
     }
 
     if (event.type === 'tool_execution_start') {
-      this._pendingToolCalls.add(event.toolCallId)
+      this._pendingToolCalls.add(event.toolCallId!)
     } else if (event.type === 'tool_execution_end') {
-      this._pendingToolCalls.delete(event.toolCallId)
+      this._pendingToolCalls.delete(event.toolCallId!)
     }
 
     this.emit('message', event)
@@ -1158,7 +1191,7 @@ export class PiSessionProcess extends EventEmitter {
       const modelsJsonPath = path.join(configDir, 'models.json')
 
       // Read existing models.json if present
-      let existing: any = { providers: {} }
+      let existing: PiModelsJson = { providers: {} }
       if (fs.existsSync(modelsJsonPath)) {
         try {
           existing = JSON.parse(fs.readFileSync(modelsJsonPath, 'utf-8'))
@@ -1194,7 +1227,7 @@ export class PiSessionProcess extends EventEmitter {
         for (const modelId of this.compatRegistrableModelIds()) {
           if (!cp.models) cp.models = []
           // Remove existing entry for this model to avoid duplicates
-          cp.models = cp.models.filter((m: any) => m.id !== modelId)
+          cp.models = cp.models.filter((m) => m.id !== modelId)
           cp.models.push({
             id: modelId,
             name: modelId,

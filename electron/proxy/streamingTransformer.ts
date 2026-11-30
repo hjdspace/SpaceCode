@@ -435,7 +435,7 @@ export class OpenAIToAnthropicStreamTransformer {
     }
   }
 
-  private formatSSE(event: string, data: any): string {
+  private formatSSE(event: string, data: unknown): string {
     return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
   }
 }

@@ -1,3 +1,11 @@
+/** 表单答案 / 默认值的允许类型（与 Question.type 各分支的取值一一对应） */
+export type QuestionDefaultValue =
+  | string
+  | number
+  | boolean
+  | string[]
+  | { value: string; label: string };
+
 export interface Question {
   id: string;
   label: string;
@@ -15,7 +23,7 @@ export interface Question {
   options?: string[] | { value: string; label: string }[];
   placeholder?: string;
   required?: boolean;
-  defaultValue?: any;
+  defaultValue?: QuestionDefaultValue;
   min?: number;
   max?: number;
 }

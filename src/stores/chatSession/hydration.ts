@@ -44,8 +44,8 @@ export async function hydrateImageAttachments(sessions: Session[]): Promise<void
       }
       if (Array.isArray(msg.attachments)) {
         for (let i = 0; i < msg.attachments.length; i++) {
-          const att = msg.attachments[i] as any
-          if (att?.type === 'image' && att.id && !att.previewUrl && !att.data) {
+          const att = msg.attachments[i]
+          if ('type' in att && att.type === 'image' && att.id && !att.previewUrl && !att.data) {
             try {
               const dataUrl = await imageLoad(att.id)
               if (dataUrl) {
@@ -81,7 +81,7 @@ export async function hydrateSessionsFromJsonl(sessions: Session[], messageIdsAt
       const fullEngineType = fullSession.engineType as SessionEngineType | undefined
       if (fullEngineType && !session.engineType) session.engineType = fullEngineType
 
-      const restoredMessages = buildMessagesFromHistory(fullSession.messages as any[])
+      const restoredMessages = buildMessagesFromHistory(fullSession.messages as unknown[])
       if (restoredMessages.length === 0) continue
 
       // ★ 竞态保护：hydrate 是 selectSession 中 fire-and-forget 的异步任务，getFullSession

@@ -18,7 +18,7 @@ import { newGenuiCspNonce } from '@/shared/genuiSandbox'
 import { engineGateway } from '../engine/engineGateway'
 import { isEffortLevel } from '@/shared/effort'
 import { EngineFactory } from '../engine/engines/EngineFactory'
-import type { EngineType, ExtensionDialogAnswer, PermissionMode } from '../engine/engines/types'
+import type { EngineType, ExtensionDialogAnswer, PermissionMode, ImageAttachment } from '../engine/engines/types'
 import { SessionHistoryManager } from '../session/sessionHistoryManager'
 import { info, warn, error, debug } from '../infra/logger'
 import { claudeCodeNamespace } from '@/shared/channels/claudeCode'
@@ -354,8 +354,8 @@ export class H5Server {
     let html: string
     try {
       html = readFileSync(filePath, 'utf-8')
-    } catch (err: any) {
-      this.sendJson(res, 500, { error: err.message })
+    } catch (err) {
+      this.sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
       return
     }
 
@@ -393,8 +393,8 @@ export class H5Server {
       // 用流式读取避免大文件占内存
       const { createReadStream } = require('fs') as typeof import('fs')
       createReadStream(filePath).pipe(res)
-    } catch (err: any) {
-      this.sendJson(res, 500, { error: err.message })
+    } catch (err) {
+      this.sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -443,7 +443,7 @@ export class H5Server {
     const sessionId = body.sessionId as string | undefined
     const config = body.config as any | undefined
     const content = body.content as string | undefined
-    const images = body.images as any[] | undefined
+    const images = body.images as ImageAttachment[] | undefined
     const clientMessageId = body.clientMessageId as string | undefined
     const displayContent = body.displayContent as string | undefined
     const requestId = body.requestId as string | undefined
@@ -1132,14 +1132,16 @@ export class H5Server {
       const text = await response.text()
       debug('H5Server', `http fetch response | status=${response.status} elapsed=${Date.now() - start}ms bodyLen=${text.length}`)
       return { ok: response.ok, status: response.status, data: text }
-    } catch (err: any) {
-      const errorMsg = err?.name === 'AbortError'
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : undefined
+      const errText = err instanceof Error ? (err.message || String(err)) : String(err)
+      const errorMsg = errName === 'AbortError'
         ? `Request timed out (${Math.round(timeoutMs / 1000)}s)`
         // redirect:'manual' 在 Electron 43 实测是直接抛错（"Redirect was cancelled"），
         // 不会返回 3xx；上面的状态码分支是留给其他实现的纵深防御。
-        : /redirect/i.test(String(err?.message ?? err))
+        : /redirect/i.test(errText)
           ? 'Redirects are not allowed'
-          : (err instanceof Error ? err.message : String(err))
+          : errText
       warn('H5Server', `http fetch failed | elapsed=${Date.now() - start}ms | url=${targetUrl} | error=${errorMsg}`)
       return { ok: false, status: 0, error: errorMsg }
     }

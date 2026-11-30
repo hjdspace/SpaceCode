@@ -169,6 +169,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { WebviewTag } from 'electron'
 import { useAppStore } from '@/stores/app'
 import { api } from '@/services/electronAPI'
 import { useI18n } from 'vue-i18n'
@@ -200,7 +201,29 @@ const { t } = useI18n()
 const mode = computed(() => appStore.infoPanelMode)
 const showLauncher = computed(() => appStore.panelHome || appStore.infoPanelTabs.length === 0)
 
-const webviewRef = ref<any>(null)
+/** Electron <webview> DOM 事件参数的最小局部声明（模板中为原生自定义元素，无组件类型可依赖） */
+interface WebviewNavigateEvent {
+  url: string
+  isMainFrame?: boolean
+}
+interface WebviewTitleEvent {
+  title: string
+  explicitSet?: boolean
+}
+interface WebviewFailLoadEvent {
+  errorCode: number
+  errorDescription: string
+  validatedURL?: string
+  isMainFrame?: boolean
+}
+interface WebviewConsoleEvent {
+  level?: number
+  message: string
+  line?: number
+  sourceId?: string
+}
+
+const webviewRef = ref<WebviewTag | null>(null)
 const urlInput = ref('')
 
 /** 已注册 setWindowOpenHandler 的 WebContents ID，避免对同一 WebContents 重复注册 */
@@ -291,7 +314,7 @@ function handleOpenInBrowser() {
   }
 }
 
-function onDidNavigate(event: any) {
+function onDidNavigate(event: WebviewNavigateEvent) {
   console.log('[InfoPanel] Webview navigated to:', event.url)
   appStore.setWebviewLoading(false)
   if (event.url) {
@@ -303,28 +326,28 @@ function onDidNavigate(event: any) {
   }
 }
 
-function onDidNavigateInPage(event: any) {
+function onDidNavigateInPage(event: WebviewNavigateEvent) {
   console.log('[InfoPanel] Webview in-page navigation:', event.url)
   appStore.setWebviewLoading(false)
 }
 
-function onTitleUpdate(_event: any, title: string) {
+function onTitleUpdate(_event: WebviewTitleEvent, title: string) {
   if (title) {
     appStore.setWebviewTitle(title)
   }
 }
 
-function onStartLoading(_event: any) {
+function onStartLoading(_event: unknown) {
   console.log('[InfoPanel] Webview started loading')
   appStore.setWebviewLoading(true)
 }
 
-function onStopLoading(_event: any) {
+function onStopLoading(_event: unknown) {
   console.log('[InfoPanel] Webview stopped loading')
   appStore.setWebviewLoading(false)
 }
 
-function onDidFailLoad(event: any) {
+function onDidFailLoad(event: WebviewFailLoadEvent) {
   console.error('[InfoPanel] Webview failed to load:', event.errorCode, event.errorDescription)
   appStore.setWebviewLoading(false)
 }
@@ -358,7 +381,7 @@ function toggleSelectMode() {
   if (!wv?.executeJavaScript) return
   selectMode.value = !selectMode.value
   if (selectMode.value) {
-    wv.executeJavaScript(INSPECTOR_SCRIPT).catch((e: any) => console.error('[InfoPanel] inject inspector failed', e))
+    wv.executeJavaScript(INSPECTOR_SCRIPT).catch((e: unknown) => console.error('[InfoPanel] inject inspector failed', e))
   } else {
     wv.executeJavaScript('window.__SPACECODE_INSPECTOR__ && window.__SPACECODE_INSPECTOR__.disable()').catch(() => {})
     selection.value = null
@@ -371,7 +394,7 @@ function moveSelection(dir: 'up' | 'down') {
   ).catch(() => {})
 }
 
-function onConsoleMessage(event: any) {
+function onConsoleMessage(event: WebviewConsoleEvent) {
   const msg: string = event?.message || ''
   if (msg.startsWith(INSPECTOR_SELECT_PREFIX)) {
     try {
@@ -407,7 +430,8 @@ function onWebviewAttached() {
   const wv = webviewRef.value
   if (!wv) return
   try {
-    const contents = wv.getWebContents?.()
+    // type-assertion: Electron 43 的 WebviewTag 类型已移除废弃的 getWebContents；运行时不存在时由下方判空降级
+    const contents = (wv as unknown as { getWebContents?: () => Electron.WebContents }).getWebContents?.()
     if (!contents?.setWindowOpenHandler) return
     // 避免对同一个 WebContents 重复注册（did-attach 重复触发时）
     const contentsId = contents.id

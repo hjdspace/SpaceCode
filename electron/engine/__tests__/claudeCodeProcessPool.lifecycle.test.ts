@@ -30,6 +30,7 @@ vi.mock('../../session/sessionProcess', async () => {
 })
 
 import { ClaudeCodeProcessPool, MAX_PROCESSES } from '../claudeCodeProcessPool'
+import type { ImageAttachment } from '../engines/types'
 import { FakeSessionProcess, fakeInstances } from './fixtures/fakeSessionProcess'
 import { warn } from '../../infra/logger'
 
@@ -293,7 +294,7 @@ describe('发送族守卫', () => {
     const pool = new ClaudeCodeProcessPool()
     const proc = await startPool(pool)
 
-    await pool.sendMessage(SID, 'hello', [{ id: 'img-1' }])
+    await pool.sendMessage(SID, 'hello', [{ id: 'img-1' } as ImageAttachment])
 
     expect(proc.sendMessage).toHaveBeenCalledWith('hello', [{ id: 'img-1' }])
   })

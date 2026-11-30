@@ -428,7 +428,7 @@ onMounted(() => {
   }, { immediate: true })
 
   // 暴露全局 API 供主进程通过 executeJavaScript 调用，避免直接访问 Vue 内部实现
-  ;(window as any).__spacecode_api__ = {
+  const spacecodeApi = {
     getThemeData: () => ({
       effectiveTheme: appStore.theme,
       appearance: {
@@ -463,6 +463,8 @@ onMounted(() => {
       }
     },
   }
+  // type-assertion: window 上的桥接 API 无全局声明（electron.d.ts 由其他批次维护），用局部 typeof 精确化
+  ;(window as unknown as { __spacecode_api__: typeof spacecodeApi }).__spacecode_api__ = spacecodeApi
 
   // 监听打开技能管理器事件
   window.addEventListener('open-skills-manager', handleOpenSkillsManager)

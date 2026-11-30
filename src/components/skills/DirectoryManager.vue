@@ -136,8 +136,8 @@ async function handleAdd() {
   try {
     emit('add', newDirPath.value.trim())
     newDirPath.value = ''
-  } catch (err: any) {
-    errorMessage.value = err.message || t('skills.directoryManager.invalidPath')
+  } catch (err) {
+    errorMessage.value = (err instanceof Error ? err.message : '') || t('skills.directoryManager.invalidPath')
   }
 }
 

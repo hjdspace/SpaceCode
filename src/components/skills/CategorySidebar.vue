@@ -60,6 +60,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import type { Component } from 'vue'
 import {
   Grid3x3,
   Palette,
@@ -102,7 +103,7 @@ function handleDirClick(dir: string) {
 
 const { t } = useI18n()
 
-const iconComponents: Record<string, any> = {
+const iconComponents: Record<string, Component> = {
   'Grid3x3': Grid3x3,
   'Palette': Palette,
   'FileText': FileText,
@@ -115,7 +116,7 @@ const iconComponents: Record<string, any> = {
   'Package': Package
 }
 
-function getIconComponent(iconName: string): any {
+function getIconComponent(iconName: string): Component {
   return iconComponents[iconName] || Package
 }
 

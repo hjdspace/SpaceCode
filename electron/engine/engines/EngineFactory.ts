@@ -52,7 +52,7 @@ export class EngineFactory {
    * 订阅所有引擎（当前 + 未来创建）的事件路由。
    * 返回取消订阅函数。
    */
-  static onRouteEvent(listener: (sessionId: string, eventType: string, data: any) => void): () => void {
+  static onRouteEvent(listener: (sessionId: string, eventType: string, data: unknown) => void): () => void {
     const unsubs: Array<() => void> = []
     const subscribed = new WeakSet<IEngine>()
 

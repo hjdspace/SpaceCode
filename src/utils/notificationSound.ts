@@ -143,7 +143,9 @@ export function playTaskCompleteSound(): void {
 function webAudioFallback(): void {
   if (typeof window === 'undefined') return
   try {
-    const Ctor = window.AudioContext ?? (window as any).webkitAudioContext
+    // webkitAudioContext 是旧版 WebKit 内核的非标准成员，DOM lib 未声明
+    const w = window as Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext }
+    const Ctor = w.AudioContext ?? w.webkitAudioContext
     if (!Ctor) return
     const ctx = new Ctor()
     const now = ctx.currentTime

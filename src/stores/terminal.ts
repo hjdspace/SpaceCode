@@ -1,12 +1,13 @@
 import { defineStore } from 'pinia'
 import { ref, computed, markRaw } from 'vue'
+import type { LucideIcon } from 'lucide-vue-next'
 import { Terminal as TerminalIcon } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
 
 export interface TerminalTab {
   id: string
   label: string
-  icon: any
+  icon: LucideIcon
   closable: boolean
   createdAt: number
   lastAccessedAt: number

@@ -1,4 +1,4 @@
-import type { Attachment, Message } from '@/types'
+import type { Attachment, Message, MessageMetadata, MessageTimelineEvent, ImageAttachment, ToolCall } from '@/types'
 import { projectGenuiCards } from '@/lib/genui/cardProjection'
 import { parseEngineUserPrompt } from '@/shared/promptEnvelope'
 
@@ -23,6 +23,55 @@ import { parseEngineUserPrompt } from '@/shared/promptEnvelope'
  */
 export type RestoredMessage = Omit<Message, 'id' | 'timestamp'> & { id?: string; timestamp?: number }
 
+/**
+ * Claude Code JSONL 转录记录的宽松形状：由引擎原样落盘、字段随版本演进，
+ * 这里只声明本模块消费到的字段，其余通过索引签名按 unknown 读取。
+ */
+export interface JsonlRecord {
+  type?: string
+  uuid?: string
+  timestamp?: number | string
+  isMeta?: boolean
+  isVisibleInTranscriptOnly?: boolean
+  isSidechain?: boolean
+  isApiErrorMessage?: boolean
+  message?: {
+    id?: string
+    model?: string
+    content?: unknown
+    usage?: Record<string, unknown>
+    [key: string]: unknown
+  }
+  attachments?: JsonlAttachment[]
+  agentName?: string
+  subagent_type?: string
+  agentTaskId?: string
+  taskId?: string
+  agentId?: string
+  name?: string
+  teamName?: string
+  team_name?: string
+  team?: string
+  status?: string
+  state?: string
+  event?: string
+  subtype?: string
+  [key: string]: unknown
+}
+
+/** JSONL 记录里的 UI 附件信封（旧版 raw.attachments / 图片） */
+export interface JsonlAttachment {
+  type?: string
+  id?: string
+  name?: string
+  path?: string
+  isFolder?: boolean
+  mimeType?: string
+  previewUrl?: string
+  data?: string
+  [key: string]: unknown
+}
+
 /** 粘贴长文本落盘的路径特征：<tmp>/SpaceCode[-uid]/pasted/pasted-<uuid>.txt */
 function isPastedTextRef(filePath: string): boolean {
   return /[/\\]pasted[/\\]pasted-[^/\\]+\.txt$/i.test(filePath)
@@ -43,13 +92,13 @@ function buildPromptFileAttachments(fileRefs: string[]): Attachment[] {
 }
 
 export function buildMessagesFromHistory(
-  rawMessages: any[],
+  rawMessages: readonly unknown[],
   options: { subagentMode?: boolean } = {},
 ): RestoredMessage[] {
   const subagentMode = options.subagentMode === true
   const messages: RestoredMessage[] = []
   // toolUseId → 指向已经创建好的 ToolCall 对象，便于稍后用 tool_result 回填
-  const toolCallIndex = new Map<string, { toolCall: any; messageRef: RestoredMessage }>()
+  const toolCallIndex = new Map<string, { toolCall: ToolCall; messageRef: RestoredMessage }>()
   // assistant msgId → 已创建的 Message，用于合并同一 msgId 的多行 JSONL 记录
   const assistantMsgIndex = new Map<string, RestoredMessage>()
   // taskId → 任务终态。来自 <task-notification> 合成消息，函数末尾回填给
@@ -74,26 +123,27 @@ export function buildMessagesFromHistory(
    * 引擎通过 createAssistantAPIErrorMessage 创建此类记录，带有 isApiErrorMessage 标记。
    * 作为兜底，也检查文本内容是否以 "API Error" 开头。
    */
-  const isApiErrorAssistant = (raw: any): boolean => {
+  const isApiErrorAssistant = (raw: JsonlRecord): boolean => {
     if (raw.isApiErrorMessage === true) return true
     const content = raw.message?.content
     if (typeof content === 'string') {
       return content.trimStart().startsWith('API Error')
     }
     if (Array.isArray(content)) {
-      const textBlocks = content.filter((b: any) => b?.type === 'text' && typeof b.text === 'string')
-      const hasOtherBlocks = content.some((b: any) => b?.type === 'tool_use' || b?.type === 'thinking' || b?.type === 'redacted_thinking')
+      const textBlocks = content.filter((b) => b?.type === 'text' && typeof b.text === 'string')
+      const hasOtherBlocks = content.some((b) => b?.type === 'tool_use' || b?.type === 'thinking' || b?.type === 'redacted_thinking')
       // 仅当全部文本块都以 "API Error" 开头、且无 tool_use/thinking 块时，判定为纯错误消息
       if (textBlocks.length > 0 && !hasOtherBlocks) {
-        return textBlocks.every((b: any) => b.text.trimStart().startsWith('API Error'))
+        return textBlocks.every((b) => b.text.trimStart().startsWith('API Error'))
       }
     }
     return false
   }
 
-  const parseTimestamp = (raw: any): number => {
+  const parseTimestamp = (raw: unknown): number => {
     if (!raw) return Date.now()
     if (typeof raw === 'number') return raw
+    if (typeof raw !== 'string') return Date.now()
     const t = Date.parse(raw)
     return Number.isFinite(t) ? t : Date.now()
   }
@@ -115,12 +165,12 @@ export function buildMessagesFromHistory(
     return t
   }
 
-  const stringifyToolResult = (content: any): string => {
+  const stringifyToolResult = (content: unknown): string => {
     if (content == null) return ''
     if (typeof content === 'string') return content
     if (Array.isArray(content)) {
       return content
-        .map((part: any) => {
+        .map((part) => {
           if (typeof part === 'string') return part
           if (part?.type === 'text' && typeof part.text === 'string') return part.text
           return JSON.stringify(part)
@@ -137,7 +187,8 @@ export function buildMessagesFromHistory(
     return String(content)
   }
 
-  for (const raw of rawMessages) {
+  // JSONL 由引擎原样落盘、字段随版本演进：统一按宽松记录形状消费，未知字段走索引签名
+  for (const raw of rawMessages as JsonlRecord[]) {
     if (!raw || typeof raw !== 'object') continue
 
     // 跳过非对话型记录（permission-mode / queue-operation / file-history-snapshot / attachment 等）
@@ -301,7 +352,7 @@ export function buildMessagesFromHistory(
 
       // 提取附件（引擎正文里的文件引用 / 旧版 raw.attachments / 图片）
       const attachments: Attachment[] = [...promptAttachments]
-      const imageAttachments: any[] = []
+      const imageAttachments: ImageAttachment[] = []
       if (Array.isArray(raw.attachments)) {
         for (const att of raw.attachments) {
           if (!att) continue
@@ -362,8 +413,8 @@ export function buildMessagesFromHistory(
       let reasoningContent = ''
       let reasoningStartTime: number | null = null
       let reasoningEndTime: number | null = null
-      const toolCalls: any[] = []
-      const timelineEvents: any[] = []
+      const toolCalls: ToolCall[] = []
+      const timelineEvents: MessageTimelineEvent[] = []
 
       const blocks = Array.isArray(content)
         ? content
@@ -455,7 +506,7 @@ export function buildMessagesFromHistory(
         sawApiErrorSinceLastUser = false
       } else {
         const usage = raw.message?.usage || {}
-        const metadata: any = {}
+        const metadata: MessageMetadata = {}
         if (raw.message?.model) metadata.model = raw.message.model
         if (typeof usage.input_tokens === 'number') metadata.inputTokens = usage.input_tokens
         if (typeof usage.output_tokens === 'number') metadata.outputTokens = usage.output_tokens
@@ -506,8 +557,8 @@ export function buildMessagesFromHistory(
         text = content
       } else if (Array.isArray(content)) {
         text = content
-          .filter((c: any) => c?.type === 'text' && typeof c.text === 'string')
-          .map((c: any) => c.text)
+          .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+          .map((c) => c.text)
           .join('\n')
       }
       if (!text.trim()) continue
@@ -591,7 +642,7 @@ export function buildMessagesFromHistory(
  */
 export function parseSubagentTranscript(fileContent: string): RestoredMessage[] {
   if (!fileContent) return []
-  const records: any[] = []
+  const records: JsonlRecord[] = []
   for (const line of fileContent.split('\n')) {
     const trimmed = line.trim()
     if (!trimmed) continue
@@ -617,14 +668,14 @@ export function parseSubagentTranscript(fileContent: string): RestoredMessage[] 
  * tool_result 用户记录的 uuid 各不相同，不会误判。多轮对话（SendMessage 追问）的后续提示
  * uuid 不同，也不会被误切。
  */
-function keepLastSubagentRun(records: any[]): any[] {
-  const isPromptUser = (r: any): boolean => {
+function keepLastSubagentRun(records: JsonlRecord[]): JsonlRecord[] {
+  const isPromptUser = (r: JsonlRecord): boolean => {
     if (!r || r.type !== 'user') return false
     const c = r.message?.content
     if (typeof c === 'string') return c.trim().length > 0
     if (Array.isArray(c)) {
-      const hasToolResult = c.some((b: any) => b?.type === 'tool_result')
-      const hasText = c.some((b: any) => b?.type === 'text' && typeof b.text === 'string' && b.text.trim())
+      const hasToolResult = c.some((b) => b?.type === 'tool_result')
+      const hasText = c.some((b) => b?.type === 'text' && typeof b.text === 'string' && b.text.trim())
       return hasText && !hasToolResult
     }
     return false

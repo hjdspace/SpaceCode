@@ -19,7 +19,7 @@ function toolUseOf(messageToolCalls: unknown[]) {
     model: 'm',
     choices: [{ index: 0, finish_reason: 'tool_calls', message: { content: null, tool_calls: messageToolCalls } }],
   })
-  return response.content[0]
+  return (response.content as Array<Record<string, unknown>>)[0]
 }
 
 function streamDeltas(chunks: unknown[]) {

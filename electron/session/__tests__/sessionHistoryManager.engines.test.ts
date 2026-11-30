@@ -132,12 +132,12 @@ describe('SessionHistoryManager engine dispatch', () => {
     const pi = await SessionHistoryManager.getFullSession(projectPath, 'shared-id', 'pi')
     const auto = await SessionHistoryManager.getFullSession(projectPath, 'shared-id')
 
-    expect(claude.engineType).toBe('claude-code')
-    expect(claude.messages[0].message.content).toBe('claude text')
-    expect(pi.engineType).toBe('pi')
-    expect(pi.messages[0].message.content[0].text).toBe('pi text')
+    expect(claude!.engineType).toBe('claude-code')
+    expect((claude!.messages[0] as any).message.content).toBe('claude text')
+    expect(pi!.engineType).toBe('pi')
+    expect((pi!.messages[0] as any).message.content[0].text).toBe('pi text')
     // 未显式指定时，注册表命中 pi 就按 pi 取，避免老记录把 pi 历史送到 Claude。
-    expect(auto.engineType).toBe('pi')
+    expect(auto!.engineType).toBe('pi')
   })
 
   it('does not show pi sessions from another project', async () => {

@@ -1,4 +1,4 @@
-import { useDesignStore } from '@/stores/design'
+import { useDesignStore, type DesignUsage } from '@/stores/design'
 import { useTurnStore } from '@/stores/turn'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { api } from '@/services/electronAPI'
@@ -8,6 +8,14 @@ import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { errorHandler } from '@/services/errorHandler'
 import { ErrorCategory } from '@/types'
 import { useI18n } from 'vue-i18n'
+
+/** 设计模式消费的 stream_event payload 字段（text_delta / usage / status）。 */
+interface DesignStreamPayload {
+  type?: string
+  text?: string
+  usage?: DesignUsage
+  status?: string
+}
 
 export function useDesignSession() {
   const { t } = useI18n()
@@ -181,21 +189,23 @@ export function useDesignSession() {
     const claudeCode = api.claudeCode
     if (!claudeCode) return
     let accumulated = ''
-    const disposer = claudeCode.onStreamEvent(({ data, sessionId: evSid }: any) => {
+    const disposer = claudeCode.onStreamEvent((event) => {
+      const evSid = event.sessionId
+      const data = event.data as DesignStreamPayload
       if (evSid !== sessionId) return
       if (data.type === 'text_delta') {
-        accumulated += data.text
+        accumulated += data.text ?? ''
         const form = findFirstQuestionForm(accumulated)
         if (form && !designStore.pendingQuestionForm) {
           const segs = splitOnQuestionForms(accumulated)
           const textOnly = segs.filter(s => s.type === 'text').map(s => s.text).join('')
           designStore.setPendingQuestionForm(form)
-          const session = chatSessionStore.sessions.find((s: any) => s.id === sessionId)
-          const last = session && [...session.messages].reverse().find((m: any) => m.role === 'assistant')
+          const session = chatSessionStore.sessions.find(s => s.id === sessionId)
+          const last = session && [...session.messages].reverse().find(m => m.role === 'assistant')
           if (last) chatSessionStore.updateMessage(last.id, { content: textOnly }, sessionId)
         }
       } else if (data.type === 'usage') {
-        designStore.setUsage(data.usage)
+        if (data.usage) designStore.setUsage(data.usage)
       } else if (data.type === 'status' && data.status === 'idle') {
         // loading 状态由 chatStream.loadingSessions 管理，无需手动维护
       }
@@ -208,7 +218,7 @@ export function useDesignSession() {
     if (disposer) { disposer(); listenerDisposers.delete(sessionId) }
   }
 
-  async function submitQuestionForm(answers: Record<string, any>) {
+  async function submitQuestionForm(answers: Record<string, unknown>) {
     const sid = designStore.activeSessionId
     if (!sid) return
     const responseMessage = `[form answers — discovery] ${JSON.stringify(answers)}`

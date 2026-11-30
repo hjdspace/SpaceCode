@@ -301,9 +301,11 @@ describe('openAIToAnthropicResponse thinking', () => {
 
     const anthropicResponse = openAIToAnthropicResponse(openaiResponse)
 
-    assert.equal(anthropicResponse.content.length, 1)
-    assert.equal(anthropicResponse.content[0].type, 'thinking')
-    assert.equal(anthropicResponse.content[0].thinking, 'Just thinking, no answer yet.')
+    const blocks = anthropicResponse.content as Array<{ type?: string; thinking?: string }>
+
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].type, 'thinking')
+    assert.equal(blocks[0].thinking, 'Just thinking, no answer yet.')
   })
 })
 
@@ -389,10 +391,10 @@ describe('streamingTransformer — 未请求思考时不呈现推理', () => {
     }
 
     const suppressed = openAIToAnthropicResponse(openaiResponse, { includeReasoning: false })
-    assert.deepEqual(suppressed.content.map((b: Record<string, any>) => b.type), ['text'])
+    assert.deepEqual((suppressed.content as Array<{ type?: string }>).map((b) => b.type), ['text'])
 
     const shown = openAIToAnthropicResponse(openaiResponse, { includeReasoning: true })
-    assert.deepEqual(shown.content.map((b: Record<string, any>) => b.type), ['thinking', 'text'])
+    assert.deepEqual((shown.content as Array<{ type?: string }>).map((b) => b.type), ['thinking', 'text'])
   })
 
   it('请求体的 thinking 口径：adaptive/enabled 算请求，disabled 与缺省不算', () => {
@@ -519,7 +521,7 @@ describe('anthropicToOpenAIRequest thinking', () => {
 
     const openaiBody = anthropicToOpenAIRequest(anthropicBody)
 
-    const assistantMsg = openaiBody.messages.find((m: any) => m.role === 'assistant')
+    const assistantMsg = (openaiBody.messages as Array<Record<string, unknown>>).find((m) => m.role === 'assistant')
     assert.ok(assistantMsg)
     assert.equal(assistantMsg.reasoning_content, 'Previous reasoning.')
     assert.equal(assistantMsg.content, 'Previous answer.')

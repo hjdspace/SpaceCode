@@ -1,5 +1,7 @@
 import { BrowserWindow } from 'electron'
-import { SessionProcess, ProcessStatus, SessionConfig } from '../session/sessionProcess'
+import { SessionProcess, ProcessStatus, SessionConfig, type SDKMessage } from '../session/sessionProcess'
+import type { CanUseToolRequest, ElicitationRequest } from '../session/controlProtocol'
+import type { ImageAttachment } from './engines/types'
 import { info, warn, error, debug } from '../infra/logger'
 import { claudeCodeNamespace, type ThinkingUpdateTiming } from '@/shared/channels/claudeCode'
 import { eventChannelsBySuffix } from '@/shared/channelMap'
@@ -59,17 +61,17 @@ export class ClaudeCodeProcessPool {
   private warmedSessions: Map<string, number> = new Map()
   private recycleTimer: ReturnType<typeof setInterval> | null = null
   private mainWindow: BrowserWindow | null = null
-  private routeEventListeners: Array<(sessionId: string, eventType: string, data: any) => void> = []
+  private routeEventListeners: Array<(sessionId: string, eventType: string, data: unknown) => void> = []
   private poolHandlers: Map<
     string,
     {
-      message: (msg: any) => void
+      message: (msg: SDKMessage) => void
       log: (data: string) => void
-      exit: (code: number | null) => void
+      exit: (data: { code: number | null; signal?: string | null; stderr?: string }) => void
       error: (err: Error) => void
-      permissionRequest?: (data: any) => void
-      permissionRequestCancelled?: (data: any) => void
-      elicitationRequest?: (data: any) => void
+      permissionRequest?: (data: CanUseToolRequest) => void
+      permissionRequestCancelled?: (data: { requestId: string; reason?: string }) => void
+      elicitationRequest?: (data: ElicitationRequest) => void
     }
   > = new Map()
 
@@ -78,7 +80,7 @@ export class ClaudeCodeProcessPool {
   }
 
   /** 注册事件路由监听器，返回取消订阅函数 */
-  onRouteEvent(listener: (sessionId: string, eventType: string, data: any) => void): () => void {
+  onRouteEvent(listener: (sessionId: string, eventType: string, data: unknown) => void): () => void {
     this.routeEventListeners.push(listener)
     return () => {
       const idx = this.routeEventListeners.indexOf(listener)
@@ -319,7 +321,7 @@ export class ClaudeCodeProcessPool {
         || proc.spawnedEffortLevel !== proc.config.effortLevel)
   }
 
-  async sendMessage(sessionId: string, content: string, images?: any[]): Promise<void> {
+  async sendMessage(sessionId: string, content: string, images?: ImageAttachment[]): Promise<void> {
     const proc = this.processes.get(sessionId)
     if (!proc || !proc.isRunning()) {
       error('ProcessPool', `[${sessionId.slice(0, 8)}] sendMessage failed: no active process | hasProcess=${!!proc} | isRunning=${proc?.isRunning()}`)
@@ -719,7 +721,7 @@ export class ClaudeCodeProcessPool {
 
   private attachPoolHandlers(sessionId: string, proc: SessionProcess): void {
     const handlers = {
-      message: (msg: any) => {
+      message: (msg: SDKMessage) => {
         this.routeEvent(sessionId, msg.type, msg)
         // 先转发给渲染层，再做池内的收尾动作：挂起会触发 exit 事件，顺序颠倒会让
         // 渲染层在本轮尚未收口时收到进程退出。
@@ -749,12 +751,12 @@ export class ClaudeCodeProcessPool {
         this.routeEvent(sessionId, 'exit', data)
       },
       error: (err: Error) => this.routeEvent(sessionId, 'error', { message: err.message }),
-      permissionRequest: (data: any) => this.routeEvent(sessionId, 'permission_request', data),
-      permissionRequestCancelled: (data: any) =>
+      permissionRequest: (data: CanUseToolRequest) => this.routeEvent(sessionId, 'permission_request', data),
+      permissionRequestCancelled: (data: { requestId: string; reason?: string }) =>
         this.routeEvent(sessionId, 'permission_request_cancelled', data),
-      elicitationRequest: (data: any) => this.routeEvent(sessionId, 'elicitation_request', data),
+      elicitationRequest: (data: ElicitationRequest) => this.routeEvent(sessionId, 'elicitation_request', data),
     }
-    this.poolHandlers.set(sessionId, handlers as any)
+    this.poolHandlers.set(sessionId, handlers)
     proc.on('message', handlers.message)
     proc.on('log', handlers.log)
     proc.on('exit', handlers.exit)
@@ -766,7 +768,7 @@ export class ClaudeCodeProcessPool {
   }
 
   private detachPoolHandlers(sessionId: string, proc: SessionProcess): void {
-    const handlers = this.poolHandlers.get(sessionId) as any
+    const handlers = this.poolHandlers.get(sessionId)
     if (!handlers) return
     proc.removeListener('message', handlers.message)
     proc.removeListener('log', handlers.log)
@@ -781,7 +783,7 @@ export class ClaudeCodeProcessPool {
     debug('ProcessPool', `[${sessionId.slice(0, 8)}] Pool handlers detached`)
   }
 
-  private routeEvent(sessionId: string, eventType: string, data: any) {
+  private routeEvent(sessionId: string, eventType: string, data: unknown) {
     const shortSid = sessionId.slice(0, 8)
     const windowAvailable = this.mainWindow && !this.mainWindow.isDestroyed()
 
@@ -790,12 +792,16 @@ export class ClaudeCodeProcessPool {
     // 路由失败（窗口不可用 / 类型不在 channel 表）也各有 warn 兜底 —— 而 debug() 的
     // console 镜像不受 --debug 门控，逐条输出会把终端刷满重复行。
     if (eventType === 'stream_event') {
-      const ev = data?.event || data
-      if (ev.type === 'message_stop') {
+      // type-assertion: 该分支的 data 是 SDKMessage（message 处理器透传），仅用于日志
+      const msg = data as SDKMessage | undefined
+      const ev = msg?.event || msg
+      if (ev?.type === 'message_stop') {
         info('ProcessPool', `[${shortSid}] route → renderer | type=stream_event | subType=message_stop`)
       }
     } else if (eventType === 'exit') {
-      info('ProcessPool', `[${shortSid}] route → renderer | type=${eventType} | code=${data?.code}${data?.stderr ? ` | stderr=${String(data.stderr).slice(0, 100)}` : ''}`)
+      // type-assertion: 该分支的 data 是 exit 处理器的退出负载
+      const exitData = (data ?? {}) as { code?: number | null; stderr?: string }
+      info('ProcessPool', `[${shortSid}] route → renderer | type=${eventType} | code=${exitData.code}${exitData.stderr ? ` | stderr=${String(exitData.stderr).slice(0, 100)}` : ''}`)
     } else if (eventType === 'error') {
       error('ProcessPool', `[${shortSid}] route → renderer | type=${eventType}`, data)
     } else if (eventType === 'result') {

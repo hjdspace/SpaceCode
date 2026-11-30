@@ -130,8 +130,8 @@ async function handlePush() {
     } else {
       errorMsg.value = result?.error || t('sessionContext.pushFailed')
     }
-  } catch (e: any) {
-    errorMsg.value = e.message || t('sessionContext.pushFailed')
+  } catch (e) {
+    errorMsg.value = (e instanceof Error ? e.message : '') || t('sessionContext.pushFailed')
   } finally {
     isPushing.value = false
   }

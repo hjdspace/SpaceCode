@@ -26,13 +26,14 @@ import type {
 } from '@/services/electronAPI'
 
 // ── 事件 payload 类型 ──────────────────────────────────────────
-// data 字段保持 any：TypeScript 逆变限制，具体事件类型（如 PermissionRequest）
-// 无法赋值给 unknown/Record<string, unknown>（沿用 electron.d.ts 原注释的决策）。
+// data 字段是渲染层与引擎间的事件透传通道，声明为 unknown。每个 channel 的
+// payload 形态是稳定的（类型集中在 src/stores/turn/eventHandlers/types.ts），
+// 消费端按 channel 语义显式收窄：`event.data as EngineAssistantPayload` 等。
 
 /** 大多数引擎事件的 payload：{ sessionId, data } */
 export interface EngineEvent {
   sessionId: string
-  data: any
+  data: unknown
 }
 
 export interface EngineLogEvent {
@@ -189,6 +190,28 @@ export interface EngineAgentInfo {
   source: string
   model?: string
   color?: string
+}
+
+/**
+ * 历史会话列表条目：主进程 SessionLite 叠加 IPC 层补的展示字段后，历史面板与恢复
+ * 流程实际读到的那份形状（wire 上还带 sessionType 等归属标签，这里不声明即不消费）。
+ * sessionId / projectPath 由主进程保证必填，恢复流程直接把两者传给 getFullSession。
+ */
+export interface HistorySessionSummary {
+  sessionId: string
+  projectPath: string
+  title?: string
+  displayTime?: string
+  firstUserMessage?: string
+  lastMessageTimestamp?: number
+  engineType?: 'claude-code' | 'pi'
+  engineSessionId?: string
+  metadata?: { customTitle?: string }
+  /** 组件模板仍在读的旧字段别名，磁盘条目并不带它们。 */
+  id?: string
+  lastMessageAt?: number
+  updatedAt?: number
+  lastMessagePreview?: string
 }
 
 // ── channel 定义 ───────────────────────────────────────────────

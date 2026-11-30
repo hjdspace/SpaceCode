@@ -107,8 +107,8 @@ async function handleCreateAndSwitch() {
     } else {
       errorMsg.value = result?.error || t('sessionContext.createBranchFailed')
     }
-  } catch (e: any) {
-    errorMsg.value = e.message || t('sessionContext.createBranchFailed')
+  } catch (e) {
+    errorMsg.value = (e instanceof Error ? e.message : '') || t('sessionContext.createBranchFailed')
   } finally {
     isSubmitting.value = false
   }

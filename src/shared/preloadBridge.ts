@@ -65,8 +65,10 @@ export function createPreloadBridge<N extends ChannelNamespace>(
 export function createEventBridge<E extends EventNamespace>(
   events: E,
   ipcRenderer: {
-    on: (channel: string, listener: (...args: unknown[]) => void) => unknown
-    removeListener: (channel: string, listener: (...args: unknown[]) => void) => unknown
+    // listener 参数收窄为 never[]：与 PreloadIpc.on 一致（透传通道只注册不调用），
+    // 任何具体签名 (event, ...payload) 的 wrapper 都可赋。
+    on: (channel: string, listener: (...args: never[]) => void) => unknown
+    removeListener: (channel: string, listener: (...args: never[]) => void) => unknown
   },
   prefix: string,
 ): DeriveEventApi<E> {

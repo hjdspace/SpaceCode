@@ -4,7 +4,7 @@
 
 import { ipcMain, app } from 'electron'
 import { join, dirname, basename, resolve } from 'path'
-import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync, unlinkSync, cpSync, rmSync } from 'fs'
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync, unlinkSync, cpSync, rmSync, type Dirent } from 'fs'
 import { net } from 'electron'
 
 import { parseYamlFrontMatter } from '../infra/frontMatter'
@@ -117,7 +117,68 @@ function getVersionedPluginCachePath(pluginId: string, version: string): string 
   )
 }
 
-function readJsonFile(filePath: string): any | null {
+/**
+ * installed_plugins.json 的单条安装记录。文件由 Claude Code CLI 写盘，字段跨版本
+ * 可能缺失，读取侧一律按可选处理。
+ */
+interface InstalledPluginEntry {
+  scope?: string
+  projectPath?: string
+  installPath?: string
+  version?: string
+  installedAt?: string
+  lastUpdated?: string
+  gitCommitSha?: string
+}
+
+/** installed_plugins.json v2 形状：pluginId → 该插件在各 scope / 项目下的安装记录。 */
+interface InstalledPluginsFile {
+  version: 2
+  plugins: Record<string, InstalledPluginEntry[]>
+}
+
+/** v1 旧格式里每个 pluginId 只对应一条记录（无 scope / projectPath）。 */
+interface LegacyInstalledPluginEntry {
+  installPath?: string
+  version?: string
+  installedAt?: string
+  lastUpdated?: string
+  gitCommitSha?: string
+}
+
+/** `.claude/settings.json` 中本模块读写的部分；其余键原样回写。 */
+interface ClaudeSettingsFile {
+  enabledPlugins?: Record<string, boolean>
+  [key: string]: unknown
+}
+
+/** plugin.json 与 marketplace.json 条目里本模块会读的字段（两者按同一形状合并消费）。 */
+interface PluginManifest {
+  name?: string
+  version?: string
+  description?: string
+  author?: string | { name?: string }
+  homepage?: string
+  license?: string
+  category?: string
+  keywords?: string[]
+  /** plugin.json 里是技能目录/文件路径列表；marketplace 条目不带。 */
+  skills?: string[]
+  marketplaceName?: string
+  source?: string
+}
+
+/** marketplace.json：name + 该市场收录的插件条目。 */
+interface MarketplaceFile {
+  name?: string
+  plugins?: Array<{ name?: string; source?: string }>
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readJsonFile(filePath: string): unknown {
   if (!existsSync(filePath)) return null
   try {
     return JSON.parse(readFileSync(filePath, 'utf-8'))
@@ -127,35 +188,43 @@ function readJsonFile(filePath: string): any | null {
   }
 }
 
-function writeJsonFile(filePath: string, value: any): void {
+/**
+ * 按调用方声明的形状读一份 JSON 文档；非对象（含 null / 数组 / 标量）与解析失败都回 null。
+ * type-assertion: 这些文件由 Claude Code CLI 或用户手写，磁盘上无 schema 可依，这里只做
+ * 「是不是对象」的下界校验，字段一律按可选读，不做逐项收窄以免改写合法值。
+ */
+function readJsonDocument<T>(filePath: string): T | null {
+  const raw = readJsonFile(filePath)
+  return isRecord(raw) ? (raw as T) : null
+}
+
+function writeJsonFile(filePath: string, value: unknown): void {
   mkdirSync(dirname(filePath), { recursive: true })
   writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf-8')
 }
 
-function readInstalledPluginsFile(): { version: 2; plugins: Record<string, any[]> } {
-  const raw = readJsonFile(getInstalledPluginsFilePath())
-  if (!raw) return { version: 2, plugins: {} }
+function readInstalledPluginsFile(): InstalledPluginsFile {
+  const raw = readJsonDocument<{ version?: unknown; plugins?: unknown }>(getInstalledPluginsFilePath())
+  const plugins = raw?.plugins
+  if (!raw || !isRecord(plugins)) return { version: 2, plugins: {} }
 
-  if (raw.version === 2 && raw.plugins && typeof raw.plugins === 'object') {
-    return { version: 2, plugins: raw.plugins }
+  // type-assertion: 磁盘 JSON 无 schema；v2 的每个值是一组安装记录，v1 的每个值是单条记录。
+  if (raw.version === 2) {
+    return { version: 2, plugins: plugins as Record<string, InstalledPluginEntry[]> }
   }
 
-  if (raw.plugins && typeof raw.plugins === 'object') {
-    const migrated: Record<string, any[]> = {}
-    for (const [pluginId, entry] of Object.entries<any>(raw.plugins)) {
-      migrated[pluginId] = [{
-        scope: 'user',
-        installPath: entry.installPath,
-        version: entry.version,
-        installedAt: entry.installedAt,
-        lastUpdated: entry.lastUpdated,
-        gitCommitSha: entry.gitCommitSha
-      }]
-    }
-    return { version: 2, plugins: migrated }
+  const migrated: Record<string, InstalledPluginEntry[]> = {}
+  for (const [pluginId, entry] of Object.entries(plugins as Record<string, LegacyInstalledPluginEntry>)) {
+    migrated[pluginId] = [{
+      scope: 'user',
+      installPath: entry.installPath,
+      version: entry.version,
+      installedAt: entry.installedAt,
+      lastUpdated: entry.lastUpdated,
+      gitCommitSha: entry.gitCommitSha
+    }]
   }
-
-  return { version: 2, plugins: {} }
+  return { version: 2, plugins: migrated }
 }
 
 function addInstalledPluginEntry(
@@ -178,7 +247,7 @@ function addInstalledPluginEntry(
     installedAt: now,
     lastUpdated: now
   }
-  const existingIndex = entries.findIndex((entry: any) =>
+  const existingIndex = entries.findIndex((entry) =>
     entry.scope === cliScope && entry.projectPath === projectPath
   )
   if (existingIndex >= 0) entries[existingIndex] = nextEntry
@@ -193,10 +262,10 @@ function removeInstalledPluginEntry(pluginId: string, scope: 'global' | 'project
   const projectPath = scope === 'project' ? (cwd || process.cwd()) : undefined
   const entries = data.plugins[pluginId] || []
   const removedPaths = entries
-    .filter((entry: any) => entry.scope === cliScope && entry.projectPath === projectPath)
-    .map((entry: any) => entry.installPath)
-    .filter(Boolean)
-  const remaining = entries.filter((entry: any) =>
+    .filter((entry) => entry.scope === cliScope && entry.projectPath === projectPath)
+    .map((entry) => entry.installPath)
+    .filter((installPath): installPath is string => Boolean(installPath))
+  const remaining = entries.filter((entry) =>
     !(entry.scope === cliScope && entry.projectPath === projectPath)
   )
   if (remaining.length > 0) data.plugins[pluginId] = remaining
@@ -207,7 +276,7 @@ function removeInstalledPluginEntry(pluginId: string, scope: 'global' | 'project
 
 function setPluginEnabled(pluginId: string, scope: 'global' | 'project', enabled: boolean | undefined, cwd?: string): void {
   const settingsPath = getSettingsPath(scope, cwd)
-  const settings = readJsonFile(settingsPath) || {}
+  const settings = readJsonDocument<ClaudeSettingsFile>(settingsPath) || {}
   const enabledPlugins = { ...(settings.enabledPlugins || {}) }
   if (enabled === undefined) {
     delete enabledPlugins[pluginId]
@@ -217,9 +286,8 @@ function setPluginEnabled(pluginId: string, scope: 'global' | 'project', enabled
   writeJsonFile(settingsPath, { ...settings, enabledPlugins })
 }
 
-function readKnownMarketplacesFile(): Record<string, any> {
-  const raw = readJsonFile(getKnownMarketplacesFilePath())
-  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+function readKnownMarketplacesFile(): Record<string, unknown> {
+  return readJsonDocument<Record<string, unknown>>(getKnownMarketplacesFilePath()) || {}
 }
 
 function addKnownMarketplaceEntry(marketplaceName: string, installLocation: string): void {
@@ -256,7 +324,7 @@ function getMarketplaceNameFromPluginId(pluginId: string): string | null {
 function isInstallPathReferenced(installPath: string): boolean {
   const data = readInstalledPluginsFile()
   return Object.values(data.plugins).some(entries =>
-    entries.some((entry: any) => entry.installPath === installPath)
+    entries.some((entry) => entry.installPath === installPath)
   )
 }
 
@@ -265,15 +333,16 @@ function getPluginIdsForBundleName(bundleName: string): string[] {
   return Object.keys(data.plugins).filter(pluginId => pluginId.split('@')[0] === bundleName)
 }
 
-function getLocalBundlePluginInfo(bundleDir: string): { name: string; version: string; marketplaceName: string; source: string; manifest: Record<string, any> } | null {
+function getLocalBundlePluginInfo(bundleDir: string): { name: string; version: string; marketplaceName: string; source: string; manifest: PluginManifest } | null {
   const pluginPath = join(bundleDir, '.claude-plugin', 'plugin.json')
   const marketplacePath = join(bundleDir, '.claude-plugin', 'marketplace.json')
   if (!existsSync(pluginPath) && !existsSync(marketplacePath)) return null
 
-  const pluginManifest = existsSync(pluginPath) ? readJsonFile(pluginPath) : null
-  const marketplace = existsSync(marketplacePath) ? readJsonFile(marketplacePath) : null
-  const marketplaceEntry = Array.isArray(marketplace?.plugins)
-    ? marketplace.plugins.find((entry: any) => !pluginManifest?.name || entry.name === pluginManifest.name) || marketplace.plugins[0]
+  const pluginManifest = existsSync(pluginPath) ? readJsonDocument<PluginManifest>(pluginPath) : null
+  const marketplace = existsSync(marketplacePath) ? readJsonDocument<MarketplaceFile>(marketplacePath) : null
+  const marketplacePlugins = marketplace?.plugins
+  const marketplaceEntry = Array.isArray(marketplacePlugins)
+    ? marketplacePlugins.find((entry) => !pluginManifest?.name || entry.name === pluginManifest.name) || marketplacePlugins[0]
     : null
   const manifest = { ...(pluginManifest || {}), ...(marketplaceEntry || {}) }
   const name = manifest.name || basename(bundleDir)
@@ -330,15 +399,15 @@ function readPluginSkill(skillDir: string, pluginName: string): Skill[] {
   }
 }
 
-function isPluginEntryInScope(entry: any, cwd?: string): boolean {
+function isPluginEntryInScope(entry: InstalledPluginEntry, cwd?: string): boolean {
   if (entry?.scope === 'user') return true
   if (!cwd || (entry?.scope !== 'project' && entry?.scope !== 'local')) return false
   return resolve(entry.projectPath || '') === resolve(cwd)
 }
 
 function readEnabledPlugins(cwd?: string): Record<string, boolean> {
-  const globalSettings = readJsonFile(getSettingsPath('global'))
-  const projectSettings = cwd ? readJsonFile(getSettingsPath('project', cwd)) : null
+  const globalSettings = readJsonDocument<ClaudeSettingsFile>(getSettingsPath('global'))
+  const projectSettings = cwd ? readJsonDocument<ClaudeSettingsFile>(getSettingsPath('project', cwd)) : null
   return {
     ...(globalSettings?.enabledPlugins || {}),
     ...(projectSettings?.enabledPlugins || {}),
@@ -357,9 +426,10 @@ function readPluginSkills(cwd?: string): Skill[] {
     const entry = entries.find(candidate => isPluginEntryInScope(candidate, cwd))
     if (!entry?.installPath || !existsSync(entry.installPath)) continue
 
-    const manifest = readJsonFile(join(entry.installPath, '.claude-plugin', 'plugin.json'))
-    const configuredSkills: string[] = Array.isArray(manifest?.skills)
-      ? manifest.skills.filter((skillPath: unknown): skillPath is string => typeof skillPath === 'string')
+    const manifest = readJsonDocument<PluginManifest>(join(entry.installPath, '.claude-plugin', 'plugin.json'))
+    const rawSkills = manifest?.skills
+    const configuredSkills: string[] = Array.isArray(rawSkills)
+      ? rawSkills.filter((skillPath): skillPath is string => typeof skillPath === 'string')
       : []
     if (configuredSkills.length > 0) {
       for (const skillPath of configuredSkills) {
@@ -1328,7 +1398,7 @@ function inferCategory(skillPath: string, content: string): string {
  * 3. 由 bundle 元信息（name/description/keywords）走 inferCategory 兜底
  */
 function inferBundleCategory(
-  manifest: Record<string, any>,
+  manifest: PluginManifest,
   bundleDir: string,
   childSkills: LocalSkill[]
 ): string {
@@ -1455,7 +1525,7 @@ function getLocalSkillDirs(rootDir: string): string[] {
   ]
 }
 
-function readPluginManifest(bundleDir: string): Record<string, any> | null {
+function readPluginManifest(bundleDir: string): PluginManifest | null {
   const pluginPath = join(bundleDir, '.claude-plugin', 'plugin.json')
   const marketplacePath = join(bundleDir, '.claude-plugin', 'marketplace.json')
   if (!existsSync(pluginPath) && !existsSync(marketplacePath)) {
@@ -1464,7 +1534,7 @@ function readPluginManifest(bundleDir: string): Record<string, any> | null {
   try {
     const info = getLocalBundlePluginInfo(bundleDir)
     if (!info) return null
-    const manifest: Record<string, any> = {
+    const manifest: PluginManifest = {
       ...info.manifest,
       marketplaceName: info.marketplaceName,
       source: info.source
@@ -1481,7 +1551,7 @@ function bundleIsInstalled(bundleName: string, cwd?: string): { installed: boole
   const data = readInstalledPluginsFile()
   const pluginIds = Object.keys(data.plugins).filter(pluginId => pluginId.split('@')[0] === bundleName)
   const hasScope = (scope: 'user' | 'project') => pluginIds.some(pluginId =>
-    (data.plugins[pluginId] || []).some((entry: any) =>
+    (data.plugins[pluginId] || []).some((entry) =>
       entry.scope === scope && (scope !== 'project' || !cwd || entry.projectPath === cwd)
     )
   )
@@ -1520,7 +1590,7 @@ function isSkillPackDir(dirPath: string): boolean {
   const skillsDir = join(dirPath, 'skills')
   if (!existsSync(skillsDir)) return false
 
-  let entries: any[]
+  let entries: Dirent[]
   try {
     entries = readdirSync(skillsDir, { withFileTypes: true })
   } catch {
@@ -1553,7 +1623,7 @@ type PackLayout = 'skills-grouped' | 'grouped' | 'flat'
  * 都不含 SKILL.md，但至少一个直接子目录（分类）下存在技能。
  */
 function isGroupedPackDir(packDir: string): boolean {
-  let entries: any[]
+  let entries: Dirent[]
   try {
     entries = readdirSync(packDir, { withFileTypes: true })
   } catch {
@@ -1578,7 +1648,7 @@ function isGroupedPackDir(packDir: string): boolean {
 
 /** flat 布局：<packDir>/<skill>/SKILL.md —— packDir 的直接子目录中存在技能。 */
 function isFlatPackDir(packDir: string): boolean {
-  let entries: any[]
+  let entries: Dirent[]
   try {
     entries = readdirSync(packDir, { withFileTypes: true })
   } catch {
@@ -1649,7 +1719,7 @@ function readSkillPackSkills(
   }
 
   const baseDir = layout === 'skills-grouped' ? join(packDir, 'skills') : packDir
-  let entries: any[] = []
+  let entries: Dirent[] = []
   try {
     entries = readdirSync(baseDir, { withFileTypes: true })
   } catch (err) {
@@ -1757,7 +1827,7 @@ async function handleScanLocalLibrary(
         }
       }
 
-      let entries: any[]
+      let entries: Dirent[]
       try {
         entries = readdirSync(fullPath, { withFileTypes: true })
         console.log(`[LocalLibrary] Read ${entries.length} entries from ${fullPath}:`, entries.map(e => e.name))
@@ -1949,7 +2019,7 @@ function findSkillMdByName(rootDir: string, skillName: string): string | null {
 
   const walk = (dir: string, depth: number): string | null => {
     if (depth > 4) return null
-    let entries: any[]
+    let entries: Dirent[]
     try {
       entries = readdirSync(dir, { withFileTypes: true })
     } catch {

@@ -44,7 +44,7 @@ let updateDownloaded = false
 let isInstalling = false
 
 // 安全发送消息到渲染进程
-function sendToRenderer(channel: string, ...args: any[]) {
+function sendToRenderer(channel: string, ...args: unknown[]) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, ...args)
   }
@@ -229,7 +229,7 @@ async function runDownloadChain(): Promise<void> {
         token,
       )
       return // 下载成功 → update-downloaded 事件已触发
-    } catch (err: any) {
+    } catch (err) {
       token.cancel() // 中断停滞的请求，让 electron-updater 释放内部 downloadPromise
       if (useDifferential && attempt < MAX_DOWNLOAD_ATTEMPTS) {
         // 差量尝试失败（停滞/报错）→ 剩余尝试回退全量下载
@@ -239,7 +239,7 @@ async function runDownloadChain(): Promise<void> {
         error('AutoUpdater', `Download attempt ${attempt}/${MAX_DOWNLOAD_ATTEMPTS} failed`, err)
       }
       if (attempt === MAX_DOWNLOAD_ATTEMPTS) {
-        sendToRenderer(UPDATE_EVENTS.onError, `Download failed: ${err?.message || String(err)}`)
+        sendToRenderer(UPDATE_EVENTS.onError, `Download failed: ${err instanceof Error ? err.message : String(err)}`)
         throw err
       }
       await sleep(RETRY_DELAY_MS)
@@ -302,9 +302,9 @@ export function registerAutoUpdaterIPC() {
       // 超时后 electron-updater 仍可能在稍后完成并触发下载链路
       await raceWithTimeout(autoUpdater.checkForUpdates(), MANUAL_CHECK_TIMEOUT_MS, 'update check')
       return { success: true }
-    } catch (err: any) {
+    } catch (err) {
       error('AutoUpdater', 'Manual check failed', err)
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -319,9 +319,9 @@ export function registerAutoUpdaterIPC() {
       await startDownloadChain()
       info('AutoUpdater', 'Download completed successfully')
       return { success: true }
-    } catch (err: any) {
+    } catch (err) {
       error('AutoUpdater', 'Download failed', err)
-      return { success: false, error: err?.message || String(err) }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 

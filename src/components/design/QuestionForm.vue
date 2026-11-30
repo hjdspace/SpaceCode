@@ -14,7 +14,7 @@
       <input
         v-if="q.type === 'text'"
         :id="q.id"
-        v-model="answers[q.id]"
+        v-model="(answers[q.id] as string)"
         type="text"
         :placeholder="q.placeholder"
         :required="q.required"
@@ -25,7 +25,7 @@
       <textarea
         v-else-if="q.type === 'textarea'"
         :id="q.id"
-        v-model="answers[q.id]"
+        v-model="(answers[q.id] as string)"
         :placeholder="q.placeholder"
         :required="q.required"
         class="form-textarea"
@@ -141,7 +141,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { QuestionFormBlock } from '@/utils/design/questionForm';
+import { QuestionFormBlock, type Question, type QuestionDefaultValue } from '@/utils/design/questionForm';
 import { Check } from 'lucide-vue-next';
 
 const props = defineProps<{
@@ -149,14 +149,14 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'submit', answers: Record<string, any>): void;
+  (e: 'submit', answers: Record<string, QuestionDefaultValue>): void;
 }>();
 
-const answers = ref<Record<string, any>>({});
+const answers = ref<Record<string, QuestionDefaultValue>>({});
 
 // 监控表单改变，初始化默认值
 watch(() => props.form, (newForm) => {
-  const newAnswers: Record<string, any> = {};
+  const newAnswers: Record<string, QuestionDefaultValue> = {};
   newForm.questions.forEach((q) => {
     if (q.defaultValue !== undefined) {
       newAnswers[q.id] = q.defaultValue;
@@ -176,9 +176,9 @@ watch(() => props.form, (newForm) => {
   answers.value = newAnswers;
 }, { immediate: true });
 
-function formatOptions(options: any) {
+function formatOptions(options?: Question['options']) {
   if (!options) return [];
-  return options.map((opt: any) => {
+  return options.map((opt) => {
     if (typeof opt === 'string') {
       return { value: opt, label: opt };
     }

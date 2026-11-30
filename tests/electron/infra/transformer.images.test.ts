@@ -14,12 +14,22 @@ import { anthropicToOpenAIRequest, estimateInputTokens } from '../../../electron
 
 const PNG_B64 = Buffer.from('fake-png-bytes').toString('base64')
 
-function convert(messages: unknown[]) {
+/** 转换后的 OpenAI 消息只用到这几个字段，其余按不关心处理。 */
+type OpenAiPart = { type?: string; text?: string; image_url?: { url?: string } }
+type OpenAiMessage = { role?: string; content?: string | OpenAiPart[] }
+
+function convert(messages: unknown[]): OpenAiMessage[] {
   return anthropicToOpenAIRequest({
     model: 'claude-sonnet-4-20250514',
     messages,
     stream: true,
-  }).messages
+  }).messages as OpenAiMessage[]
+}
+
+/** 多模态轮的 content 才是数组；非数组（纯文本轮）按空数组读。 */
+function parts(msg: OpenAiMessage | undefined): OpenAiPart[] {
+  const content = msg?.content
+  return Array.isArray(content) ? content : []
 }
 
 describe('anthropicToOpenAIRequest 图片', () => {
@@ -63,20 +73,21 @@ describe('anthropicToOpenAIRequest 图片', () => {
       },
     ])
 
-    const toolMsg = messages.find((m: any) => m.role === 'tool')
+    const toolMsg = messages.find((m) => m.role === 'tool')
+    assert.ok(toolMsg)
     assert.equal(toolMsg.content, 'Read image from disk.')
 
-    const mediaMsg = messages.find((m: any) =>
-      Array.isArray(m.content) && m.content.some((p: any) => p.type === 'image_url'))
+    const mediaMsg = messages.find((m) => parts(m).some((p) => p.type === 'image_url'))
+    assert.ok(mediaMsg)
     assert.equal(mediaMsg.role, 'user')
     assert.equal(
-      mediaMsg.content[1].image_url.url,
+      parts(mediaMsg)[1].image_url?.url,
       `data:image/jpeg;base64,${PNG_B64}`,
     )
     // tool 消息必须仍在所有 user 消息之前，否则 OpenAI 会拒绝请求
     assert.ok(
-      messages.findIndex((m: any) => m.role === 'tool') <
-        messages.findIndex((m: any) => m.role === 'user'),
+      messages.findIndex((m) => m.role === 'tool') <
+        messages.findIndex((m) => m.role === 'user'),
     )
   })
 
@@ -92,8 +103,8 @@ describe('anthropicToOpenAIRequest 图片', () => {
       },
     ])
 
-    assert.equal(messages[0].content[0].image_url.url, 'https://example.com/a.png')
-    assert.equal(messages[1].content[0].image_url.url, `data:image/png;base64,${PNG_B64}`)
+    assert.equal(parts(messages[0])[0].image_url?.url, 'https://example.com/a.png')
+    assert.equal(parts(messages[1])[0].image_url?.url, `data:image/png;base64,${PNG_B64}`)
   })
 
   it('无法表达的 image block 不产生空 part，也不吞掉正文', () => {

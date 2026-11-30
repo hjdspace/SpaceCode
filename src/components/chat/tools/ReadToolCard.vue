@@ -50,7 +50,7 @@ const { t } = useI18n()
 
 const statusClass = computed(() => `status-${props.toolCall.status}`)
 const filePath = computed(() => {
-  const fp = props.toolCall.input?.file_path || props.toolCall.input?.path
+  const fp = (props.toolCall.input?.file_path || props.toolCall.input?.path) as string | undefined
   if (fp) return fp
   if (props.toolCall.status === 'running') return ''
   return t('toolCards.readUnknownFile')
@@ -76,7 +76,7 @@ const fileContent = computed<{ code: string; startLine: number } | null>(() => {
 function toggleExpand() { isExpanded.value = !isExpanded.value }
 
 async function openInPanel() {
-  const rawFp = props.toolCall.input?.file_path || props.toolCall.input?.path
+  const rawFp = (props.toolCall.input?.file_path || props.toolCall.input?.path) as string | undefined
   if (!rawFp) return
   const fp = appStore.resolveSessionPath(rawFp)
 

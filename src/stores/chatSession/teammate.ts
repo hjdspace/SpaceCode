@@ -19,6 +19,51 @@ import {
   AGENT_COLORS,
 } from '@/services/teamTranscriptService'
 
+/**
+ * 引擎侧链消息的宽松形状：teammate / 子智能体转录只消费这些字段。
+ * 各 channel 的完整 payload 定义见 src/stores/turn/eventHandlers/types.ts，
+ * 调用方（turn store）已按 channel 收窄后传入。
+ */
+interface SidechainEngineMessage {
+  uuid?: string
+  id?: string
+  type?: string
+  role?: string
+  timestamp?: string
+  agentTaskId?: string
+  taskId?: string
+  agentId?: string
+  agentName?: string
+  name?: string
+  agentType?: string
+  subagent_type?: string
+  teamName?: string
+  team_name?: string
+  team?: string
+  status?: string
+  state?: string
+  event?: string
+  subtype?: string
+  isSidechain?: boolean
+  message?: { id?: string; role?: string; content?: unknown }
+  content?: unknown
+  text?: string
+  output?: unknown
+  result?: unknown
+  parent_tool_use_id?: string
+  parentToolUseId?: string
+}
+
+/** system 帧 subtype === 'task_notification' 的任务终态通知 payload。 */
+interface TaskNotificationPayload {
+  subtype?: string
+  status?: string
+  task_id?: string
+  tool_use_id?: string
+  output_file?: string
+  summary?: string
+}
+
 export interface TeammateSliceDeps {
   sessions: Ref<Session[]>
   currentSession: ComputedRef<Session | null>
@@ -45,11 +90,16 @@ function isUnsettledAgentTool(toolCall: ToolCall): boolean {
 export function createTeammateSlice(deps: TeammateSliceDeps) {
   const { sessions, currentSession, saveToStorage } = deps
 
-  function recordTeammateMessage(raw: any, targetSessionId: string): Message | null {
+  function recordTeammateMessage(raw: unknown, targetSessionId: string): Message | null {
     if (!isTeammateRawMessage(raw)) return null
     const session = sessions.value.find(s => s.id === targetSessionId)
     if (!session) return null
 
+    // raw.message 可能是双重序列化的 JSON 字符串或对象，这里只消费 id/role 两个字段
+    const rawMsg = (typeof raw.message === 'object' && raw.message !== null ? raw.message : {}) as {
+      id?: string
+      role?: string
+    }
     const teammateId = resolveTeammateId(targetSessionId, raw)
     const teamName = getRawTeamName(raw)
     const status = inferTeammateStatus(raw)
@@ -60,10 +110,10 @@ export function createTeammateSlice(deps: TeammateSliceDeps) {
     const name = existing?.name || getRawTeammateName(raw)
     const color = existing?.color || AGENT_COLORS[Object.keys(session.teamContext!.teammates).length % AGENT_COLORS.length]
     const transcript = session.teammateTranscripts![teammateId] || []
-    const messageId = raw?.uuid || raw?.message?.id || raw?.id || createUuid()
+    const messageId = raw?.uuid || rawMsg.id || raw?.id || createUuid()
     const message: Message = {
       id: String(messageId),
-      role: (raw?.role === 'user' || raw?.type === 'user' || raw?.message?.role === 'user') ? 'user' : 'assistant',
+      role: (raw?.role === 'user' || raw?.type === 'user' || rawMsg.role === 'user') ? 'user' : 'assistant',
       content: text,
       timestamp: raw?.timestamp ? Date.parse(raw.timestamp) || Date.now() : Date.now(),
       metadata: {
@@ -137,7 +187,7 @@ export function createTeammateSlice(deps: TeammateSliceDeps) {
    *   - 不向 session.messages 推送系统通知（不干扰主时间线）
    *   - 仍写入 teammateTranscripts 供 AgentToolCard 读取
    */
-  function recordSubagentMessage(raw: any, targetSessionId: string): Message | null {
+  function recordSubagentMessage(raw: SidechainEngineMessage, targetSessionId: string): Message | null {
     const session = sessions.value.find(s => s.id === targetSessionId)
     if (!session) return null
 
@@ -267,7 +317,7 @@ export function createTeammateSlice(deps: TeammateSliceDeps) {
     return updated
   }
 
-  function handleTaskNotification(raw: any, targetSessionId: string): void {
+  function handleTaskNotification(raw: TaskNotificationPayload | null, targetSessionId: string): void {
     if (!raw || raw.subtype !== 'task_notification') return
     const normalized = taskNotificationStatus(raw.status)
     if (!normalized) return

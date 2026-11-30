@@ -8,6 +8,7 @@
  * - Immediate command dispatch vs chip insertion
  */
 import { ref, computed } from 'vue'
+import type { LucideIcon } from 'lucide-vue-next'
 import { useCommandPalette } from '@/composables/useCommandPalette'
 import { BUILT_IN_COMMANDS } from '@/lib/constants/commands'
 import { useSkillsStore } from '@/stores/skills'
@@ -22,7 +23,7 @@ import {
 export interface SlashCommand {
   name: string
   description: string
-  icon: any
+  icon: LucideIcon
   kind?: 'immediate' | 'sdk_command' | 'codepilot_command' | 'agent_skill' | 'slash_command' | 'mcp_tool'
   immediate?: boolean
   aliases?: string[]
@@ -103,7 +104,7 @@ export function useSlashCommands(options: {
   const slashMenuPosition = ref<{ top?: string; bottom?: string; left: string }>({ top: '0px', left: '0px' })
 
   // Icon mapping
-  const iconMap: Record<string, any> = {
+  const iconMap: Record<string, LucideIcon> = {
     HelpCircle, Trash2, Coins, Minimize2, Stethoscope, FilePlus, Zap, Layers,
     Terminal, Settings, Code, GitBranch, Bug, Bookmark, Eye, Cpu, MessageSquare,
     FileDiff, Play, FolderPlus, Download, Shield, ListTree, Webhook, FileText,

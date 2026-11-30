@@ -3,7 +3,7 @@
     <div class="fw-header" @click="toggle">
       <FileCode :size="14" />
       <span class="path">{{ toolCall.input.file_path }}</span>
-      <button v-if="toolCall.status === 'completed'" class="open-btn" @click.stop="$emit('open', toolCall.input.file_path)">
+      <button v-if="toolCall.status === 'completed'" class="open-btn" @click.stop="$emit('open', toolCall.input.file_path as string)">
         <ExternalLink :size="11" />
       </button>
     </div>

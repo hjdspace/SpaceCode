@@ -447,7 +447,7 @@ function selectEngine(engineId: EngineType) {
     const getActive = electronAPI?.claudeCode?.getActiveSessions
     if (stop && getActive) {
       Promise.resolve(getActive())
-        .then((list: any[]) => {
+        .then((list) => {
           if (!Array.isArray(list)) return
           for (const s of list) {
             if (s?.sessionId) {

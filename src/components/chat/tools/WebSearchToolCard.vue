@@ -35,7 +35,7 @@ const { t } = useI18n()
 
 const statusClass = computed(() => `status-${props.toolCall.status}`)
 const queryDisplay = computed(() => {
-  const q = props.toolCall.input?.query || ''
+  const q = (props.toolCall.input?.query as string | undefined) || ''
   return q.length > 60 ? q.slice(0, 60) + '...' : q
 })
 function toggleExpand() { isExpanded.value = !isExpanded.value }

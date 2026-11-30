@@ -30,10 +30,13 @@
 </template>
 
 <script setup lang="ts">
-import { GRAPH_COLOR_COUNT, type GraphEdge, type GraphRow } from '@/composables/useGitGraphLayout'
+import { GRAPH_COLOR_COUNT, type GraphEdge, type GraphRow, type GraphEntry } from '@/composables/useGitGraphLayout'
+
+/** GitGraph 渲染只依赖 hash/parents/refs；refs 是 git log 原始括号字符串 */
+type GraphDisplayEntry = GraphEntry & { refs?: string }
 
 defineProps<{
-  rows: GraphRow<any>[]
+  rows: GraphRow<GraphDisplayEntry>[]
 }>()
 
 const ROW_H = 26
@@ -70,7 +73,7 @@ function edgePath(e: GraphEdge): string {
   return `M ${x1} 0 C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${ROW_H}`
 }
 
-function isHead(row: GraphRow<any>, index: number): boolean {
+function isHead(row: GraphRow<GraphDisplayEntry>, index: number): boolean {
   return index === 0 || (row.entry.refs?.includes('HEAD') ?? false)
 }
 </script>

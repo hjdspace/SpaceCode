@@ -1,7 +1,7 @@
 import { ipcMain, BrowserWindow, app } from 'electron'
 import type { WebContents } from 'electron'
 import { EngineFactory } from './engines/EngineFactory'
-import type { EngineSessionConfig, EngineType } from './engines/types'
+import type { EngineSessionConfig, EngineType, ImageAttachment, PermissionDecision } from './engines/types'
 import { info, warn, error, debug } from '../infra/logger'
 import { SessionHistoryManager } from '../session/sessionHistoryManager'
 import { listSuperAgentSessionTypes } from '../superAgent/ownedSessions'
@@ -18,7 +18,7 @@ import {
 } from './cliDetector'
 import { proxyManager } from '../infra/proxyManager'
 import { probeMcpServer, type McpProbeConfig, type McpProbeResult } from '../tools/mcpProbe'
-import { loadMcpConfig, saveMcpConfig, buildEnabledMcpConfig } from '../tools/mcpConfigStore'
+import { loadMcpConfig, saveMcpConfig, buildEnabledMcpConfig, type PersistedMcpServer } from '../tools/mcpConfigStore'
 import { findCuaDriverBinary, getCuaDriverVersion } from '../tools/cuaDriverService'
 import {
   detectBuiltinFromConfig,
@@ -80,7 +80,7 @@ export function registerClaudeCodeIPC() {
 
   ipcMain.handle(CLAUDE_CODE_CHANNELS.startSession, async (_, sessionId: string, config: EngineSessionConfig) => engineGateway.startSession(sessionId, config))
 
-  ipcMain.handle(CLAUDE_CODE_CHANNELS.sendMessage, async (_, sessionId: string, content: string, images?: any[]) => engineGateway.sendMessage(sessionId, content, images))
+  ipcMain.handle(CLAUDE_CODE_CHANNELS.sendMessage, async (_, sessionId: string, content: string, images?: ImageAttachment[]) => engineGateway.sendMessage(sessionId, content, images))
 
   ipcMain.handle(CLAUDE_CODE_CHANNELS.abort, async (_, sessionId: string) => engineGateway.abort(sessionId))
 
@@ -96,7 +96,7 @@ export function registerClaudeCodeIPC() {
 
   ipcMain.handle(CLAUDE_CODE_CHANNELS.isSessionActive, async (_, sessionId?: string) => engineGateway.isSessionActive(sessionId))
 
-  ipcMain.handle(CLAUDE_CODE_CHANNELS.listAgents, async (_, cwd?: string, engineType?: string) => engineGateway.listAgents(cwd, engineType as any))
+  ipcMain.handle(CLAUDE_CODE_CHANNELS.listAgents, async (_, cwd?: string, engineType?: string) => engineGateway.listAgents(cwd, engineType as EngineType))
 
   // 与 setModel / setPermissionMode 同构：失败原样抛出，渲染层据此把开关退回点击前的状态。
   // 曾经这里 try/catch 只记日志并返回 undefined，invoke 永远 resolve 成功，界面就停在
@@ -158,7 +158,7 @@ export function registerClaudeCodeIPC() {
 
   ipcMain.handle(
     CLAUDE_CODE_CHANNELS.respondPermission,
-    async (_, sessionId: string, requestId: string, decision: any) =>
+    async (_, sessionId: string, requestId: string, decision: PermissionDecision) =>
       engineGateway.respondPermission(sessionId, requestId, decision),
   )
 
@@ -392,7 +392,7 @@ ipcMain.handle('mcp:checkDependency', async (_, command: string) => {
     return { mcpServers: servers }
   })
 
-  ipcMain.handle('mcp:addServer', async (_event, name: string, server: any) => {
+  ipcMain.handle('mcp:addServer', async (_event, name: string, server: PersistedMcpServer) => {
     const servers = loadMcpConfig()
     servers[name] = { ...server, _source: 'settings.json' }
     saveMcpConfig(servers)
@@ -400,7 +400,7 @@ ipcMain.handle('mcp:checkDependency', async (_, command: string) => {
     return { success: true }
   })
 
-  ipcMain.handle('mcp:updateServers', async (_event, servers: Record<string, any>) => {
+  ipcMain.handle('mcp:updateServers', async (_event, servers: Record<string, PersistedMcpServer>) => {
     saveMcpConfig(servers)
     await syncPiMcpIfPiSelected('updateServers')
     return { success: true }

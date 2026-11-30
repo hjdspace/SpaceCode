@@ -21,7 +21,7 @@ export interface ClassifiedError {
   technicalDetail: string
   retryable: boolean
   retryDelay?: number
-  originalError: any
+  originalError: unknown
   timestamp: number
 }
 
@@ -107,7 +107,8 @@ export interface ReasoningBlock {
 export interface ToolCall {
   id: string
   name: string
-  input: Record<string, any>
+  /** 引擎透传的工具入参，形状随工具而异；消费端按需收窄 */
+  input: Record<string, unknown>
   output?: string
   status: 'pending' | 'running' | 'completed' | 'error'
   startTime?: number

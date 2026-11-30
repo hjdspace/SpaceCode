@@ -9,6 +9,13 @@ import { useSplitLayoutStore } from '@/stores/splitLayout'
 import { getCachedDesktopConfig } from '@/services/h5Bootstrap'
 import { h5ApiClient } from '@/services/h5ApiClient'
 import { h5WebSocketClient } from '@/services/h5WebSocketClient'
+import type { Message } from '@/types'
+
+/** 桌面端推送的 session_changed 事件 payload。 */
+interface H5SessionChangedData {
+  sessionId?: string
+  projectPath?: string
+}
 
 type H5RemoteUserMessageDetail = {
   sessionId?: string
@@ -150,8 +157,8 @@ export function useH5Mirror() {
               // 补全 timestamp 字段（buildMessagesFromHistory 返回的类型缺少它）
               session.messages = restoredMessages.map((m, i) => ({
                 ...m,
-                timestamp: (m as any).timestamp ?? Date.now() - (restoredMessages.length - i) * 1000,
-              })) as any
+                timestamp: m.timestamp ?? Date.now() - (restoredMessages.length - i) * 1000,
+              })) as Message[]
               sessionStore.saveToStorage()
               console.log('[H5] Restored', restoredMessages.length, 'messages from mirror session')
             }
@@ -180,9 +187,10 @@ export function useH5Mirror() {
    * 客户端同步切换到新的镜像会话。返回取消订阅函数。
    */
   function registerH5SessionChanged(): () => void {
-    return h5WebSocketClient.on('session_changed', (evt: { sessionId: string; data: any }) => {
-      const newSessionId = evt.data?.sessionId
-      const newProjectPath = evt.data?.projectPath
+    return h5WebSocketClient.on('session_changed', (evt: { sessionId: string; data: unknown }) => {
+      const payload = evt.data as H5SessionChangedData | undefined
+      const newSessionId = payload?.sessionId
+      const newProjectPath = payload?.projectPath
       if (!newSessionId) return
 
       console.log('[H5] Session changed from desktop:', { newSessionId, newProjectPath })
@@ -222,8 +230,8 @@ export function useH5Mirror() {
             if (restoredMessages.length > 0 && session) {
               session.messages = restoredMessages.map((m, i) => ({
                 ...m,
-                timestamp: (m as any).timestamp ?? Date.now() - (restoredMessages.length - i) * 1000,
-              })) as any
+                timestamp: m.timestamp ?? Date.now() - (restoredMessages.length - i) * 1000,
+              })) as Message[]
               sessionStore.saveToStorage()
               console.log('[H5] Restored', restoredMessages.length, 'messages for new mirror session')
             }

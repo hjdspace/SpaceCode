@@ -26,10 +26,10 @@
 /** agent_end(error) 与重试帧同拍发出，几百毫秒足够覆盖帧序差；超时说明 pi 根本不打算重试。 */
 const RETRY_DISAMBIGUATION_WINDOW_MS = 300
 
-/** mapPiEvent 产出的统一事件（池派发与桥接共用同一形状）。 */
+/** mapPiEvent 产出的统一事件（池派发与桥接共用同一形状）。负载由引擎透传，按 type 收窄。 */
 export interface RoutedEngineEvent {
   type: string
-  data: any
+  data: unknown
 }
 
 export class PiRetryBridge {
@@ -45,7 +45,9 @@ export class PiRetryBridge {
    */
   feed(event: RoutedEngineEvent): RoutedEngineEvent[] {
     if (event.type === 'system') {
-      const subtype = event.data?.subtype
+      // system 类负载只关心 subtype / success 两个判定字段，其余透传
+      const payload = (event.data ?? {}) as { subtype?: string; success?: unknown }
+      const subtype = payload.subtype
       if (subtype === 'api_retry') {
         // 引擎确认在重试：撤销「不会重试」的兜底定时器，扣住的错误继续等结局。
         this.retrying = true
@@ -54,7 +56,7 @@ export class PiRetryBridge {
       }
       if (subtype === 'auto_retry_end') {
         const held = this.takeHeld()
-        const recovered = event.data?.success === true
+        const recovered = payload.success === true
         this.retrying = false
         if (recovered) return [event]
         // 预算耗尽（或用户取消）：先让渲染层收掉重试横幅，再放行错误 result 落卡片。
@@ -64,7 +66,8 @@ export class PiRetryBridge {
     }
 
     if (event.type === 'result') {
-      if (event.data?.stop_reason !== 'error') {
+      const result = (event.data ?? {}) as { stop_reason?: unknown }
+      if (result.stop_reason !== 'error') {
         // 成功收场：重试期间恢复的最终结果，重试状态一并清掉。
         this.reset()
         return [event]

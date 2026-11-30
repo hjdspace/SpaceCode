@@ -633,13 +633,19 @@ watch(
     // Replay all task-related tool calls in chronological order to reconstruct
     // the task state. Handles both V1 (TodoWrite) and V2 (TaskCreate/TaskUpdate/
     // TaskList) tool families.
-    let latestTodos: any[] | null = null
+    // TodoWrite 的 input.todos 是宽松的历史记录形状，仅消费 id/content/status 三个字段
+    interface TodoRecord {
+      id?: unknown
+      content: string
+      status: string
+    }
+    let latestTodos: TodoRecord[] | null = null
 
     for (const msg of msgs) {
       if (!msg.toolCalls) continue
       for (const tc of msg.toolCalls) {
         if (tc.name === 'TodoWrite' && tc.input?.todos && Array.isArray(tc.input.todos)) {
-          latestTodos = tc.input.todos as any[]
+          latestTodos = tc.input.todos
         } else if (tc.name === 'TaskCreate' || tc.name === 'TaskUpdate' || tc.name === 'TaskList') {
           // Replay V2 task tool calls using their input + output (result).
           // TaskList does a full syncFromList; TaskCreate/TaskUpdate are incremental.
@@ -949,7 +955,19 @@ onMounted(async () => {
 
   // Dev helper: expose sessionContext store for console testing
   if (import.meta.env.DEV) {
-    ;(window as any).__sc = {
+    interface DevSessionContextApi {
+      openEnv: () => void
+      closeEnv: () => void
+      openReview: () => void
+      openTasks: () => void
+      closeRight: () => void
+      toggleBranch: () => void
+      openCommit: () => void
+      setTasks: (tasks: Parameters<typeof sessionContext.updateTasks>[0]) => void
+      setGitTotals: (stats: Parameters<typeof sessionContext.updateGitTotals>[0]) => void
+      store: typeof sessionContext
+    }
+    ;(window as unknown as { __sc?: DevSessionContextApi }).__sc = {
       openEnv: () => sessionContext.openEnvPanel(),
       closeEnv: () => sessionContext.closeEnvPanel(),
       openReview: () => sessionContext.openRightPanel('review'),
@@ -957,8 +975,8 @@ onMounted(async () => {
       closeRight: () => sessionContext.closeRightPanel(),
       toggleBranch: () => sessionContext.toggleBranchDropdown(),
       openCommit: () => sessionContext.openCommitDialog(),
-      setTasks: (tasks: any[]) => sessionContext.updateTasks(tasks),
-      setGitTotals: (stats: any) => sessionContext.updateGitTotals(stats),
+      setTasks: tasks => sessionContext.updateTasks(tasks),
+      setGitTotals: stats => sessionContext.updateGitTotals(stats),
       store: sessionContext,
     }
     console.log('[Dev] Session Context API: __sc.openEnv() / __sc.openReview() / __sc.setTasks([...])')

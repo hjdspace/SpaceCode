@@ -1,6 +1,9 @@
 import type { Component } from 'vue'
 
-export const TOOL_COMPONENT_MAP: Record<string, () => Promise<any>> = {
+/** 动态加载的工具卡片模块：可能是默认导出，也可能直接是组件本身 */
+type ToolCardModule = Component | { default: Component }
+
+export const TOOL_COMPONENT_MAP: Record<string, () => Promise<ToolCardModule>> = {
   'Bash': () => import('./BashToolCard.vue'),
   'Read': () => import('./ReadToolCard.vue'),
   'FileRead': () => import('./ReadToolCard.vue'),
@@ -53,7 +56,7 @@ export async function resolveToolComponent(toolName: string): Promise<Component 
   const loader = TOOL_COMPONENT_MAP[toolName]
   if (!loader) return null
   const mod = await loader()
-  const comp: Component = mod.default || mod
+  const comp: Component = 'default' in mod ? mod.default : mod
   componentCache.set(toolName, comp)
   return comp
 }

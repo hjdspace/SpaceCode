@@ -46,7 +46,8 @@ export function findEngineForSession(sessionId: string): IEngine {
   return EngineFactory.getEngine('claude-code')
 }
 
-type AnyFn = (...args: any[]) => any
+/** 万能函数形状：参数逆变为 never 使任意函数都可赋值；返回 unknown 逼调用方收窄。 */
+type AnyFn = (...args: never[]) => unknown
 
 /**
  * 引擎没实现这个能力是**能力答复**，不是故障：调用方（换模型时的重启回退）本来就指望它
@@ -97,7 +98,9 @@ function withLogging<T extends AnyFn>(
 }
 
 function requireAction<T extends AnyFn>(engine: IEngine, methodName: string): T {
-  const fn = (engine as any)[methodName]
+  // type-assertion: IEngine 的可选能力按方法名动态探测（接口无索引签名），只能经
+  // Record 视图取成员；下方 typeof 守卫保证取到的确实是函数。
+  const fn = (engine as unknown as Record<string, unknown>)[methodName]
   if (typeof fn !== 'function') {
     throw new NotImplementedError(`${methodName} not implemented in engine=${engine.type}`)
   }

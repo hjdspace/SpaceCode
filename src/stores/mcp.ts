@@ -119,14 +119,16 @@ export const useMcpStore = defineStore('mcp', () => {
   const serverCount = computed(() => Object.keys(servers.value).length)
 
   /** Normalize raw server data from IPC or localStorage into MCPServer records */
-  function normalizeServers(raw: Record<string, any>): Record<string, MCPServer> {
+  function normalizeServers(raw: Record<string, unknown>): Record<string, MCPServer> {
     // Handle double-nested { mcpServers: { ... } } that may slip through
-    if (raw.mcpServers && typeof raw.mcpServers === 'object' && !raw.command && !raw.type) {
-      raw = raw.mcpServers
+    const wrapped = raw.mcpServers
+    if (wrapped && typeof wrapped === 'object' && !raw.command && !raw.type) {
+      raw = wrapped as Record<string, unknown>
     }
 
     const result: Record<string, MCPServer> = {}
-    for (const [name, server] of Object.entries(raw)) {
+    for (const [name, entry] of Object.entries(raw)) {
+      const server = entry as Partial<MCPServer> | null
       if (!server || typeof server !== 'object') continue
       // Skip keys that look like wrapper objects rather than server configs
       if (name === 'mcpServers') continue
@@ -488,8 +490,9 @@ export const useMcpStore = defineStore('mcp', () => {
       //    引擎返回的 schema 是 { mcpServers: McpServerStatus[] }
       //    （见 engine/src/cli/print.ts:2972-2975 的 mcp_status handler）
       const data = await claudeCode.getMcpStatus(sessionId)
-      if (data && Array.isArray((data as any).mcpServers)) {
-        runtimeStatus.value = (data as any).mcpServers as McpRuntimeStatus[]
+      const payload = data as { mcpServers?: McpRuntimeStatus[] } | null | undefined
+      if (payload && Array.isArray(payload.mcpServers)) {
+        runtimeStatus.value = payload.mcpServers
         activeSessionId.value = sessionId
       } else {
         activeSessionId.value = sessionId

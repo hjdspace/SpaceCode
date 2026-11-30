@@ -3,7 +3,7 @@ import { PiSessionProcess } from './PiSessionProcess'
 import { findPiSessionFile, rememberPiSessionFile } from './piSessionRegistry'
 import { resolvePlanModeExtensionPath } from './piPlanModeExtension'
 import type { EngineSessionConfig, EngineSessionStatus, ExtensionDialogAnswer, ImageAttachment, PermissionMode } from './types'
-import { mapPiEvent, isExpectedDroppedPiEvent } from './PiEventMapper'
+import { mapPiEvent, isExpectedDroppedPiEvent, type PiAgentEvent, type PiAgentMessage } from './PiEventMapper'
 import { PiRetryBridge, type RoutedEngineEvent } from './piRetryBridge'
 import { info, warn, error, debug } from '../../infra/logger'
 import { claudeCodeNamespace } from '@/shared/channels/claudeCode'
@@ -22,7 +22,7 @@ const SESSION_FILE_PROBE_TIMEOUT_MS = 30_000
 export class PiProcessPool {
   private processes: Map<string, PiSessionProcess> = new Map()
   private mainWindow: BrowserWindow | null = null
-  private routeEventListeners: Array<(sessionId: string, eventType: string, data: any) => void> = []
+  private routeEventListeners: Array<(sessionId: string, eventType: string, data: unknown) => void> = []
 
   /**
    * 每会话一个重试桥：pi 的 agent_end(error) 是「正在重试」和「彻底失败」两副面孔，
@@ -37,10 +37,10 @@ export class PiProcessPool {
   private planModeRespawnTried = new Set<string>()
 
   private poolHandlers: Map<string, {
-    message: (msg: any) => void
+    message: (msg: PiAgentEvent) => void
     exit: (code: number | null, signal?: NodeJS.Signals | null, stderrTail?: string) => void
     error: (err: Error) => void
-    extensionDialogClosed: (data: any) => void
+    extensionDialogClosed: (data: { dialogId: string; method: string; reason: string }) => void
   }> = new Map()
 
   setMainWindow(window: BrowserWindow): void {
@@ -48,7 +48,7 @@ export class PiProcessPool {
   }
 
   /** 注册事件路由监听器，供 H5 Server 订阅引擎事件 */
-  onRouteEvent(listener: (sessionId: string, eventType: string, data: any) => void): () => void {
+  onRouteEvent(listener: (sessionId: string, eventType: string, data: unknown) => void): () => void {
     this.routeEventListeners.push(listener)
     return () => {
       const idx = this.routeEventListeners.indexOf(listener)
@@ -460,7 +460,7 @@ export class PiProcessPool {
 
   private attachPoolHandlers(sessionId: string, proc: PiSessionProcess): void {
     const handlers = {
-      message: (msg: any) => this.routeEvent(sessionId, msg.type, msg),
+      message: (msg: PiAgentEvent) => this.routeEvent(sessionId, msg.type, msg),
       exit: (code: number | null, signal?: NodeJS.Signals | null, stderrTail?: string) => {
         // 会话没了就没人替在途生图收尾：那些计费请求必须就地中止 (#114)。
         cancelImageGenWork(sessionId, 'shutdown')
@@ -469,7 +469,7 @@ export class PiProcessPool {
       error: (err: Error) => this.routeEvent(sessionId, 'error', { message: err.message }),
       // 对话框退场是宿主自己记账的结果（超时、看门狗、abort、进程没了），不是 pi 的帧，
       // 所以它不走 message 那条路，得单独接 (#54)。
-      extensionDialogClosed: (data: any) => this.routeEvent(sessionId, 'extension_dialog_closed', data),
+      extensionDialogClosed: (data: { dialogId: string; method: string; reason: string }) => this.routeEvent(sessionId, 'extension_dialog_closed', data),
     }
 
     this.poolHandlers.set(sessionId, handlers)
@@ -499,15 +499,23 @@ export class PiProcessPool {
     debug('PiProcessPool', `[${sessionId.slice(0, 8)}] Pool handlers detached`)
   }
 
-  private routeEvent(sessionId: string, eventType: string, data: any): void {
+  private routeEvent(sessionId: string, eventType: string, data: unknown): void {
     const shortSid = sessionId.slice(0, 8)
 
-    const unifiedEvent = mapPiEvent(sessionId, { type: eventType, ...data })
+    // type-assertion: 路由入口收到的是 pi 的 RPC 帧（对象），形状随 type 而定；
+    // mapper 内部按字段守卫收窄。data 为空时展开为空帧，与原 `...data` 等价。
+    const frame = (data ?? {}) as PiAgentEvent
+    // 帧自带的 type 由路由入口的 eventType 覆盖；先剥掉避免字面量重复指定
+    const { type: _frameType, ...frameRest } = frame
+
+    const unifiedEvent = mapPiEvent(sessionId, { type: eventType, ...frameRest })
 
     if (!unifiedEvent) {
       // 预期丢弃的噪音帧每回合固定出现，逐条 INFO 会刷屏；未知/畸形帧仍保留诊断
-      if (!isExpectedDroppedPiEvent({ type: eventType, ...data })) {
-        info('PiProcessPool', `[${shortSid}] route → DROPPED | rawType=${eventType} | hasAssistantMsgEvent=${!!data?.assistantMessageEvent} | msgRole=${data?.message?.role || '(none)'}`)
+      if (!isExpectedDroppedPiEvent({ type: eventType, ...frameRest })) {
+        // type-assertion: 日志按对象帧读取；畸形字符串帧时 role 为 undefined，与 any 时代一致
+        const msgForLog = frame.message as PiAgentMessage | undefined
+        info('PiProcessPool', `[${shortSid}] route → DROPPED | rawType=${eventType} | hasAssistantMsgEvent=${!!frame.assistantMessageEvent} | msgRole=${msgForLog?.role || '(none)'}`)
       }
       return
     }

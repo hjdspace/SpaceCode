@@ -86,8 +86,8 @@ async function loadReleaseNotes() {
       content.value = null
       source.value = null
     }
-  } catch (err: any) {
-    error.value = err?.message || String(err)
+  } catch (err) {
+    error.value = (err instanceof Error ? err.message : '') || String(err)
   } finally {
     loading.value = false
   }

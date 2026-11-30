@@ -25,7 +25,7 @@
 
     <div v-if="showBody && toolCall.input.content" class="tool-body">
       <StreamingCodeBlock
-        :code="toolCall.input.content"
+        :code="(toolCall.input.content as string)"
         :file-path="filePath"
         :language="fileLanguage"
         :streaming="isStreaming"
@@ -50,7 +50,7 @@ const { t } = useI18n()
 
 const statusClass = computed(() => `status-${props.toolCall.status}`)
 const filePath = computed(() => {
-  const fp = props.toolCall.input?.file_path || props.toolCall.input?.path
+  const fp = (props.toolCall.input?.file_path || props.toolCall.input?.path) as string | undefined
   if (fp) return fp
   // 流式期间 input 尚未填充，不显示"未知文件"，留空让模板隐藏
   if (props.toolCall.status === 'running') return ''
@@ -78,7 +78,7 @@ const summaryClass = computed(() => {
 function toggleExpand() { isExpanded.value = !isExpanded.value }
 
 async function openInPanel() {
-  const rawFp = props.toolCall.input?.file_path || props.toolCall.input?.path
+  const rawFp = (props.toolCall.input?.file_path || props.toolCall.input?.path) as string | undefined
   if (!rawFp) return
   const fp = appStore.resolveSessionPath(rawFp)
 

@@ -249,11 +249,11 @@ export class CronScheduler {
 
       await updateRun(runId, completedRun, projectRoot)
       Object.assign(run, completedRun)
-    } catch (err: any) {
+    } catch (err) {
       const failedRun: Partial<TaskRun> = {
         completedAt: new Date().toISOString(),
         status: 'failed',
-        error: err.message || String(err),
+        error: err instanceof Error ? err.message : String(err),
         durationMs: Date.now() - new Date(run.startedAt).getTime(),
       }
       await updateRun(runId, failedRun, projectRoot)

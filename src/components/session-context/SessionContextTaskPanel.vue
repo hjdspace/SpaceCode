@@ -171,7 +171,7 @@ import { useSessionContext } from '@/stores/sessionContext'
 import { useSessionFileChangesStore, type SessionChangeRow } from '@/stores/sessionFileChanges'
 import { useScmStore } from '@/stores/scm'
 import { useAppStore } from '@/stores/app'
-import { api } from '@/services/electronAPI'
+import { api, type GitDiffHunk } from '@/services/electronAPI'
 import { splitPatch } from '@/services/diffFileBuilder'
 import { useResizablePanel } from '@/composables/useResizablePanel'
 import hljs from 'highlight.js/lib/common'
@@ -364,8 +364,8 @@ async function loadFileDiff(path: string) {
     diffErrors[path] = file && !file.stillDirty
       ? t('sessionContext.noUncommittedChange')
       : t('sessionContext.diffUnavailable')
-  } catch (e: any) {
-    diffErrors[path] = e.message || t('sessionContext.failedToLoadDiff')
+  } catch (e) {
+    diffErrors[path] = (e instanceof Error ? e.message : '') || t('sessionContext.failedToLoadDiff')
   } finally {
     loadingDiffs.value.delete(path)
   }
@@ -464,7 +464,7 @@ function parseDiffText(raw: string): DiffLine[] {
   return lines
 }
 
-function parseDiffHunks(hunks: any[]): DiffLine[] {
+function parseDiffHunks(hunks: GitDiffHunk[]): DiffLine[] {
   const lines: DiffLine[] = []
   for (const hunk of hunks) {
     let oldLine = hunk.oldStart

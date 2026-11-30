@@ -94,10 +94,11 @@ export function useScmActions() {
       if (message) {
         scmStore.commitMessage = message
       }
-    } catch (e: any) {
+    } catch (e) {
       console.error('[useScmActions] AI commit message generation failed:', e)
-      scmStore.error = e.message || 'Failed to generate commit message'
-      setTimeout(() => { if (scmStore.error === e.message) scmStore.error = null }, 4000)
+      const message = e instanceof Error ? e.message : ''
+      scmStore.error = message || 'Failed to generate commit message'
+      setTimeout(() => { if (scmStore.error === message) scmStore.error = null }, 4000)
     }
   }
 

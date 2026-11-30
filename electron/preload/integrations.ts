@@ -12,6 +12,8 @@ import { factoryNamespace } from '@/shared/channels/factory'
 import { superAgentNamespace } from '@/shared/channels/superAgent'
 import { todoNamespace } from '@/shared/channels/todo'
 import { createPreloadBridge, createEventBridge } from '@/shared/preloadBridge'
+import type { CronTask } from '@/services/electronAPI'
+import type { PetConfig, PetPreferences, PetSyncPayload } from '@/types/pet'
 import type { PreloadIpc } from './types'
 
 export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
@@ -81,16 +83,16 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
       & import('@/shared/channels/update').UpdateEventApi,
 
     // Pet API — 桌面宠物系统（配置读写、桌面窗口控制、状态同步、偏好/会话事件）
-    // 注意：preload 中使用 any 类型避免导入 src 模块（preload 是独立构建）。类型安全由 electron.d.ts 保证。
+    // 类型与 electron.d.ts 的 ElectronPetAPI 对齐（import type 纯类型擦除，不引入 src 运行时依赖）
     pet: {
       readConfig: () => ipcRenderer.invoke('pet:readConfig'),
-      writeConfig: (config: any) => ipcRenderer.invoke('pet:writeConfig', config),
+      writeConfig: (config: PetConfig) => ipcRenderer.invoke('pet:writeConfig', config),
       createDesktopWindow: () => ipcRenderer.invoke('pet:createDesktopWindow'),
       destroyDesktopWindow: () => ipcRenderer.invoke('pet:destroyDesktopWindow'),
-      syncPetState: (state: any) => ipcRenderer.send('pet:syncPetState', state),
+      syncPetState: (state: PetSyncPayload) => ipcRenderer.send('pet:syncPetState', state),
       /** 监听偏好变更（来自宠物窗口的偏好变更，主进程转发） */
-      onPreferencesChanged: (callback: (patch: any) => void) => {
-        const wrapper = (_: unknown, data: any) => callback(data)
+      onPreferencesChanged: (callback: (patch: Partial<PetPreferences>) => void) => {
+        const wrapper = (_: unknown, data: Partial<PetPreferences>) => callback(data)
         ipcRenderer.on('pet:preferencesChanged', wrapper)
         return () => ipcRenderer.removeListener('pet:preferencesChanged', wrapper)
       },
@@ -116,7 +118,7 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
       getStatus: (): Promise<import('../h5/mobileServerTypes').ServerStatus> =>
         ipcRenderer.invoke('mobile:getStatus'),
       onConnected: (callback: (clientInfo: string) => void) => {
-        const handler = (_event: any, clientInfo: string) => callback(clientInfo)
+        const handler = (_event: unknown, clientInfo: string) => callback(clientInfo)
         ipcRenderer.on('mobile:onConnected', handler)
         return () => ipcRenderer.removeListener('mobile:onConnected', handler)
       },
@@ -151,8 +153,8 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
     cron: {
       setProjectRoot: (projectRoot: string) => ipcRenderer.send('cron:setProjectRoot', projectRoot),
       list: (projectRoot: string) => ipcRenderer.invoke('cron:list', projectRoot),
-      create: (projectRoot: string, task: any) => ipcRenderer.invoke('cron:create', projectRoot, task),
-      update: (projectRoot: string, id: string, updates: any) => ipcRenderer.invoke('cron:update', projectRoot, id, updates),
+      create: (projectRoot: string, task: Omit<CronTask, 'id'>) => ipcRenderer.invoke('cron:create', projectRoot, task),
+      update: (projectRoot: string, id: string, updates: Partial<CronTask>) => ipcRenderer.invoke('cron:update', projectRoot, id, updates),
       delete: (projectRoot: string, id: string) => ipcRenderer.invoke('cron:delete', projectRoot, id),
       run: (projectRoot: string, id: string) => ipcRenderer.invoke('cron:run', projectRoot, id),
       runs: (projectRoot: string, limit?: number) => ipcRenderer.invoke('cron:runs', projectRoot, limit),
@@ -161,13 +163,13 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
       describe: (cron: string) => ipcRenderer.invoke('cron:describe', cron),
       saveAttachment: (projectRoot: string, attachment: { id: string; name: string; dataUrl: string }) =>
         ipcRenderer.invoke('cron:saveAttachment', projectRoot, attachment),
-      onTaskFired: (callback: (data: any) => void) => {
-        const wrapper = (_: any, data: any) => callback(data)
+      onTaskFired: (callback: (data: { taskId: string; taskName: string; [key: string]: unknown }) => void) => {
+        const wrapper = (_: unknown, data: { taskId: string; taskName: string; [key: string]: unknown }) => callback(data)
         ipcRenderer.on('cron:onTaskFired', wrapper)
         return () => ipcRenderer.removeListener('cron:onTaskFired', wrapper)
       },
-      onRunCompleted: (callback: (data: any) => void) => {
-        const wrapper = (_: any, data: any) => callback(data)
+      onRunCompleted: (callback: (data: { runId: string; taskId: string; status: string; [key: string]: unknown }) => void) => {
+        const wrapper = (_: unknown, data: { runId: string; taskId: string; status: string; [key: string]: unknown }) => callback(data)
         ipcRenderer.on('cron:onRunCompleted', wrapper)
         return () => ipcRenderer.removeListener('cron:onRunCompleted', wrapper)
       },
@@ -175,14 +177,14 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
 
     // IM Integration API
     im: {
-      getConfig: (): Promise<any> => ipcRenderer.invoke('im:getConfig'),
-      updateConfig: (config: any): Promise<void> => ipcRenderer.invoke('im:updateConfig', config),
+      getConfig: (): Promise<unknown> => ipcRenderer.invoke('im:getConfig'),
+      updateConfig: (config: unknown): Promise<void> => ipcRenderer.invoke('im:updateConfig', config),
       startServer: (): Promise<void> => ipcRenderer.invoke('im:startServer'),
       stopServer: (): Promise<void> => ipcRenderer.invoke('im:stopServer'),
-      getServerStatus: (): Promise<any> => ipcRenderer.invoke('im:getServerStatus'),
+      getServerStatus: (): Promise<{ running: boolean; port?: number; healthy?: boolean }> => ipcRenderer.invoke('im:getServerStatus'),
       startAdapter: (platform: string): Promise<void> => ipcRenderer.invoke('im:startAdapter', platform),
       stopAdapter: (platform: string): Promise<void> => ipcRenderer.invoke('im:stopAdapter', platform),
-      getAdapterStatuses: (): Promise<any> => ipcRenderer.invoke('im:getAdapterStatuses'),
+      getAdapterStatuses: (): Promise<Record<string, { running: boolean; pid?: number; port?: number }>> => ipcRenderer.invoke('im:getAdapterStatuses'),
       generatePairingCode: (): Promise<{ code: string; expiresAt: number }> =>
         ipcRenderer.invoke('im:generatePairingCode'),
       clearPairingCode: (): Promise<void> =>

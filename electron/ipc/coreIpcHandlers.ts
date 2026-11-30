@@ -25,6 +25,7 @@ import {
   listTraceSessions, readTraceEvents, traceEvent,
 } from '../infra/logger'
 import { savePastedText } from '../session/pastedTextFiles'
+import type { AgentTraceEvent } from '@/services/electronAPI'
 
 export function registerCoreIPCHandlers(terminalManager: TerminalManager): void {
   const TERMINAL_CHANNELS = channelNames(terminalNamespace.channels, 'terminal:')
@@ -104,9 +105,9 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
     try {
       writeFileSync(filePath, content, 'utf-8')
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('IPC', 'fs:writeFile failed', { filePath, err })
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -295,9 +296,9 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
         copyFileSync(srcPath, destPath)
       }
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('IPC', 'fs:copy failed', { srcPath, destPath, err })
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -306,9 +307,9 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
     try {
       renameSync(srcPath, destPath)
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('IPC', 'fs:move failed', { srcPath, destPath, err })
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -319,9 +320,9 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
       const newPath = join(dir, newName)
       renameSync(filePath, newPath)
       return { success: true, newPath }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('IPC', 'fs:rename failed', { filePath, newName, err })
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -334,9 +335,9 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
         await shell.trashItem(filePath)
       }
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('IPC', 'fs:delete failed', { filePath, err })
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -366,9 +367,10 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
       } finally {
         clearTimeout(timeout)
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       const elapsed = Date.now() - fetchStart
-      const errorMsg = err?.name === 'AbortError'
+      const isAbortError = err instanceof Error && err.name === 'AbortError'
+      const errorMsg = isAbortError
         ? `Request timed out (${Math.round(timeoutMs / 1000)}s)`
         : (err instanceof Error ? err.message : String(err))
       error('IPC', `http:fetch failed | elapsed=${elapsed}ms`, { url, error: errorMsg })
@@ -548,20 +550,20 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
 
   // ── Renderer Log Bridge ────────────────────────────────────────
 
-  ipcMain.on('log:debug', (_event, scope: string, message: string, data?: any) => {
+  ipcMain.on('log:debug', (_event, scope: string, message: string, data?: unknown) => {
     debug(`RENDERER:${scope}`, message, data)
   })
-  ipcMain.on('log:info', (_event, scope: string, message: string, data?: any) => {
+  ipcMain.on('log:info', (_event, scope: string, message: string, data?: unknown) => {
     info(`RENDERER:${scope}`, message, data)
   })
-  ipcMain.on('log:warn', (_event, scope: string, message: string, data?: any) => {
+  ipcMain.on('log:warn', (_event, scope: string, message: string, data?: unknown) => {
     warn(`RENDERER:${scope}`, message, data)
   })
-  ipcMain.on('log:error', (_event, scope: string, message: string, data?: any) => {
+  ipcMain.on('log:error', (_event, scope: string, message: string, data?: unknown) => {
     error(`RENDERER:${scope}`, message, data)
   })
 
-  ipcMain.on('trace:event', (_event, event: any) => {
+  ipcMain.on('trace:event', (_event, event: AgentTraceEvent) => {
     traceEvent({ ...event, source: event?.source || 'renderer' })
   })
 
@@ -593,9 +595,9 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
       const filePath = join(getChatImagesDir(), `${id}.txt`)
       writeFileSync(filePath, dataUrl, 'utf-8')
       return { success: true }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('IPC', 'image:save failed', { id, err })
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 
@@ -621,9 +623,9 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
       }
       const filePath = savePastedText(text)
       return { success: true, path: filePath, size: Buffer.byteLength(text, 'utf8') }
-    } catch (err: any) {
+    } catch (err: unknown) {
       error('IPC', 'paste:saveText failed', { err })
-      return { success: false, error: err.message }
+      return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 

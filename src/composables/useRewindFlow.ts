@@ -118,7 +118,7 @@ export function useRewindFlow(options: UseRewindFlowOptions) {
       )
       sessionStore.setShowRewindDialog(false)
       sessionStore.resetRewindState()
-    } catch (err: any) {
+    } catch (err) {
       console.error('[ChatPanel] Rewind failed:', err)
     }
   }

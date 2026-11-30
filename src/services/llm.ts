@@ -174,8 +174,9 @@ export async function sendMessage(
         let data
         try {
           data = JSON.parse(responseText)
-        } catch (e: any) {
-          throw new Error(`Invalid JSON response from API. Please check your Base URL setting. Error: ${e.message}`)
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e)
+          throw new Error(`Invalid JSON response from API. Please check your Base URL setting. Error: ${message}`)
         }
         return data.content?.[0]?.text || ''
       }
@@ -215,8 +216,9 @@ export async function sendMessage(
       let data
       try {
         data = JSON.parse(responseText)
-      } catch (e: any) {
-        throw new Error(`Invalid JSON response from API. Please check your Base URL setting. Error: ${e.message}`)
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        throw new Error(`Invalid JSON response from API. Please check your Base URL setting. Error: ${message}`)
       }
       return data.choices?.[0]?.message?.content || ''
     },

@@ -74,13 +74,30 @@ function addUsage(target: MutableSummary, usage: TokenStatsSummary): void {
   target.messageCount += usage.messageCount
 }
 
-function getUsage(entry: any): TokenStatsSummary | null {
+/**
+ * transcript JSONL 行的最小形状：字段由 CLI 写入、跨版本可能缺失，全部按 unknown 读取。
+ */
+interface TranscriptEntry {
+  timestamp?: unknown
+  sessionId?: unknown
+  session_id?: unknown
+  model?: unknown
+  usage?: unknown
+  message?: {
+    model?: unknown
+    usage?: unknown
+  }
+}
+
+function getUsage(entry: TranscriptEntry | null | undefined): TokenStatsSummary | null {
   const usage = entry?.message?.usage || entry?.usage
   if (!usage || typeof usage !== 'object') return null
-  const inputTokens = Number(usage.input_tokens || 0)
-  const outputTokens = Number(usage.output_tokens || 0)
-  const cacheCreationInputTokens = Number(usage.cache_creation_input_tokens || 0)
-  const cacheReadInputTokens = Number(usage.cache_read_input_tokens || 0)
+  // type-assertion: usage 是引擎写的计数字段对象，键固定但类型不可考
+  const u = usage as Record<string, unknown>
+  const inputTokens = Number(u.input_tokens || 0)
+  const outputTokens = Number(u.output_tokens || 0)
+  const cacheCreationInputTokens = Number(u.cache_creation_input_tokens || 0)
+  const cacheReadInputTokens = Number(u.cache_read_input_tokens || 0)
   const totalTokens = inputTokens + outputTokens + cacheCreationInputTokens + cacheReadInputTokens
   if (!Number.isFinite(totalTokens) || totalTokens <= 0) return null
   return {
@@ -94,12 +111,12 @@ function getUsage(entry: any): TokenStatsSummary | null {
   }
 }
 
-function getModel(entry: any): string {
+function getModel(entry: TranscriptEntry | null | undefined): string {
   const model = entry?.message?.model || entry?.model
   return typeof model === 'string' && model.trim() ? model : 'unknown'
 }
 
-function getSessionId(filePath: string, entry: any): string {
+function getSessionId(filePath: string, entry: TranscriptEntry | null | undefined): string {
   if (typeof entry?.sessionId === 'string') return entry.sessionId
   if (typeof entry?.session_id === 'string') return entry.session_id
   return filePath
@@ -172,7 +189,7 @@ export function aggregateLocalTokenStats(): TokenStatsResult {
 
     for (const line of content.split(/\r?\n/)) {
       if (!line.trim()) continue
-      let entry: any
+      let entry: TranscriptEntry | null = null
       try {
         entry = JSON.parse(line)
       } catch {

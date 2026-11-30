@@ -5,24 +5,25 @@
 import { FILE_TOOLS, COMMAND_TOOLS, MAX_INMEMORY_TOOL_OUTPUT } from '../types'
 import { isAutoPreviewPath } from '@/utils/artifactFormat'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
+import type { EngineAssistantPayload, EnginePartialToolResult, RemoteUserMessagePayload } from './types'
 
 /** Synthetic assistant records emitted by the engine for retryable API errors. */
-export function isSyntheticApiErrorAssistant(assistant: any): boolean {
+export function isSyntheticApiErrorAssistant(assistant: EngineAssistantPayload): boolean {
   if (assistant?.isApiErrorMessage === true) return true
   const content = assistant?.message?.content
   if (typeof content === 'string') return /^\s*API Error:/i.test(content)
-  return Array.isArray(content) && content.length > 0 && content.every((block: any) =>
+  return Array.isArray(content) && content.length > 0 && content.every((block) =>
     block?.type === 'text' && typeof block.text === 'string' && /^\s*API Error:/i.test(block.text),
   )
 }
 
-export function remoteUserContent(data: any): string {
+export function remoteUserContent(data: RemoteUserMessagePayload): string {
   if (typeof data?.content === 'string') return data.content
   const blocks = data?.message?.content
   if (Array.isArray(blocks)) {
     return blocks
-      .filter((block: any) => block?.type === 'text' && typeof block.text === 'string')
-      .map((block: any) => block.text)
+      .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text)
       .join('')
   }
   return ''
@@ -110,13 +111,13 @@ export function tryExtractEarlyInput(partialJson: string): Record<string, unknow
  * pi 的 tool_execution_update 带的是 partialResult 快照，不是增量：
  * bash 形如 { content: [{ type: 'text', text }], details }。取文本供卡片流式展示。
  */
-export function partialToolResultText(result: any): string {
+export function partialToolResultText(result: string | EnginePartialToolResult | null | undefined): string {
   if (result === undefined || result === null) return ''
   if (typeof result === 'string') return result
   if (typeof result.content === 'string') return result.content
   if (Array.isArray(result.content)) {
     return result.content
-      .map((block: any) => (block?.type === 'text' ? String(block.text ?? '') : ''))
+      .map((block) => (block?.type === 'text' ? String(block.text ?? '') : ''))
       .join('')
   }
   if (typeof result.text === 'string') return result.text
@@ -152,7 +153,7 @@ const OFFICE_CMD_TARGET_RE =
 
 export function extractAutoPreviewTarget(
   toolName: string,
-  input: any,
+  input: Record<string, unknown> | undefined | null,
   workingDir?: string
 ): string | null {
   if (!input) return null

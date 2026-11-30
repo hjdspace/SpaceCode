@@ -89,6 +89,7 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle } from 'lucide-vue-next'
 import {
@@ -128,12 +129,12 @@ interface DisplayTool {
 interface DisplayCategory {
   id: string
   name: string
-  icon: any
+  icon: Component
   color: string
   tools: DisplayTool[]
 }
 
-const ICON_MAP: Record<string, any> = {
+const ICON_MAP: Record<string, Component> = {
   Terminal, FileText, Globe, Bot, ListChecks, Zap,
   ClipboardList, Workflow, Activity, MessageSquare,
   Cpu, Settings2, GitBranch, Shield, Search, FilePlus,

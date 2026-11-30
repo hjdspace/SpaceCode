@@ -4,7 +4,11 @@ import { parseSubagentTranscript } from '@/utils/sessionRestore'
 import { useTaskManager } from '@/composables/useTaskManager'
 import { syncTaskStateFromToolCall } from '@/utils/taskToolSync'
 
-interface RawTeammateMessage {
+export interface RawTeammateMessage {
+  uuid?: string
+  id?: string
+  timestamp?: string
+  role?: string
   type?: string
   isSidechain?: boolean
   agentTaskId?: string
@@ -53,12 +57,15 @@ export function getRawTeamName(raw: RawTeammateMessage): string {
  * 参考：engine/docs/agent/sub-agents.mdx — name+team_name 是独立分支，
  * 调用 spawnTeammate() 返回 teammate_spawned，与普通 Agent tool 子智能体完全不同。
  */
-export function isTeammateRawMessage(raw: RawTeammateMessage): boolean {
-  return !!raw && typeof raw === 'object' && (
-    raw.type === 'teammate' ||
-    !!raw.teamName ||
-    !!raw.team_name ||
-    !!raw.team
+export function isTeammateRawMessage(raw: unknown): raw is RawTeammateMessage {
+  if (!raw || typeof raw !== 'object') return false
+  // 引擎事件载荷由 IPC 原样透传，字段随版本演进：按宽松记录形状探测 teammate 特征
+  const record = raw as RawTeammateMessage
+  return (
+    record.type === 'teammate' ||
+    !!record.teamName ||
+    !!record.team_name ||
+    !!record.team
   )
 }
 
@@ -68,13 +75,16 @@ export function isTeammateRawMessage(raw: RawTeammateMessage): boolean {
  * 属于普通 Agent 工具调用的子智能体进度，不是 teammate。
  * 需要拦截以避免污染主时间线，但不应纳入 agent team 机制。
  */
-export function isSidechainMessage(raw: any): boolean {
-  return !!raw && typeof raw === 'object' && (
-    !!raw.isSidechain ||
-    !!raw.parent_tool_use_id ||
-    !!raw.parentToolUseId ||
-    !!raw.subagent_type ||
-    !!raw.agentName
+export function isSidechainMessage(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false
+  // 引擎事件载荷由 IPC 原样透传，字段随版本演进：按宽松记录形状探测 sidechain 特征
+  const record = raw as Record<string, unknown>
+  return !!(
+    record.isSidechain ||
+    record.parent_tool_use_id ||
+    record.parentToolUseId ||
+    record.subagent_type ||
+    record.agentName
   )
 }
 
@@ -295,7 +305,7 @@ export function getAgentOutputSummary(content: string): string {
  * 参考 cc-haha 的 formatRecentToolUseSummary。
  */
 export function formatToolCallSummary(toolCall: { name: string; input: Record<string, unknown>; status: string; output?: string }): string {
-  const input = toolCall.input || {}
+  const input: Record<string, unknown> = toolCall.input || {}
   let detail = ''
 
   switch (toolCall.name) {
@@ -407,9 +417,9 @@ export function recordAgentToolCall(session: Session, toolCall: ToolCall, status
   // 仅初始化转录存储，供 AgentToolCard 读取。
   ensureSubagentTranscripts(session)
 
-  const input = toolCall.input || {}
+  const input: Record<string, unknown> = toolCall.input || {}
   const parsedOutput = toolCall.output ? parseAgentToolOutput(toolCall.output) : null
-  const fallbackId = normalizeTeammateId(toolCall.id || input.agentTaskId || input.taskId || crypto.randomUUID())
+  const fallbackId = normalizeTeammateId(toolCall.id || ((input.agentTaskId || input.taskId || '') as string) || crypto.randomUUID())
   const teammateId = parsedOutput?.agentId ? normalizeTeammateId(parsedOutput.agentId) : fallbackId
   const agentType = String(input.agentType || input.type || 'general-purpose')
   const name = String(input.name || input.agentName || (agentType === 'general-purpose' ? 'Agent' : agentType))
@@ -488,8 +498,17 @@ export function recordAgentToolCall(session: Session, toolCall: ToolCall, status
   )
 }
 
-function parseJsonlRecords(text: string): any[] {
-  const records: any[] = []
+/** JSONL 转录记录中终态判定消费到的字段（engine 原样写入，其余字段不关心） */
+interface TranscriptJsonlRecord {
+  type?: string
+  is_error?: boolean
+  stop_reason?: string
+  message?: { stop_reason?: string }
+  [key: string]: unknown
+}
+
+function parseJsonlRecords(text: string): TranscriptJsonlRecord[] {
+  const records: TranscriptJsonlRecord[] = []
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (!trimmed) continue

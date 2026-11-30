@@ -225,8 +225,8 @@ async function loadStats() {
       throw new Error(result.error || '读取 Token 统计失败')
     }
     stats.value = result.data
-  } catch (err: any) {
-    error.value = err?.message || '读取 Token 统计失败'
+  } catch (err) {
+    error.value = (err instanceof Error ? err.message : '') || '读取 Token 统计失败'
   } finally {
     loading.value = false
   }

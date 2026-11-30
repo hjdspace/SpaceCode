@@ -1,9 +1,11 @@
 // src/services/h5ApiClient.ts
 // H5 模式下的 HTTP REST 客户端 — 替代 Electron IPC 调用
 
-import type { EngineAvailability, ExtensionDialogAnswer, ThinkingUpdateTiming } from '@/shared/channels/claudeCode'
+import type { EngineAgentInfo, EngineAvailability, ExtensionDialogAnswer, ThinkingUpdateTiming } from '@/shared/channels/claudeCode'
 import type { EffortLevel } from '@/shared/effort'
 import { isEngineBlockedPayload } from '@/shared/engineErrors'
+import type { FileEntry, FileStat, FileSearchEntry } from '@/services/electronAPI'
+import type { JsonlRecord } from '@/utils/sessionRestore'
 
 /** H5 连接配置（从 URL query params 解析） */
 export interface H5ConnectionConfig {
@@ -42,10 +44,46 @@ export function isH5Mode(): boolean {
   return new URLSearchParams(window.location.search).has('token')
 }
 
-async function h5Fetch(path: string, options?: {
+/**
+ * /api/session/status 响应 — engineGateway.getSessionStatus 的 JSON
+ * （形状见 electron/engine/engines/types 的 EngineSessionStatus；渠道定义按 Record 承载）。
+ */
+export type H5SessionStatus = { sessionId?: string; isRunning?: boolean } & Record<string, unknown>
+
+/** /api/sessions/active 响应条目 — 与渠道定义 Array<{ sessionId }> 对齐 */
+export type H5ActiveSession = { sessionId: string } & Record<string, unknown>
+
+/** /api/sessions/list 响应条目 — SessionLite 加上服务端派生的展示字段（见 electron SessionHistoryManager） */
+export interface H5SessionListItem {
+  sessionId: string
+  projectPath?: string
+  title?: string
+  displayTime?: string
+  firstUserMessage?: string
+  lastMessageTimestamp?: number
+  engineType?: string
+  engineSessionId?: string
+  sessionType?: string
+  metadata?: { customTitle?: string; lastPrompt?: string; gitBranch?: string } | null
+  [key: string]: unknown
+}
+
+/**
+ * /api/sessions/history 响应 — electron SessionHistoryManager 的 FullSession 同构；
+ * messages 是引擎 JSONL 记录原样透传（字段随版本演进，按宽松记录形状消费）。
+ */
+export type H5FullSession = {
+  messages: JsonlRecord[]
+  projectPath?: string
+  sessionId?: string
+  metadata?: { customTitle?: string; lastPrompt?: string; gitBranch?: string; timestamps?: { createdAt?: string; lastMessageAt?: string } } | null
+  [key: string]: unknown
+}
+
+async function h5Fetch<T = unknown>(path: string, options?: {
   method?: string
   body?: Record<string, unknown>
-}): Promise<any> {
+}): Promise<T> {
   const config = getH5Config()
   if (!config) throw new Error('H5 connection not initialized')
 
@@ -82,13 +120,13 @@ async function h5Fetch(path: string, options?: {
 
 export const h5ApiClient = {
   // ── 会话操作 ──
-  startSession: (sessionId: string, config: any) =>
+  startSession: (sessionId: string, config: unknown) =>
     h5Fetch('/api/session/start', { method: 'POST', body: { sessionId, config } }),
 
   sendMessage: (
     sessionId: string,
     content: string,
-    images?: any[],
+    images?: unknown[],
     meta?: { clientMessageId?: string; displayContent?: string },
   ) =>
     h5Fetch('/api/session/send', {
@@ -138,7 +176,7 @@ export const h5ApiClient = {
     h5Fetch('/api/session/suspend', { method: 'POST', body: { sessionId } }),
 
   resumeSession: (sessionId: string): Promise<{ status: unknown }> =>
-    h5Fetch('/api/session/resume', { method: 'POST', body: { sessionId } }),
+    h5Fetch<{ status: unknown }>('/api/session/resume', { method: 'POST', body: { sessionId } }),
 
   // ── 会话控制 ──
   setPermissionMode: (sessionId: string, mode: string) =>
@@ -148,10 +186,10 @@ export const h5ApiClient = {
     h5Fetch('/api/session/model', { method: 'POST', body: { sessionId, model } }),
 
   updateThinkingLevel: (sessionId: string, enabled: boolean): Promise<{ ok: true; timing: ThinkingUpdateTiming }> =>
-    h5Fetch('/api/session/thinking-level', { method: 'POST', body: { sessionId, enabled } }),
+    h5Fetch<{ ok: true; timing: ThinkingUpdateTiming }>('/api/session/thinking-level', { method: 'POST', body: { sessionId, enabled } }),
 
   updateEffortLevel: (sessionId: string, level: EffortLevel): Promise<{ ok: true; timing: ThinkingUpdateTiming }> =>
-    h5Fetch('/api/session/effort-level', { method: 'POST', body: { sessionId, level } }),
+    h5Fetch<{ ok: true; timing: ThinkingUpdateTiming }>('/api/session/effort-level', { method: 'POST', body: { sessionId, level } }),
 
   stopEngineTask: (sessionId: string, taskId: string) =>
     h5Fetch('/api/session/task-stop', { method: 'POST', body: { sessionId, taskId } }),
@@ -160,45 +198,45 @@ export const h5ApiClient = {
   getMcpStatus: (sessionId: string) =>
     h5Fetch('/api/session/mcp-status', { method: 'POST', body: { sessionId } }),
 
-  getContextUsage: (sessionId: string) =>
-    h5Fetch('/api/session/context-usage', { method: 'POST', body: { sessionId } }),
+  getContextUsage: (sessionId: string): Promise<Record<string, unknown> | undefined> =>
+    h5Fetch<Record<string, unknown> | undefined>('/api/session/context-usage', { method: 'POST', body: { sessionId } }),
 
   getSettings: (sessionId: string) =>
     h5Fetch('/api/session/settings', { method: 'POST', body: { sessionId } }),
 
   getPendingPermissionRequestIds: (sessionId: string): Promise<string[]> =>
-    h5Fetch('/api/session/pending-permissions', { method: 'POST', body: { sessionId } }),
+    h5Fetch<string[]>('/api/session/pending-permissions', { method: 'POST', body: { sessionId } }),
 
   resolveAgentTranscriptPath: (projectPath: string, sessionId: string, agentId: string): Promise<string | null> =>
-    h5Fetch('/api/session/agent-transcript', {
+    h5Fetch<string | null>('/api/session/agent-transcript', {
       method: 'POST',
       body: { projectPath, sessionId, agentId },
     }),
 
   findAgentTranscriptByToolUse: (projectPath: string, sessionId: string, toolUseId: string): Promise<string | null> =>
-    h5Fetch('/api/session/agent-transcript-by-tool-use', {
+    h5Fetch<string | null>('/api/session/agent-transcript-by-tool-use', {
       method: 'POST',
       body: { projectPath, sessionId, toolUseId },
     }),
 
-  listAgents: (cwd?: string, engineType?: string) =>
-    h5Fetch('/api/agents/list', { method: 'POST', body: { cwd, engineType } }),
+  listAgents: (cwd?: string, engineType?: string): Promise<EngineAgentInfo[]> =>
+    h5Fetch<EngineAgentInfo[]>('/api/agents/list', { method: 'POST', body: { cwd, engineType } }),
 
   isEngineAvailable: (engineType: string): Promise<EngineAvailability> =>
     h5Fetch('/api/engine/available', { method: 'POST', body: { engineType } }),
 
   // ── 查询 ──
-  getSessionStatus: (sessionId: string) =>
-    h5Fetch('/api/session/status', { method: 'POST', body: { sessionId } }),
+  getSessionStatus: (sessionId: string): Promise<H5SessionStatus> =>
+    h5Fetch<H5SessionStatus>('/api/session/status', { method: 'POST', body: { sessionId } }),
 
-  getActiveSessions: () =>
-    h5Fetch('/api/sessions/active'),
+  getActiveSessions: (): Promise<H5ActiveSession[]> =>
+    h5Fetch<H5ActiveSession[]>('/api/sessions/active'),
 
-  listProjectSessions: (cwd: string) =>
-    h5Fetch(`/api/sessions/list?projectPath=${encodeURIComponent(cwd)}`),
+  listProjectSessions: (cwd: string): Promise<H5SessionListItem[]> =>
+    h5Fetch<H5SessionListItem[]>(`/api/sessions/list?projectPath=${encodeURIComponent(cwd)}`),
 
-  restoreSession: (sessionId: string, projectPath: string) =>
-    h5Fetch(`/api/sessions/history?projectPath=${encodeURIComponent(projectPath)}&sessionId=${encodeURIComponent(sessionId)}`),
+  restoreSession: (sessionId: string, projectPath: string): Promise<H5FullSession> =>
+    h5Fetch<H5FullSession>(`/api/sessions/history?projectPath=${encodeURIComponent(projectPath)}&sessionId=${encodeURIComponent(sessionId)}`),
 
   // ── 镜像会话通知 ──
   setMirrorSession: (sessionId: string | null, projectPath: string | null) =>
@@ -208,16 +246,16 @@ export const h5ApiClient = {
     url: string,
     options?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number },
   ): Promise<{ ok: boolean; status: number; data: string; error?: string } | null> =>
-    h5Fetch('/api/http/fetch', { method: 'POST', body: { url, options } }),
+    h5Fetch<{ ok: boolean; status: number; data: string; error?: string } | null>('/api/http/fetch', { method: 'POST', body: { url, options } }),
 
-  readDir: (path: string) =>
-    h5Fetch('/api/fs/read-dir', { method: 'POST', body: { path } }),
+  readDir: (path: string): Promise<FileEntry[]> =>
+    h5Fetch<FileEntry[]>('/api/fs/read-dir', { method: 'POST', body: { path } }),
 
   readFile: (path: string): Promise<string | null> =>
-    h5Fetch('/api/fs/read-file', { method: 'POST', body: { path } }),
+    h5Fetch<string | null>('/api/fs/read-file', { method: 'POST', body: { path } }),
 
   readFileAsBase64: (path: string): Promise<string | null> =>
-    h5Fetch('/api/fs/read-file-base64', { method: 'POST', body: { path } }),
+    h5Fetch<string | null>('/api/fs/read-file-base64', { method: 'POST', body: { path } }),
 
   /**
    * 设计预览专用源的 URL。由服务端签发：端口 +1 在反向代理 / 隧道下会算错；
@@ -225,16 +263,16 @@ export const h5ApiClient = {
    */
   getPreviewFrameUrl: async (filePath: string): Promise<string | null> => {
     try {
-      const res = await h5Fetch('/api/preview/grant', { method: 'POST', body: { filePath } })
+      const res = await h5Fetch<{ url?: string }>('/api/preview/grant', { method: 'POST', body: { filePath } })
       return typeof res?.url === 'string' ? res.url : null
     } catch {
       return null
     }
   },
 
-  stat: (path: string) =>
-    h5Fetch('/api/fs/stat', { method: 'POST', body: { path } }),
+  stat: (path: string): Promise<FileStat | null> =>
+    h5Fetch<FileStat | null>('/api/fs/stat', { method: 'POST', body: { path } }),
 
-  searchFiles: (path: string, query: string, options?: { maxResults?: number }) =>
-    h5Fetch('/api/fs/search-files', { method: 'POST', body: { path, query, options } }),
+  searchFiles: (path: string, query: string, options?: { maxResults?: number }): Promise<FileSearchEntry[]> =>
+    h5Fetch<FileSearchEntry[]>('/api/fs/search-files', { method: 'POST', body: { path, query, options } }),
 }

@@ -2,6 +2,7 @@
 // 工具域：技能、Agent、MCP、办公文档、产物预览、设计系统、RTK、桌面控制。
 
 import type { DesignExportRequest, DesignExportResult } from '@/shared/designExport'
+import type { BrowserUseLiveSnapshot } from '@/types/browserUse'
 import type { DesignSystemSummaryShape, PreloadIpc } from './types'
 
 export function createToolsApi(ipcRenderer: PreloadIpc) {
@@ -12,7 +13,7 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
       getBundledSkills: () => ipcRenderer.invoke('skills:getBundledSkills'),
       createSkill: (name: string, scope: 'global' | 'project', content: string, cwd?: string) =>
         ipcRenderer.invoke('skills:createSkill', name, scope, content, cwd),
-      saveSkill: (skill: any, content: string) => ipcRenderer.invoke('skills:saveSkill', skill, content),
+      saveSkill: (skill: unknown, content: string) => ipcRenderer.invoke('skills:saveSkill', skill, content),
       deleteSkill: (filePath: string) => ipcRenderer.invoke('skills:deleteSkill', filePath),
       searchMarketplace: (query: string) => ipcRenderer.invoke('skills:searchMarketplace', query),
       installMarketplaceSkill: (source: string, skillId: string, global: boolean, cwd?: string) => ipcRenderer.invoke('skills:installMarketplaceSkill', source, skillId, global, cwd),
@@ -45,18 +46,18 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
     // MCP Config CRUD — 持久化到 <userData>/mcp-servers.json
     mcp: {
       getServers: () => ipcRenderer.invoke('mcp:getServers'),
-      addServer: (name: string, server: any) => ipcRenderer.invoke('mcp:addServer', name, server),
-      updateServers: (servers: Record<string, any>) => ipcRenderer.invoke('mcp:updateServers', servers),
+      addServer: (name: string, server: unknown) => ipcRenderer.invoke('mcp:addServer', name, server),
+      updateServers: (servers: Record<string, unknown>) => ipcRenderer.invoke('mcp:updateServers', servers),
       deleteServer: (name: string) => ipcRenderer.invoke('mcp:deleteServer', name),
       toggleEnabled: (name: string, enabled: boolean) => ipcRenderer.invoke('mcp:toggleEnabled', name, enabled),
-      probeServer: (config: any) => ipcRenderer.invoke('mcp:probeServer', config),
+      probeServer: (config: unknown) => ipcRenderer.invoke('mcp:probeServer', config),
       // 依赖检测 / 一键安装（用于内置 MCP 缺失依赖时的引导）
       checkDependency: (command: string) => ipcRenderer.invoke('mcp:checkDependency', command),
       installDependency: (command: 'uv') => ipcRenderer.invoke('mcp:installDependency', command),
       // 启用内置预设后把它从 uvx/npx 形态一次性装到持久位置（后台，失败静默）
       localizeBuiltin: (key: string, source: unknown) => ipcRenderer.invoke('mcp:localizeBuiltin', key, source),
-      onInstallProgress: (callback: (progress: any) => void) => {
-        const wrapper = (_: any, data: any) => callback(data)
+      onInstallProgress: (callback: (progress: unknown) => void) => {
+        const wrapper = (_: unknown, data: unknown) => callback(data)
         ipcRenderer.on('mcp:installProgress', wrapper)
         return () => ipcRenderer.removeListener('mcp:installProgress', wrapper)
       },
@@ -123,7 +124,7 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
       getLiveSnapshot: () => ipcRenderer.invoke('browser-use:liveSnapshot'),
       /** 实时快照推送事件订阅 */
       onLiveSnapshot: (callback: (snapshot: { screenshot: string | null; url: string; title: string; currentStep: number; totalSteps: number; agentStatus: string; lastAction: string | null }) => void) => {
-        const handler = (_: unknown, data: any) => callback(data)
+        const handler = (_: unknown, data: BrowserUseLiveSnapshot) => callback(data)
         ipcRenderer.on('browser-use:liveSnapshot', handler)
         return () => ipcRenderer.removeListener('browser-use:liveSnapshot', handler)
       },
@@ -138,7 +139,7 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
       startWatch: (artifactsDir: string) => ipcRenderer.invoke('artifacts:startWatch', artifactsDir),
       stopWatch: () => ipcRenderer.invoke('artifacts:stopWatch'),
       onChanged: (callback: (data: { eventType: string; filename: string }) => void) => {
-        const handler = (_: any, data: any) => callback(data)
+        const handler = (_: unknown, data: { eventType: string; filename: string }) => callback(data)
         ipcRenderer.on('artifacts:changed', handler)
         return () => ipcRenderer.removeListener('artifacts:changed', handler)
       },
@@ -219,7 +220,7 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
       exportArtifact: (options: DesignExportRequest): Promise<DesignExportResult> =>
         ipcRenderer.invoke('design:export-artifact', options),
       onFileChanged: (callback: (event: { sessionId: string; filepath: string }) => void): (() => void) => {
-        const wrapper = (_: any, event: any) => callback(event)
+        const wrapper = (_: unknown, event: { sessionId: string; filepath: string }) => callback(event)
         ipcRenderer.on('design:file-changed', wrapper)
         return () => ipcRenderer.removeListener('design:file-changed', wrapper)
       },
@@ -242,7 +243,7 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
       getBinaryPath: (): Promise<string> =>
         ipcRenderer.invoke('rtk:getBinaryPath'),
       onDownloadProgress: (callback: (progress: { downloaded: number; total: number; percent: number }) => void) => {
-        const wrapper = (_: any, progress: any) => callback(progress)
+        const wrapper = (_: unknown, progress: { downloaded: number; total: number; percent: number }) => callback(progress)
         ipcRenderer.on('rtk:downloadProgress', wrapper)
         return () => ipcRenderer.removeListener('rtk:downloadProgress', wrapper)
       },

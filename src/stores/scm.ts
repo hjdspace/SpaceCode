@@ -142,9 +142,9 @@ export const useScmStore = defineStore('scm', () => {
         startWatching()
         scheduleFileStatsRefresh()
       }
-    } catch (e: any) {
+    } catch (e) {
       console.error('[SCM] refresh failed:', e)
-      error.value = e.message
+      error.value = e instanceof Error ? e.message : String(e)
       isRepo.value = false
     } finally {
       isLoading.value = false

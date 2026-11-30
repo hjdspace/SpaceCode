@@ -95,7 +95,7 @@ const cwdDisplay = computed(() => {
 })
 
 const canUseTerminal = computed(() => {
-  const cmd = props.toolCall.input?.command || ''
+  const cmd = (props.toolCall.input?.command as string | undefined) || ''
   const interactiveCommands = [
     'npm', 'yarn', 'pnpm', 'npx',
     'git',
@@ -112,7 +112,7 @@ const canUseTerminal = computed(() => {
 const statusClass = computed(() => `status-${props.toolCall.status}`)
 
 const commandPreview = computed(() => {
-  const cmd = props.toolCall.input?.command
+  const cmd = props.toolCall.input?.command as string | undefined
   if (!cmd) return null
   return cmd.length > 50 ? cmd.slice(0, 50) + '...' : cmd
 })
@@ -148,7 +148,7 @@ const displayOutput = computed(() => {
  */
 const showBufferedHint = computed(() => {
   if (!isRunning.value || props.toolCall.output) return false
-  if (!hasBufferingOutputPipe(props.toolCall.input?.command)) return false
+  if (!hasBufferingOutputPipe(props.toolCall.input?.command as string | undefined)) return false
   const start = props.toolCall.startTime
   if (!start) return true
   // now 由 AgentTimeline 每秒刷新；没传时（design 模式）不主动计时，避免误报
@@ -197,7 +197,7 @@ watch(isExpanded, async (expanded) => {
 })
 
 function openInTerminalPage() {
-  const cmd = props.toolCall.input?.command
+  const cmd = props.toolCall.input?.command as string | undefined
   appStore.openTerminalTab(cmd, undefined, workingDirectory.value)
 }
 </script>

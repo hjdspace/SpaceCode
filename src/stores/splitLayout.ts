@@ -126,20 +126,32 @@ function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v))
 }
 
-function isValidNode(n: any): n is PaneNode {
+/** 持久化 JSON 反序列化结果的宽松形状，isValidNode 据此逐字段校验。 */
+interface RawPaneNode {
+  type?: unknown
+  id?: unknown
+  content?: unknown
+  direction?: unknown
+  ratio?: unknown
+  children?: unknown
+}
+
+function isValidNode(n: unknown): n is PaneNode {
   if (!n || typeof n !== 'object') return false
-  if (n.type === 'leaf') {
-    return typeof n.id === 'string' && !!n.content && typeof n.content.kind === 'string'
+  const node = n as RawPaneNode
+  if (node.type === 'leaf') {
+    const content = node.content as { kind?: unknown } | null
+    return typeof node.id === 'string' && !!content && typeof content.kind === 'string'
   }
-  if (n.type === 'split') {
+  if (node.type === 'split') {
     return (
-      typeof n.id === 'string' &&
-      (n.direction === 'row' || n.direction === 'column') &&
-      typeof n.ratio === 'number' &&
-      Array.isArray(n.children) &&
-      n.children.length === 2 &&
-      isValidNode(n.children[0]) &&
-      isValidNode(n.children[1])
+      typeof node.id === 'string' &&
+      (node.direction === 'row' || node.direction === 'column') &&
+      typeof node.ratio === 'number' &&
+      Array.isArray(node.children) &&
+      node.children.length === 2 &&
+      isValidNode(node.children[0]) &&
+      isValidNode(node.children[1])
     )
   }
   return false

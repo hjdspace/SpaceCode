@@ -21,10 +21,21 @@ import {
 } from '@/services/teamTranscriptService'
 import { useAutoRetry } from '@/composables/useAutoRetry'
 import type { GenuiSubmissionUserMessageMetadata } from '@/types/genui'
+import type { ElectronClaudeCodeAPI } from '@/types/electron'
 import { TurnInFlightError, type PendingMessage, type TurnState } from './types'
+import type {
+  EngineAssistantPayload,
+  EngineResultPayload,
+  EngineStreamEventPayload,
+  EngineSystemPayload,
+  EngineToolResultPayload,
+  EngineToolUsePayload,
+  EngineUserMessagePayload,
+  RemoteUserMessagePayload,
+} from './eventHandlers/types'
 import { createTimelineAssembler } from './timelineAssembler'
 import { createTurnStateMachine } from './turnStateMachine'
-import { createEventHandlers, isSyntheticApiErrorAssistant } from './eventHandlers'
+import { createEventHandlers, isSyntheticApiErrorAssistant, type ArtifactsApi } from './eventHandlers'
 import { useGoalStore } from '../goal'
 import { buildContinuationPrompt, parseGoalMarkers, MAX_GOAL_TURNS } from '@/lib/goalPrompts'
 import { i18n } from '@/i18n'
@@ -39,14 +50,24 @@ export { MAX_INMEMORY_TOOL_OUTPUT, TurnInFlightError } from './types'
 // 用于在启动日志中验证 bootstrap 顺序（事件订阅先于 WS 连接）。
 let initialized = false
 
-// 测试可注入 fake api；生产用真实 api
-export function useTurnStore(injectedApi?: any) {
+// 测试可注入 fake api；生产用真实 api。
+// 只声明 turn store 实际消费的成员子集：claudeCode 全量事件订阅 + 会话/工具方法，
+// artifacts / image 为可选（注入的 fake 往往只实现其中一部分）。
+export interface TurnStoreApi {
+  claudeCode: ElectronClaudeCodeAPI | null
+  artifacts?: ArtifactsApi
+  image?: { save?: (id: string, data: string) => Promise<unknown> } | null
+}
+
+export function useTurnStore(injectedApi?: unknown) {
   return defineStore('turn', () => {
     if (!initialized) {
       initialized = true
       console.log('[Turn] Turn store initialized — event subscriptions registered')
     }
-    const resolvedApi = injectedApi ?? api
+    // type-assertion: fake api 只实现 TurnStoreApi 的成员子集（事件订阅 + sendMessage 等），
+    // 未实现的成员（getSessionStatus / stop 等）在测试路径上不会被触达，且运行时有守卫。
+    const resolvedApi = (injectedApi ?? api) as TurnStoreApi
     const sessionStore = useChatSessionStore()
     const settingsStore = useSettingsStore()
 
@@ -307,7 +328,7 @@ export function useTurnStore(injectedApi?: any) {
         const ts = beginTurn(sessionId, { isAutonomous: false, resolve, reject })
         pendingSendMessages.delete(sessionId)
 
-        claudeCode.sendMessage(sessionId, content).catch((error: any) => {
+        claudeCode.sendMessage(sessionId, content).catch((error: unknown) => {
           sessionStore.logger.error('ChatStore', `[${sessionId.slice(0, 8)}] retry IPC sendMessage rejected`, { error: String(error) })
           const cur = turnStates.get(sessionId)
           if (cur === ts) handleError(sessionId, ts, error)
@@ -688,13 +709,20 @@ export function useTurnStore(injectedApi?: any) {
           previewUrl: img.previewUrl,
           data: img.data,
         }))
-        ;(claudeCode.sendMessage as any)(targetSessionId, content, plainImages, {
+        // sendMessage 的第 4 参（提交元数据）已在线上协议里，但 channelMap 的 req 声明未包含，这里按实际签名收窄
+        const sendMessageWithMeta = claudeCode.sendMessage as (
+          sessionId: string,
+          content: string,
+          images?: unknown[],
+          meta?: { clientMessageId: string; displayContent: string },
+        ) => Promise<unknown>
+        sendMessageWithMeta(targetSessionId, content, plainImages, {
           clientMessageId: userMessage.id,
           displayContent: userMessageContent ?? content,
         }).then(
           // 派发成功：话已经进引擎。提交中的卡片到此可以落只读状态，不必等整轮回复收口。
           () => options?.onDispatched?.(),
-          (error: any) => {
+          (error: unknown) => {
             // 先通知调用方（卡片据此保持可编辑并给出可重试错误），再走常规错误气泡
             options?.onDispatched?.(error)
             sessionStore.logger.error('ChatStore', `[${targetSessionId.slice(0, 8)}] IPC sendMessage rejected`, { error: String(error) })
@@ -1264,92 +1292,101 @@ export function useTurnStore(injectedApi?: any) {
     // ────────────────────────────────────────────────────────────────────
     const claudeCodeApi = resolvedApi.claudeCode
     if (claudeCodeApi) {
-      claudeCodeApi.onStreamEvent((event: { sessionId: string; data: any }) => {
+      // EngineEvent.data 由主进程按 unknown 原样透传；每个 channel 的 payload 形态是稳定的
+      // （类型定义见 eventHandlers/types.ts），下面按 channel 语义收窄后分发。
+      claudeCodeApi.onStreamEvent((event) => {
         // ★ 不在此处清除重试状态：stream_event 可能是 CLI 初始化 / 系统消息等
         // 非 LLM 事件，过早清除会导致重试计数永远不递增（无限重试 bug）。
         const ts = ensureTurn(event.sessionId)
         if (ts.settled) return
-        handleStreamEvent(event.sessionId, ts, event.data)
+        handleStreamEvent(event.sessionId, ts, event.data as EngineStreamEventPayload)
       })
-      claudeCodeApi.onAssistant((event: { sessionId: string; data: any }) => {
+      claudeCodeApi.onAssistant((event) => {
+        const data = event.data as EngineAssistantPayload
         // 助手消息开始流动 = 引擎早已就绪，「启动引擎中」阶段到此为止
         engineStartingSessions.value.delete(event.sessionId)
-        if (isTeammateRawMessage(event.data)) {
-          sessionStore.recordTeammateMessage(event.data, event.sessionId)
+        if (isTeammateRawMessage(data)) {
+          sessionStore.recordTeammateMessage(data, event.sessionId)
           return
         }
         // ★ 拦截子智能体（Agent tool）的 sidechain 消息，路由到子智能体转录。
         // 不创建 teamContext，不干扰主时间线，供 AgentToolCard 读取。
-        if (isSidechainMessage(event.data)) {
-          sessionStore.recordSubagentMessage(event.data, event.sessionId)
+        if (isSidechainMessage(data)) {
+          sessionStore.recordSubagentMessage(data, event.sessionId)
           return
         }
 
         // Engine 重试成功后发出真实 assistant 消息 — 清除 engine 重试状态。
         // 合成的 API 错误 assistant 只用于记录失败，不能清除 api_retry 状态。
-        if (!isSyntheticApiErrorAssistant(event.data)) {
+        if (!isSyntheticApiErrorAssistant(data)) {
           clearEngineRetryState(event.sessionId)
         }
 
         const ts = ensureTurn(event.sessionId)
         if (ts.settled) return
-        handleAssistant(event.sessionId, ts, event.data)
+        handleAssistant(event.sessionId, ts, data)
       })
-      claudeCodeApi.onToolUse((event: { sessionId: string; data: any }) => {
-        if (isTeammateRawMessage(event.data)) {
-          sessionStore.recordTeammateMessage(event.data, event.sessionId)
+      claudeCodeApi.onToolUse((event) => {
+        const data = event.data as EngineToolUsePayload
+        if (isTeammateRawMessage(data)) {
+          sessionStore.recordTeammateMessage(data, event.sessionId)
           return
         }
-        if (isSidechainMessage(event.data)) {
-          sessionStore.recordSubagentMessage(event.data, event.sessionId)
+        if (isSidechainMessage(data)) {
+          sessionStore.recordSubagentMessage(data, event.sessionId)
           return
         }
         // ★ 不在此处清除重试状态：tool_use 只是 assistant 消息的一部分，
         // 并不代表整个请求成功完成。重试状态只在 handleResult 成功时清除。
         const ts = ensureTurn(event.sessionId)
         if (ts.settled) return
-        handleToolUse(event.sessionId, ts, event.data)
+        handleToolUse(event.sessionId, ts, data)
       })
-      claudeCodeApi.onToolResult((event: { sessionId: string; data: any }) => {
-        if (isTeammateRawMessage(event.data)) {
-          sessionStore.recordTeammateMessage(event.data, event.sessionId)
+      claudeCodeApi.onToolResult((event) => {
+        const data = event.data as EngineToolResultPayload
+        if (isTeammateRawMessage(data)) {
+          sessionStore.recordTeammateMessage(data, event.sessionId)
           return
         }
-        if (isSidechainMessage(event.data)) {
-          sessionStore.recordSubagentMessage(event.data, event.sessionId)
+        if (isSidechainMessage(data)) {
+          sessionStore.recordSubagentMessage(data, event.sessionId)
           return
         }
         const ts = turnStates.get(event.sessionId)
         if (!ts || ts.settled) return
-        handleToolResult(event.sessionId, ts, event.data)
+        handleToolResult(event.sessionId, ts, data)
       })
-      claudeCodeApi.onUser((event: { sessionId: string; data: any }) => {
-        if (event.data?.__h5RemoteUserMessage) {
-          handleRemoteUserMessage(event.sessionId, event.data)
+      claudeCodeApi.onUser((event) => {
+        // user 帧要么是 h5 远端推送（__h5RemoteUserMessage）要么是引擎 user 消息，
+        // 两者字段不相交，取交集承载两种读法。
+        const data = event.data as RemoteUserMessagePayload & EngineUserMessagePayload
+        if (data?.__h5RemoteUserMessage) {
+          handleRemoteUserMessage(event.sessionId, data)
           return
         }
-        if (isTeammateRawMessage(event.data)) {
-          sessionStore.recordTeammateMessage(event.data, event.sessionId)
+        if (isTeammateRawMessage(data)) {
+          sessionStore.recordTeammateMessage(data, event.sessionId)
           return
         }
-        if (isSidechainMessage(event.data)) {
-          sessionStore.recordSubagentMessage(event.data, event.sessionId)
+        if (isSidechainMessage(data)) {
+          sessionStore.recordSubagentMessage(data, event.sessionId)
           return
         }
         const ts = turnStates.get(event.sessionId)
         if (!ts || ts.settled) return
-        handleUser(event.sessionId, ts, event.data)
+        handleUser(event.sessionId, ts, data)
       })
-      claudeCodeApi.onSystem?.((event: { sessionId: string; data: any }) => {
-        if (event.data?.subtype === 'init') {
+      claudeCodeApi.onSystem?.((event) => {
+        const data = event.data as EngineSystemPayload
+        if (data?.subtype === 'init') {
           // system/init = 引擎就绪的真信号（spawn 成功 ≠ MCP 握手完成）。
           // ① 解析 mcp_servers 的连接结果，失败的名单交给 UI 展示；
           // ② 撤销「启动引擎中」阶段标记；
           // ③ starting → idle：侧边栏状态从转圈变为就绪（轮次进行中是 active，不动）。
           const sid = event.sessionId
           engineStartingSessions.value.delete(sid)
-          const servers: Array<{ name?: string; status?: string }> = Array.isArray(event.data.mcp_servers)
-            ? event.data.mcp_servers
+          const servers: Array<{ name?: string; status?: string }> = Array.isArray(data.mcp_servers)
+            ? data.mcp_servers
             : []
           const failedMcp = servers
             .filter(s => s?.name && s.status && s.status !== 'connected')
@@ -1363,8 +1400,8 @@ export function useTurnStore(injectedApi?: any) {
           sessionStore.logger.info('ChatStore', `[${sid.slice(0, 8)}] engine init | mcpFailed=${failedMcp.length ? failedMcp.join(',') : '(none)'}`)
           return
         }
-        if (event.data?.subtype === 'auto_retry_end') {
-          if (event.data.success === true) {
+        if (data?.subtype === 'auto_retry_end') {
+          if (data.success === true) {
             sessionStore.logger.info('ChatStore', `[${event.sessionId.slice(0, 8)}] engine auto-retry succeeded, clearing retry state`)
             autoRetry.clearOnSuccess(event.sessionId)
             // 清除助手消息上的 engine 重试状态
@@ -1372,10 +1409,10 @@ export function useTurnStore(injectedApi?: any) {
           }
           return
         }
-        if (event.data?.subtype === 'api_error' || event.data?.subtype === 'api_retry') {
+        if (data?.subtype === 'api_error' || data?.subtype === 'api_retry') {
           // Claude engine exposes this as api_retry; older adapters used
           // api_error. Normalize both payload shapes for the same UI state.
-          const d = event.data
+          const d = data
           const attempt = typeof d.retryAttempt === 'number' ? d.retryAttempt : d.attempt
           const maxRetries = typeof d.maxRetries === 'number' ? d.maxRetries : d.max_retries
           const retryInMs = typeof d.retryInMs === 'number' ? d.retryInMs : d.retry_delay_ms
@@ -1393,29 +1430,30 @@ export function useTurnStore(injectedApi?: any) {
           setEngineRetryState(event.sessionId, normalizedAttempt, normalizedMaxRetries, normalizedRetryInMs, errorText)
           return
         }
-        if (event.data?.subtype === 'task_notification') {
-          sessionStore.handleTaskNotification(event.data, event.sessionId)
+        if (data?.subtype === 'task_notification') {
+          sessionStore.handleTaskNotification(data, event.sessionId)
         }
       })
-      claudeCodeApi.onResult((event: { sessionId: string; data: any }) => {
+      claudeCodeApi.onResult((event) => {
+        const data = event.data as EngineResultPayload
         // 轮次收口：无论引擎是否发过 system/init，启动阶段状态都不该再挂着
         engineStartingSessions.value.delete(event.sessionId)
         // ★ 拦截 sidechain / teammate 的 result 事件，防止子智能体 turn 结束
         // 被当作主会话 result 处理（提前结算主会话 turn）。
-        if (isTeammateRawMessage(event.data)) {
-          sessionStore.recordTeammateMessage(event.data, event.sessionId)
+        if (isTeammateRawMessage(data)) {
+          sessionStore.recordTeammateMessage(data, event.sessionId)
           return
         }
-        if (isSidechainMessage(event.data)) {
-          sessionStore.recordSubagentMessage(event.data, event.sessionId)
+        if (isSidechainMessage(data)) {
+          sessionStore.recordSubagentMessage(data, event.sessionId)
           return
         }
 
         const ts = turnStates.get(event.sessionId)
         if (!ts) return
-        handleResult(event.sessionId, ts, event.data ?? {})
+        handleResult(event.sessionId, ts, data ?? {})
       })
-      claudeCodeApi.onExit((event: { sessionId: string; data: number | null | { code?: number | null; signal?: string | null; stderr?: string } }) => {
+      claudeCodeApi.onExit((event) => {
         // 进程没了：启动阶段结束，MCP 握手结果作废（下次 spawn 的 init 会重新上报）
         engineStartingSessions.value.delete(event.sessionId)
         engineMcpFailures.value.delete(event.sessionId)
@@ -1426,13 +1464,15 @@ export function useTurnStore(injectedApi?: any) {
         if (!ts) return
         handleExit(event.sessionId, ts, event.data)
       })
-      if (typeof (claudeCodeApi as any).onError === 'function') {
-        ;(claudeCodeApi as any).onError((event: { sessionId: string; data: any }) => {
+      if (typeof claudeCodeApi.onError === 'function') {
+        claudeCodeApi.onError((event) => {
           // 出错的轮次不会再有 init 来收尾，启动阶段状态到此为止
           engineStartingSessions.value.delete(event.sessionId)
           const ts = turnStates.get(event.sessionId)
           if (!ts) return
-          const data = event.data
+          // 错误帧是引擎阻断对象（isEngineBlockedPayload 判定）或普通错误对象 / 字符串；
+          // 按对象形态收窄，字符串经 ?.message 兜底到下方 typeof 分支。
+          const data = event.data as { message?: string }
           if (isEngineBlockedPayload(data)) {
             // 主进程只给 reason + 结构化上下文，用户可见文案在这里按 i18n 渲染。
             const error = Object.assign(new Error(data.detail), { engineBlocked: data })
@@ -1449,10 +1489,11 @@ export function useTurnStore(injectedApi?: any) {
       }
 
       // ── 权限请求订阅（control_request: can_use_tool） ──
-      if (typeof (claudeCodeApi as any).onPermissionRequest === 'function') {
-        ;(claudeCodeApi as any).onPermissionRequest((evt: { sessionId: string; data: PermissionRequest }) => {
+      if (typeof claudeCodeApi.onPermissionRequest === 'function') {
+        claudeCodeApi.onPermissionRequest((evt) => {
           const sid = evt.sessionId
-          const req = evt.data
+          // data 按本 channel 的 payload 形态收窄；缺帧时经下方 ?. 兜底丢弃
+          const req = evt.data as PermissionRequest
           if (!req?.toolUseId) {
             sessionStore.logger.warn('ChatStore', `permission_request without toolUseId | sessionId=${sid.slice(0, 8)} | requestId=${req?.requestId}`)
             return
@@ -1470,21 +1511,23 @@ export function useTurnStore(injectedApi?: any) {
           sessionStore.logger.info('ChatStore', `waiting notification | sessionId=${sid.slice(0, 8)} | tool=${req.toolName} | result=${notifyResult}`)
         })
       }
-      if (typeof (claudeCodeApi as any).onPermissionRequestCancelled === 'function') {
-        ;(claudeCodeApi as any).onPermissionRequestCancelled((evt: { sessionId: string; data: { requestId: string; reason?: string } }) => {
+      if (typeof claudeCodeApi.onPermissionRequestCancelled === 'function') {
+        claudeCodeApi.onPermissionRequestCancelled((evt) => {
           const sid = evt.sessionId
-          const cancelledRequestId = evt.data?.requestId
+          const cancelledData = evt.data as { requestId: string; reason?: string }
+          const cancelledRequestId = cancelledData?.requestId
           if (!cancelledRequestId) return
-          sessionStore.logger.info('ChatStore', `permission_request_cancelled | sessionId=${sid.slice(0, 8)} | requestId=${cancelledRequestId.slice(0, 8)} | reason=${evt.data?.reason || '(none)'}`)
+          sessionStore.logger.info('ChatStore', `permission_request_cancelled | sessionId=${sid.slice(0, 8)} | requestId=${cancelledRequestId.slice(0, 8)} | reason=${cancelledData?.reason || '(none)'}`)
           permissionService.removePermissionByRequestId(sid, cancelledRequestId)
         })
       }
 
       // ── pi 扩展对话框订阅（extension_ui_request → 宿主应答，见 #54） ──
-      if (typeof (claudeCodeApi as any).onExtensionDialogRequest === 'function') {
-        ;(claudeCodeApi as any).onExtensionDialogRequest((evt: { sessionId: string; data: ExtensionDialogRequest }) => {
+      if (typeof claudeCodeApi.onExtensionDialogRequest === 'function') {
+        claudeCodeApi.onExtensionDialogRequest((evt) => {
           const sid = evt.sessionId
-          const request = evt.data
+          // data 按本 channel 的 payload 形态收窄；缺帧时经下方 ?. 兜底丢弃
+          const request = evt.data as ExtensionDialogRequest
           // 回帧按 dialogId 匹配，没有它就没人能答这张卡：丢掉并留一行日志，
           // 别用编出来的 id 挂上去——那会造出一张点了必然失败的卡。
           if (!sid || typeof request?.dialogId !== 'string' || !request.dialogId) {
@@ -1502,13 +1545,14 @@ export function useTurnStore(injectedApi?: any) {
           sessionStore.logger.info('ChatStore', `waiting notification | sessionId=${sid.slice(0, 8)} | dialog=${request.dialogId.slice(0, 8)} | result=${notifyResult}`)
         })
       }
-      if (typeof (claudeCodeApi as any).onExtensionDialogClosed === 'function') {
-        ;(claudeCodeApi as any).onExtensionDialogClosed((evt: { sessionId: string; data: ExtensionDialogClosedEvent }) => {
+      if (typeof claudeCodeApi.onExtensionDialogClosed === 'function') {
+        claudeCodeApi.onExtensionDialogClosed((evt) => {
           const sid = evt.sessionId
-          const dialogId = evt.data?.dialogId
+          const closedData = evt.data as ExtensionDialogClosedEvent
+          const dialogId = closedData?.dialogId
           if (!sid || !dialogId) return
-          sessionStore.logger.info('ChatStore', `extension_dialog_closed | sessionId=${sid.slice(0, 8)} | dialogId=${dialogId.slice(0, 8)} | reason=${evt.data?.reason || '(none)'}`)
-          extensionDialogService.close(sid, dialogId, evt.data.reason)
+          sessionStore.logger.info('ChatStore', `extension_dialog_closed | sessionId=${sid.slice(0, 8)} | dialogId=${dialogId.slice(0, 8)} | reason=${closedData?.reason || '(none)'}`)
+          extensionDialogService.close(sid, dialogId, closedData.reason)
         })
       }
     }

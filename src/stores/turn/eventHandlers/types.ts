@@ -8,14 +8,14 @@ import type { TurnState } from '../types'
 import type { TurnStateMachine } from '../turnStateMachine'
 import type { TimelineAssembler } from '../timelineAssembler'
 import type { UseAutoRetryReturn } from '@/composables/useAutoRetry'
-import type { ErrorCategory, ToolCall } from '@/types'
+import type { ErrorCategory, ToolCall, Message, ArtifactSummaryEntry, SessionType } from '@/types'
 import type { errorHandler as defaultErrorHandler } from '@/services/errorHandler'
 
 export interface Logger {
-  debug: (scope: string, message: string, data?: any) => void
-  info: (scope: string, message: string, data?: any) => void
-  warn: (scope: string, message: string, data?: any) => void
-  error: (scope: string, message: string, data?: any) => void
+  debug: (scope: string, message: string, data?: unknown) => void
+  info: (scope: string, message: string, data?: unknown) => void
+  warn: (scope: string, message: string, data?: unknown) => void
+  error: (scope: string, message: string, data?: unknown) => void
 }
 
 export interface TraceEventFn {
@@ -35,12 +35,164 @@ export interface TraceEventFn {
   }): void
 }
 
+// ── 引擎事件 payload（EngineEvent.data 的具体形态）──────────────────
+// claude-code / pi 引擎适配层把 SDK 帧透传到渲染层（见 electron/engine/engines/PiEventMapper）。
+// 这些类型只描述渲染层实际消费的字段；引擎多带的字段运行时原样存在、类型上省略。
+
+/** token 用量统计（claude API 的 usage 形态）。 */
+export interface EngineUsage {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_input_tokens?: number
+  cache_creation_input_tokens?: number
+}
+
+export interface EngineTextBlock {
+  type: 'text'
+  text?: string
+}
+
+export interface EngineThinkingBlock {
+  type: 'thinking'
+  thinking?: string
+  /** 兼容字段：部分引擎把思考文本放在 text 里 */
+  text?: string
+}
+
+export interface EngineToolUseBlock {
+  type: 'tool_use'
+  id: string
+  name: string
+  input?: Record<string, unknown>
+}
+
+export type EngineContentBlock = EngineTextBlock | EngineThinkingBlock | EngineToolUseBlock
+
+/** assistant 事件 payload：完整助手消息帧。 */
+export interface EngineAssistantPayload {
+  isApiErrorMessage?: boolean
+  message?: {
+    model?: string
+    content?: string | EngineContentBlock[]
+    usage?: EngineUsage
+  }
+}
+
+/** pi 的 tool_execution_update partialResult 快照：bash 形如 { content: [{ type: 'text', text }] }。 */
+export interface EnginePartialToolResult {
+  content?: string | Array<{ type?: string; text?: string }>
+  text?: string
+}
+
+/** stream_event 帧的内嵌事件（RawMessageStreamEvent 口径 + pi 的 tool_execution_delta）。 */
+export type EngineStreamEvent =
+  | { type: 'message_start'; message?: { model?: string } }
+  | {
+      type: 'content_block_start'
+      content_block?: { type: 'text' } | { type: 'thinking' } | { type: 'tool_use'; id?: string; name?: string }
+    }
+  | {
+      type: 'content_block_delta'
+      delta?:
+        | { type: 'text_delta'; text?: string }
+        | { type: 'thinking_delta'; thinking?: string }
+        | { type: 'input_json_delta'; partial_json?: string }
+        | { type: 'tool_execution_delta'; toolCallId?: string; partialResult?: EnginePartialToolResult }
+    }
+  | { type: 'content_block_stop' }
+  | { type: 'message_delta' }
+  | { type: 'message_stop' }
+
+/**
+ * stream_event 帧的 payload。SDK 包装帧只带 event 字段（{ type: 'stream_event', event }），
+ * 旧适配路径可能把裸事件直接作为 data —— 两种形态取并集，
+ * stream.ts 用 `streamEvent.event || streamEvent` 兼容。
+ */
+export type EngineStreamEventPayload = EngineStreamEvent & { event?: EngineStreamEvent }
+
+/** tool_use 事件 payload：扁平帧为主（pi），tool_use 嵌套为旧引擎兼容形态。 */
+export interface EngineToolUsePayload {
+  id?: string
+  name?: string
+  input?: Record<string, unknown>
+  tool_use?: { id?: string; name?: string; input?: Record<string, unknown> }
+}
+
+/** tool_result 事件 payload（扁平帧必有 tool_use_id，见 PiEventMapper）。 */
+export interface EngineToolResultPayload {
+  tool_use_id: string
+  is_error?: boolean
+  output?: unknown
+  content?: unknown
+  tool_result?: { tool_use_id: string; is_error?: boolean; output?: unknown; content?: unknown }
+}
+
+/** user 消息帧 content 里的 tool_result 块（claude 协议：工具回包走 user 帧）。 */
+export interface EngineToolResultBlock {
+  type: 'tool_result'
+  tool_use_id: string
+  content?: unknown
+  is_error?: boolean
+}
+
+/** user 事件 payload：完整用户消息帧，tool_result 块由 handleUser 消费。 */
+export interface EngineUserMessagePayload {
+  message?: {
+    content?: string | Array<EngineToolResultBlock | { type?: string }>
+  }
+}
+
+/** result 事件 payload：一轮回复的收口帧。 */
+export interface EngineResultPayload {
+  is_error?: boolean
+  result?: string
+  model?: string
+  num_turns?: number
+  stop_reason?: string
+  usage?: EngineUsage
+}
+
+/** system 事件 payload：subtype 区分 init / auto_retry_end / api_retry / task_notification 等系统帧。 */
+export interface EngineSystemPayload {
+  subtype?: string
+  /** subtype === 'init'：MCP 握手结果名单 */
+  mcp_servers?: Array<{ name?: string; status?: string }>
+  /** subtype === 'auto_retry_end' */
+  success?: boolean
+  /** subtype === 'api_retry'（旧适配层为 api_error）。pi 适配层发的是字符串，此时 message/status 取不到，走 String(errorObj) 兜底 */
+  error?: { message?: string; status?: number }
+  error_status?: number
+  retryAttempt?: number
+  attempt?: number
+  maxRetries?: number
+  max_retries?: number
+  retryInMs?: number
+  retry_delay_ms?: number
+}
+
+/** h5 / 流水线推送的远端用户消息 payload（__h5RemoteUserMessage 标记在分发层消费）。 */
+export interface RemoteUserMessagePayload {
+  __h5RemoteUserMessage?: boolean
+  role?: string
+  content?: string
+  message?: { content?: string | Array<{ type?: string; text?: string }> }
+  startTurn?: boolean
+  title?: string
+  projectPath?: string
+  activate?: boolean
+  sessionType?: SessionType
+  history?: unknown[]
+  model?: string
+  permissionMode?: string
+  messageId?: string
+}
+
 export interface ClaudeCodeApi {
   abort: (sessionId: string) => void
 }
 
 export interface ArtifactsApi {
-  list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean }) => Promise<{ artifacts: any[] }>
+  list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean }) => Promise<{ artifacts: ArtifactSummaryEntry[] }>
 }
 
 export interface EventReducerOptions {
@@ -55,7 +207,7 @@ export interface EventReducerOptions {
   traceEvent: TraceEventFn
   selectSession: (sessionId: string) => void
   getCurrentSessionId: () => string | undefined
-  updateTaskStateFromToolResult: (toolCalls: ToolCall[], resultToolUseId: string, resultOutput: string) => void
+  updateTaskStateFromToolResult: (toolCalls: ToolCall[], resultToolUseId: string | undefined, resultOutput: string) => void
   loadTurnCheckpoints: (sessionId: string, projectPathOverride?: string, force?: boolean) => void
   getModel: () => string | undefined
   getProvider: () => string | undefined
@@ -92,7 +244,7 @@ export interface EventReducerOptions {
       projectRoot: string | null
       sessionId: string
       toolName: string
-      input: Record<string, any> | undefined
+      input: Record<string, unknown> | undefined
       workingDirectory?: string
     }) => void
   }
@@ -125,20 +277,20 @@ export interface EventReducerOptions {
 }
 
 export interface EventReducer {
-  handleRemoteUserMessage: (sessionId: string, data: any) => void
-  handleStreamEvent: (sessionId: string, ts: TurnState, streamEvent: any) => void
-  handleAssistant: (sessionId: string, ts: TurnState, assistant: any) => void
-  handleToolUse: (sessionId: string, ts: TurnState, toolUse: any) => void
-  handleToolResult: (sessionId: string, ts: TurnState, toolResult: any) => void
-  handleUser: (sessionId: string, ts: TurnState, userMsg: any) => void
-  handleResult: (sessionId: string, ts: TurnState, result: any) => void
-  handleError: (sessionId: string, ts: TurnState, error: any) => void
+  handleRemoteUserMessage: (sessionId: string, data: RemoteUserMessagePayload) => void
+  handleStreamEvent: (sessionId: string, ts: TurnState, streamEvent: EngineStreamEventPayload) => void
+  handleAssistant: (sessionId: string, ts: TurnState, assistant: EngineAssistantPayload) => void
+  handleToolUse: (sessionId: string, ts: TurnState, toolUse: EngineToolUsePayload) => void
+  handleToolResult: (sessionId: string, ts: TurnState, toolResult: EngineToolResultPayload) => void
+  handleUser: (sessionId: string, ts: TurnState, userMsg: EngineUserMessagePayload) => void
+  handleResult: (sessionId: string, ts: TurnState, result: EngineResultPayload) => void
+  handleError: (sessionId: string, ts: TurnState, error: unknown) => void
   handleExit: (sessionId: string, ts: TurnState, data: number | null | { code?: number | null; signal?: string | null; stderr?: string }) => void
 }
 
 /** 正文/时间线写入的公共工具，由 content 域创建后注入各 handler。 */
 export interface ContentHelpers {
-  syncCardProjection: (sessionId: string, ts: TurnState, message: any, final: boolean) => { content: string; blockText: string }
+  syncCardProjection: (sessionId: string, ts: TurnState, message: Message, final: boolean) => { content: string; blockText: string }
   flushContentPatch: (sessionId: string, ts: TurnState, final?: boolean) => void
   scheduleContentPatch: (sessionId: string, ts: TurnState) => void
   scheduleEarlyInputPatch: (sessionId: string, ts: TurnState, toolId: string) => void
@@ -160,6 +312,6 @@ export interface EventHandlerContext extends EventReducerOptions, ContentHelpers
   isObserved: (sessionId: string) => boolean
   /** 已经自动预览过的交付物，避免每轮结束都把同一个文件重新弹一次。 */
   autoPreviewedPaths: Set<string>
-  recordWriteToLedger: (sessionId: string, toolName: string, input: Record<string, any> | undefined) => void
-  maybeAutoPreviewArtifact: (sessionId: string, toolName: string, toolInput: any) => void
+  recordWriteToLedger: (sessionId: string, toolName: string, input: Record<string, unknown> | undefined) => void
+  maybeAutoPreviewArtifact: (sessionId: string, toolName: string, toolInput: Record<string, unknown>) => void
 }

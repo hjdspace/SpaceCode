@@ -383,9 +383,9 @@ export class ProxyServer {
     })
   }
 
-  private sendError(err: any, res: http.ServerResponse): void {
+  private sendError(err: unknown, res: http.ServerResponse): void {
     this.errorsCount++
-    this.lastError = err?.message || String(err)
+    this.lastError = err instanceof Error ? (err.message || String(err)) : String(err)
     if (!res.headersSent) {
       res.writeHead(500, { 'Content-Type': 'application/json' })
     }

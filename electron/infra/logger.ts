@@ -136,33 +136,33 @@ export function getTraceDir(): string {
 /**
  * DEBUG 级别日志 — 仅 debug 模式下写文件，始终输出到 console
  */
-export function debug(scope: string, message: string, data?: any): void {
+export function debug(scope: string, message: string, data?: unknown): void {
   writeLog('DEBUG', scope, message, data, _debugMode)
 }
 
 /**
  * INFO 级别日志 — 始终写文件
  */
-export function info(scope: string, message: string, data?: any): void {
+export function info(scope: string, message: string, data?: unknown): void {
   writeLog('INFO', scope, message, data, true)
 }
 
 /**
  * WARN 级别日志 — 始终写文件
  */
-export function warn(scope: string, message: string, data?: any): void {
+export function warn(scope: string, message: string, data?: unknown): void {
   writeLog('WARN', scope, message, data, true)
 }
 
 /**
  * ERROR 级别日志 — 始终写文件
  */
-export function error(scope: string, message: string, data?: any): void {
+export function error(scope: string, message: string, data?: unknown): void {
   writeLog('ERROR', scope, message, data, true)
 }
 
 /** 普通模式跳过增量流；结果、错误等结构化消息仍写主日志与会话日志。 */
-export function sdkMessage(sessionId: string, msgType: string, msg: any): void {
+export function sdkMessage(sessionId: string, msgType: string, msg: unknown): void {
   if (msgType === 'stream_event' && !_debugMode) return
   const shortSid = sessionId.slice(0, 8)
   const preview = truncate(safeStringify(msg), MAX_DATA_PREVIEW)
@@ -201,7 +201,8 @@ export function traceEvent(event: AgentTraceEvent): void {
     id: event.id || randomId(),
     timestamp: event.timestamp || toLocalISOString(),
     source: event.source || 'electron',
-    ...redactSensitive(event),
+    // type-assertion: AgentTraceEvent 恒为对象，redactSensitive 对对象输入只会回对象记录
+    ...(redactSensitive(event) as Record<string, unknown>),
   }
   const line = safeStringify(fullEvent) + '\n'
   const filePath = join(traceDir, `session-${safeSessionId}.jsonl`)
@@ -325,7 +326,7 @@ export async function readTraceEvents(sessionId: string, maxEvents = 1000): Prom
 /**
  * 记录 IPC 通信
  */
-export function ipc(direction: '→' | '←' | '✗', channel: string, data?: any, durationMs?: number): void {
+export function ipc(direction: '→' | '←' | '✗', channel: string, data?: unknown, durationMs?: number): void {
   const preview = data !== undefined ? truncate(safeStringify(data), MAX_DATA_PREVIEW) : ''
   const duration = durationMs !== undefined ? ` (${durationMs}ms)` : ''
   const line = formatLine('INFO', 'IPC', `${direction} ${channel}${duration} | ${preview}`)
@@ -335,7 +336,7 @@ export function ipc(direction: '→' | '←' | '✗', channel: string, data?: an
 /**
  * 记录渲染进程日志（通过 IPC 转发）
  */
-export function rendererLog(level: LogLevel, scope: string, message: string, data?: any): void {
+export function rendererLog(level: LogLevel, scope: string, message: string, data?: unknown): void {
   writeLog(level, `RENDERER:${scope}`, message, data, true)
 }
 
@@ -343,7 +344,7 @@ export function rendererLog(level: LogLevel, scope: string, message: string, dat
 // Internal
 // ============================================================
 
-function writeLog(level: LogLevel, scope: string, message: string, data: any, writeFile: boolean): void {
+function writeLog(level: LogLevel, scope: string, message: string, data: unknown, writeFile: boolean): void {
   const dataStr = data !== undefined ? ` | ${truncate(safeStringify(data), MAX_DATA_PREVIEW)}` : ''
   const line = formatLine(level, scope, `${message}${dataStr}`)
 
@@ -429,7 +430,7 @@ function ensureTraceDir(): void {
   }
 }
 
-function safeStringify(obj: any): string {
+function safeStringify(obj: unknown): string {
   if (obj === undefined) return 'undefined'
   if (obj === null) return 'null'
   if (typeof obj === 'string') return obj
@@ -443,11 +444,11 @@ function safeStringify(obj: any): string {
   }
 }
 
-function redactSensitive(obj: any): any {
+function redactSensitive(obj: unknown): unknown {
   if (!obj || typeof obj !== 'object') return obj
   const SENSITIVE_KEYS = new Set(['apiKey', 'api_key', 'password', 'secret', 'token', 'authorization', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY'])
   if (Array.isArray(obj)) return obj.map(redactSensitive)
-  const result: any = {}
+  const result: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(obj)) {
     if (SENSITIVE_KEYS.has(k)) {
       result[k] = typeof v === 'string' ? `${(v as string).slice(0, 4)}****${(v as string).slice(-4)}` : '****'
