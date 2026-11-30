@@ -1,0 +1,545 @@
+/**
+ * Worker 派工 / 消息 / 接管 / Attention 应答的副作用应用（从 runtime.ts 拆出）。
+ *
+ * 只依赖 options 与运行时的三个接缝（命令闸、reply 入列、投递器），
+ * 不直接持有 projects 表。
+ */
+import type { SuperAgentAttentionAnswerCommand, SuperAgentAttentionAnswerResult, SuperAgentDispatchCommand, SuperAgentDispatchResult, SuperAgentTicketActionResult, SuperAgentWorkerMessageResult } from '@/shared/channels/superAgent'
+import { AddInputResult, AttachTicketResult } from '../domain'
+import type { SuperAgentAttention, SuperAgentOutboxReplyPayload } from '../model'
+import { isSuperAgentDomainError, superAgentError } from '../errors'
+import { parseSuperAgentWorkerActions, resolveSuperAgentHandbackInputId, ParsedSuperAgentWorkerActions } from '../workerActions'
+import { parseSuperAgentReportText } from '../reportParser'
+import { DESKTOP_OUTBOX_CHANNEL } from '../desktopChannel'
+import { SuperAgentReplyChannelShape } from '../replyTarget'
+import { extractPrReferences, GITHUB_PR_SOURCE_ID, githubPrThreadId } from '../sources/githubPr'
+import { latestAssignmentOf } from '../stage'
+import { isSuperAgentHandoffReport } from '../executor'
+import { superAgentTicketWorkerSessionId } from '../sessionId'
+import type { ProjectState, SuperAgentServiceOptions, SuperAgentWorkerDeliverer, SuperAgentWorkerReportResult } from './types'
+import { renderSuperAgentDesktopResultReply, renderSuperAgentResultReply } from './replies'
+
+export interface WorkerRuntimeDeps {
+  options: SuperAgentServiceOptions
+  assertCommandsAllowed(project: ProjectState, repoRoot: string): void
+  enqueueSuperAgentReply(
+    repoRoot: string,
+    ticketId: string,
+    messageId: string,
+    shape: SuperAgentReplyChannelShape,
+    build: (project: ProjectState, channel: string) => SuperAgentOutboxReplyPayload | null,
+  ): void
+  resolveWorkerDeliverer(project: ProjectState): SuperAgentWorkerDeliverer | null
+}
+
+export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
+  const { options, assertCommandsAllowed, enqueueSuperAgentReply, resolveWorkerDeliverer } = deps
+
+  /**
+   * T25 #97：派工/工单消息里的显式 PR 引用（`owner/repo#42`）立即建立
+   * follows 订阅 —— 映射 threadId 即闭环，自动绑定留后续。
+   */
+  function bindExplicitPrFollows(
+    project: ProjectState,
+    ticketId: string,
+    text: string,
+  ): void {
+    for (const pr of extractPrReferences(text)) {
+      project.domain.followThread({
+        ticketId,
+        threadId: githubPrThreadId(pr),
+        source: GITHUB_PR_SOURCE_ID,
+      })
+    }
+  }
+
+  /**
+   * 派工落领域 + 投影同步。公开的 `dispatch` 与 Router 建单协议共用同一条路径，
+   * Decision/Mandate 与幂等键都由领域生成 —— 模型拿不到授权（设计 §8.4）。
+   */
+  function applyDispatch(
+    repoRoot: string,
+    project: ProjectState,
+    command: SuperAgentDispatchCommand & { model?: string; resumeTicketId?: string },
+  ): SuperAgentDispatchResult {
+    const outcome = project.scheduler.dispatch({
+      requestId: command.requestId,
+      title: command.title,
+      repoRoot,
+      text: command.text,
+      note: command.note,
+      model: command.model,
+      resumeTicketId: command.resumeTicketId,
+      actor: command.actor ?? 'desktop-user',
+      contextPaths: command.contextPaths ?? [],
+      attachments: command.attachments ?? [],
+    })
+    // T25 #97：显式 PR 引用建立 follows，后续 PR 评审/评论唤醒这张单。
+    if (outcome.ticket.state !== 'ended') {
+      bindExplicitPrFollows(
+        project,
+        outcome.ticket.ticketId,
+        [command.title, command.text, command.note ?? ''].join('\n'),
+      )
+    }
+    // T06 #76：新建工单是领域事实，派生卡片即时投影
+    project.projector.sync()
+    project.attentionProjector.sync()
+    return {
+      ticketId: outcome.ticket.ticketId,
+      assignmentId: outcome.assignment.assignmentId,
+      decisionId: outcome.decision.decisionId,
+      mandateId: outcome.mandate.mandateId,
+      queuePosition: outcome.queuePosition,
+      duplicate: outcome.duplicate,
+    }
+  }
+
+  /**
+   * 停止工单（T10 #80）：先持久化停止意图，再 abort 在跑的一轮。
+   *
+   * 命令保持同步 —— 渲染端与 Router 都不等引擎收尾；停止事实已经落库，
+   * 引擎没停下来只留健康痕迹，不复活已停的工单。
+   */
+  function applyTicketStop(
+    repoRoot: string,
+    project: ProjectState,
+    command: { ticketId: string; reason?: string },
+  ): SuperAgentTicketActionResult {
+    assertCommandsAllowed(project, repoRoot)
+    const result = project.domain.ticketStop({
+      ticketId: command.ticketId,
+      reason: command.reason,
+    })
+    project.projector.sync()
+    project.attentionProjector.sync()
+    // #104：Assignment 结束 —— 不再接受新作业冠名，shell 中止、subagent 释放。
+    const latest = latestAssignmentOf(
+      (project.domain.state.tickets[command.ticketId]?.assignmentIds ?? [])
+        .map((assignmentId) => project.domain.state.assignments[assignmentId])
+        .filter((assignment) => assignment !== undefined),
+    )
+    project.backgroundJobs.endAssignment({
+      ticketId: command.ticketId,
+      assignmentId: latest?.assignmentId ?? null,
+    })
+    project.pendingBackgroundWake.delete(command.ticketId)
+    void project.executor?.stopTicket(command.ticketId).catch(() => {
+      project.health.recordFailure('effect:launch', {
+        code: 'engineLaunchFailed',
+        ticketId: command.ticketId,
+      })
+    })
+    return {
+      repoRoot,
+      ticketId: result.ticket.ticketId,
+      outcome: 'stopped',
+      endedAt: result.ticket.ended?.at ?? '',
+    }
+  }
+
+  /** attachTicket 的既有输入 → settleWorkerInputDelivery 的对账形状。 */
+  function toAttachInputResult(attached: AttachTicketResult): AddInputResult | null {
+    const input = attached.input
+    if (!input) return null
+    return {
+      input,
+      gated: false,
+      delivered: input.status === 'delivered' || input.status === 'read',
+      duplicate: attached.duplicate,
+    }
+  }
+
+  /**
+   * Router 的 attach（T21）：把这轮人的原话作为人消息投给一张活着的工单。
+   *
+   * 走的是「继续追问」同一条路径（domain.ticketMessage + requestId 对账投递），
+   * 所以已结束或被闸门锁住的工单会按领域既有语义拒绝。
+   */
+  function applyRouterAttach(
+    repoRoot: string,
+    project: ProjectState,
+    command: { ticketId: string; requestId: string; text: string; triggerId?: string },
+  ): void {
+    assertCommandsAllowed(project, repoRoot)
+    const ticket = project.domain.state.tickets[command.ticketId]
+    if (!ticket) {
+      throw superAgentError('ticketNotFound', { ticketId: command.ticketId })
+    }
+    // attach 的前提是那张单有活着的执行能收这条消息。代次已经 ended/interrupted 时
+    // addInput 只会把它落成一条永久 pending 的死信：Worker 收不到，阶段还被这条
+    // 没送出去的消息刷成"执行中"，连重试入口一起没了。重跑是 retry 的活，不是这里。
+    const latest = latestAssignmentOf(
+      ticket.assignmentIds
+        .map((id) => project.domain.state.assignments[id])
+        .filter((assignment) => assignment !== undefined),
+    )
+    if (!latest || (latest.state !== 'pending' && latest.state !== 'running')) {
+      throw superAgentError('assignmentEnded', {
+        ticketId: command.ticketId,
+        assignmentId: latest?.assignmentId ?? '',
+      })
+    }
+    // 外部 Source Trigger（评估候选/评论）带 triggerId：走 attachTicket 绑定
+    // Trigger + 订阅整条 Thread；桌面消息没有 triggerId，保持 ticketMessage 路径。
+    const added: AddInputResult | null = command.triggerId
+      ? toAttachInputResult(
+          project.domain.attachTicket({
+            ticketId: command.ticketId,
+            triggerId: command.triggerId,
+          }),
+        )
+      : project.domain.ticketMessage({
+          ticketId: command.ticketId,
+          requestId: command.requestId,
+          text: command.text,
+        })
+    project.projector.sync()
+    project.attentionProjector.sync()
+    // 已消费的 Trigger（含建单来源）没有新 Input，补齐订阅即可，不再投递。
+    if (!added) return
+    // 投递是有界的异步收尾：失败按 Input 状态落定（delivered/pending/uncertain），
+    // 不回灌 Router —— 它不能替引擎确认消息到了没有。
+    void settleWorkerInputDelivery(
+      repoRoot,
+      project,
+      { ...command, text: added.input.text ?? command.text },
+      added,
+    ).catch(() => {
+      project.health.recordFailure('effect:delivery', {
+        code: 'deliveryUnknown',
+        ticketId: command.ticketId,
+        subjectId: added.input.inputId,
+      })
+    })
+  }
+
+  /**
+   * Router 的 retry：让一张 open 但已失败的工单以新一代重跑，复用同一个 Worker 会话。
+   *
+   * 走 scheduler.retry —— 与 UI 上那个「重试」按钮同一条出口（domain.retryTicket 校验
+   * 闸门、generation+1、pump 起新执行；sessionId 按 ticketId 派生，跨代次稳定，引擎自己
+   * --resume 原转录）。这个出口原本只长在人手上，Router 拿不到就只能用 attach 假装重跑。
+   * 没有 note 字段：新一代的目标仍是人的原话，路由旁注在这里没有可落的位置。
+   */
+  function applyRouterRetry(
+    repoRoot: string,
+    project: ProjectState,
+    command: { ticketId: string },
+  ): void {
+    assertCommandsAllowed(project, repoRoot)
+    if (!project.domain.state.tickets[command.ticketId]) {
+      throw superAgentError('ticketNotFound', { ticketId: command.ticketId })
+    }
+    // #104：旧 Assignment 结束（释放旧代次后台作业），再开新一代。
+    const latest = latestAssignmentOf(
+      (project.domain.state.tickets[command.ticketId]?.assignmentIds ?? [])
+        .map((assignmentId) => project.domain.state.assignments[assignmentId])
+        .filter((assignment) => assignment !== undefined),
+    )
+    project.backgroundJobs.endAssignment({
+      ticketId: command.ticketId,
+      assignmentId: latest?.assignmentId ?? null,
+    })
+    project.pendingBackgroundWake.delete(command.ticketId)
+    project.scheduler.retry({ ticketId: command.ticketId })
+  }
+
+  /**
+   * #100：把 Worker 指令逐条落到领域。解析已在进函数前完成（坏指令 = 协议失败）；
+   * 这里拒绝的是「指令本身越权/对象不存在」，不推翻同一轮已经有效的 Report。
+   */
+  function applyWorkerActions(
+    project: ProjectState,
+    ticketId: string,
+    parsed: ParsedSuperAgentWorkerActions,
+  ): void {
+    if (parsed.actions.length === 0) return
+    const state = project.domain.state
+    let handbackApplied = false
+    let applied = 0
+    for (const action of parsed.actions) {
+      try {
+        if (action.kind === 'handback') {
+          const inputId = resolveSuperAgentHandbackInputId(project.domain.state, ticketId, action.triggerId)
+          project.domain.handbackInput({ ticketId, inputId, reason: action.reason })
+          handbackApplied = true
+        } else if (action.kind === 'threadUnrelated') {
+          project.domain.markUnrelated({ ticketId, threadId: action.threadId, reason: action.reason })
+        } else {
+          project.domain.followForContext({ ticketId, threadId: action.threadId })
+        }
+        applied += 1
+      } catch (error) {
+        if (!isSuperAgentDomainError(error)) throw error
+        project.health.recordFailure('workerAction', { code: error.code, ticketId })
+      }
+    }
+    if (applied > 0) {
+      project.projector.sync()
+      project.attentionProjector.sync()
+    }
+    // 交回的人消息回到候选池，由 Eval 重新裁决（off 模式没有 Eval，保持待评估）。
+    if (handbackApplied && state.policy.acceptMode !== 'off') project.evalDriver?.pump()
+  }
+
+  /**
+   * Worker 消息 → Report 事实。Executor 的事件回灌与内部接缝共用；
+   * 协议失败抛稳定错误码，由调用方（Executor）按失败收尾并上报健康。
+   */
+  function applyWorkerReport(
+    repoRoot: string,
+    project: ProjectState,
+    input: { text: string },
+  ): SuperAgentWorkerReportResult {
+    const parsed = parseSuperAgentReportText(input.text)
+    // #100：先把整条消息的指令块解析完再落任何事实 —— 坏指令是协议失败，
+    // 不能留下「Report 已生效、动作解析到一半」的半截状态。
+    const actions = parseSuperAgentWorkerActions(input.text)
+    const assignment = project.domain.state.assignments[parsed.assignmentId]
+    if (!assignment) {
+      // 伪造/错位：assignmentId 不属于本项目的任何执行，稳定拒绝
+      throw superAgentError('assignmentNotFound', { assignmentId: parsed.assignmentId })
+    }
+    const result = project.domain.report({
+      ticketId: assignment.ticketId,
+      assignmentId: parsed.assignmentId,
+      reportId: parsed.reportId,
+      kind: parsed.kind,
+      summary: parsed.summary,
+      question: parsed.question,
+      askedBy: parsed.askedBy,
+      answers: parsed.answers,
+      details: parsed.details,
+      artifacts: parsed.artifacts,
+    })
+    if (parsed.progress) {
+      project.projector.recordProgress(assignment.ticketId, parsed.progress)
+    }
+    // #104：一次 turn 已产出 Report → 唤醒轮收尾，不再阻止 hold 释放；
+    // 最终（handoff）Report 同时是后台作业 30 分钟上限的起算点。
+    if (!result.duplicate) {
+      project.pendingBackgroundWake.delete(assignment.ticketId)
+      if (isSuperAgentHandoffReport(result.report.kind)) {
+        project.backgroundJobs.markTurnEnded(assignment.ticketId, result.report.kind)
+      }
+    }
+    // Report 是领域事实：卡片即时投影（现有卡片原位更新，不重复发气泡）
+    project.projector.sync()
+    // question/answers 变化驱动 Attention 气泡（T08 #78）
+    project.attentionProjector.sync()
+    // #101：受控 reply 的 Router 侧产生点 —— result / attention / answer 都经
+    // Outbox 外发，不再依赖 Router 自己说话。重复 Report 不重复产生。
+    // result 的正文按通道选：桌面一行兜底（精炼汇报归 Router 中继轮），平台渠道带全文。
+    if (!result.duplicate) {
+      const ticket = project.domain.state.tickets[assignment.ticketId]
+      if (ticket) {
+        const kind = result.report.kind
+        if (kind === 'ready' || kind === 'dropped') {
+          enqueueSuperAgentReply(
+            repoRoot,
+            assignment.ticketId,
+            `reply:result:${result.report.reportId}`,
+            { replyType: 'result', inReplyTo: null },
+            (_project, channel) => ({
+              kind: 'reply',
+              replyType: 'result',
+              text:
+                channel === DESKTOP_OUTBOX_CHANNEL
+                  ? renderSuperAgentDesktopResultReply(ticket.title, result.report)
+                  : renderSuperAgentResultReply(ticket.title, result.report),
+              inReplyTo: null,
+              attentionId: null,
+              reportId: result.report.reportId,
+            }),
+          )
+        }
+        if (result.attentionId) {
+          const attention = project.domain.state.attentions[result.attentionId]
+          if (attention?.status === 'open') {
+            enqueueSuperAgentReply(
+              repoRoot,
+              assignment.ticketId,
+              `reply:attention:${attention.attentionId}`,
+              { replyType: 'attention', inReplyTo: attention.askedBy },
+              () => ({
+                kind: 'reply',
+                replyType: 'attention',
+                text: attention.question,
+                inReplyTo: attention.askedBy,
+                attentionId: attention.attentionId,
+                reportId: result.report.reportId,
+              }),
+            )
+          }
+        }
+        // answer 只在 Worker 通过 answers 认领人消息之后才外发
+        for (const inputId of parsed.answers) {
+          enqueueSuperAgentReply(
+            repoRoot,
+            assignment.ticketId,
+            `reply:answer:${inputId}`,
+            { replyType: 'answer', inReplyTo: inputId },
+            () => ({
+              kind: 'reply',
+              replyType: 'answer',
+              text: `已按你的回答处理：${result.report.summary}`,
+              inReplyTo: inputId,
+              attentionId: null,
+              reportId: result.report.reportId,
+            }),
+          )
+        }
+      }
+    }
+    // #100：再逐条执行 Worker 指令（Report 优先；越权动作拒绝但不毁掉 Report）
+    applyWorkerActions(project, assignment.ticketId, actions)
+    return {
+      ticketId: assignment.ticketId,
+      reportId: result.report.reportId,
+      kind: result.report.kind,
+      summary: result.report.summary,
+      at: result.report.at,
+      duplicate: result.duplicate,
+      attentionId: result.attentionId,
+    }
+  }
+
+  /**
+   * T23 #94：权限类 Attention 的回答不走 addInput —— 先重新取得 Scheduler 槽位，
+   * 再向原 permission request 应答（allow/deny），最后关闭 Attention。
+   * 引擎应答失败时退回 hold（Worker 仍卡在权限处），Attention 保持 open 可重试。
+   */
+  async function answerPermissionAttention(
+    project: ProjectState,
+    command: SuperAgentAttentionAnswerCommand,
+    attention: SuperAgentAttention,
+  ): Promise<SuperAgentAttentionAnswerResult> {
+    if (attention.status === 'answered') {
+      const duplicate = project.domain.answerPermission({ attentionId: attention.attentionId })
+      project.attentionProjector.sync()
+      return {
+        attentionId: attention.attentionId,
+        ticketId: attention.ticketId,
+        inputId: null,
+        status: null,
+        delivered: true,
+        gated: false,
+        duplicate: duplicate.duplicate,
+      }
+    }
+    if (attention.status !== 'open' || !attention.sessionId || !attention.requestId) {
+      throw superAgentError('notAttention', { attentionId: attention.attentionId })
+    }
+    if (!command.decision) throw superAgentError('invalidAnswer', { attentionId: attention.attentionId })
+    if (!options.bridge) throw superAgentError('engineLaunchFailed', { ticketId: attention.ticketId })
+
+    const acquired = await project.scheduler.acquireForPermissionAnswer(attention.ticketId)
+    if (!acquired) throw superAgentError('slotUnavailable', { ticketId: attention.ticketId })
+
+    try {
+      if (command.decision === 'allow') {
+        await options.bridge.allowPermission(attention.sessionId, attention.requestId)
+      } else {
+        await options.bridge.denyPermission(
+          attention.sessionId,
+          attention.requestId,
+          command.text?.trim() || '用户拒绝',
+          { interrupt: false },
+        )
+      }
+    } catch (err) {
+      // 应答没送出去：Worker 仍在等权限，槽位退回 hold，气泡保持可回答
+      project.scheduler.holdForPermission(attention.ticketId)
+      throw err
+    }
+
+    const answered = project.domain.answerPermission({ attentionId: attention.attentionId })
+    project.attentionProjector.sync()
+    return {
+      attentionId: attention.attentionId,
+      ticketId: attention.ticketId,
+      inputId: null,
+      status: null,
+      delivered: true,
+      gated: false,
+      duplicate: answered.duplicate,
+    }
+  }
+
+  /**
+   * T09/T10 共用：先落库后投递的 requestId 对账 —— 可证明未接受（pending）
+   * 才重投；delivered/read 已接受跳过；uncertain 禁止盲目重投并产生 Attention。
+   */
+  async function settleWorkerInputDelivery(
+    repoRoot: string,
+    project: ProjectState,
+    command: { ticketId: string; requestId: string; text: string },
+    added: AddInputResult,
+  ): Promise<SuperAgentWorkerMessageResult> {
+    const deliverer = resolveWorkerDeliverer(project)
+    if (deliverer) {
+      // duplicate 路径的 gated 是「未投出」而非「闸门拦截」，按 status 判断即可
+      const shouldDeliver = added.duplicate
+        ? added.input.status === 'pending'
+        : added.delivered && !added.gated
+      if (shouldDeliver) {
+        const outcome = await deliverer({
+          ticketId: command.ticketId,
+          inputId: added.input.inputId,
+          triggerId: added.input.triggerId,
+          requestId: command.requestId,
+          repoRoot,
+          sessionId: superAgentTicketWorkerSessionId(project.domain.state.tickets[command.ticketId]!),
+          text: command.text,
+        })
+        if (outcome === 'accepted') {
+          // 接受事实落盘后才标 delivered（重投成功时从 pending 转回 delivered）
+          project.domain.deliverInput({ inputId: added.input.inputId })
+          // #104：新 turn 由这条消息开始，后台作业的 30 分钟计时从下一次 turn 结束再起算。
+          project.backgroundJobs.markTurnStarted(command.ticketId)
+        } else if (outcome === 'notAccepted') {
+          // 可证明未接受：已投出的（delivered）退回 pending；重投路径本来就是
+          // pending 的保持不动（requeueInput 只接受 delivered → pending）
+          if (project.domain.state.inputs[added.input.inputId]?.status === 'delivered') {
+            project.domain.requeueInput({ inputId: added.input.inputId })
+          }
+        } else if (outcome === 'unknown') {
+          project.domain.markInputUncertain({
+            inputId: added.input.inputId,
+            reason: 'deliveryUnknown',
+          })
+        }
+        // Input 状态变化是领域事实：卡片即时投影
+        project.projector.sync()
+        // uncertain 会产生 delivery Attention：气泡同步投影（T08 #78）
+        project.attentionProjector.sync()
+      }
+    }
+
+    const input = project.domain.state.inputs[added.input.inputId]
+    return {
+      inputId: input.inputId,
+      ticketId: input.ticketId,
+      status: input.status,
+      delivered: input.status === 'delivered' || input.status === 'read',
+      gated: added.gated,
+      duplicate: added.duplicate,
+    }
+  }
+
+  return {
+    bindExplicitPrFollows,
+    applyDispatch,
+    applyTicketStop,
+    applyRouterAttach,
+    applyRouterRetry,
+    applyWorkerActions,
+    applyWorkerReport,
+    answerPermissionAttention,
+    settleWorkerInputDelivery,
+  }
+}
+
+export type WorkerRuntime = ReturnType<typeof createWorkerRuntime>
+
