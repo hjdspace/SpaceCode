@@ -1,3 +1,35 @@
+## [0.9.4](https://github.com/hjdspace/SpaceCode/compare/v0.9.3...v0.9.4) (2026-12-01)
+
+### Features
+
+- **chat:** 输入框悬浮行新增「回到最新消息」按钮
+
+### Bug Fixes
+
+- **chat:** 发送新消息时强制恢复自动滚动并回底
+- **chat:** 回合进行中收起已收口的工具/推理步骤组
+- **notification:** Windows toast 点击改走协议激活，可靠弹前台并切换会话
+
+### Performance
+
+- **chat:** 长会话消息列表窗口化渲染
+
+### Refactor
+
+- **sidebar:** 重构侧边栏新对话按钮和搜索功能布局
+- **chatSession:** 拆分 store 为域 slice，对外 API 不变
+- **chatInput:** 拆出悬浮行、文件附件条与语音控件子组件
+- **chatPanel:** 拆出会话头部与历史恢复弹窗
+- **agentTimeline:** 拆出时间线头部与引擎重试提示
+- **superAgent:** domain 与 service 按领域拆分，Worker 副作用应用独立
+- **skillManagerV2:** 拆分 service.ts 的分发/Pack/采纳/复制同步命令
+
+### Chore
+
+- **types:** 消除生产代码显式 any 并经守卫防回潮
+- **types:** 历史会话条目收敛到 shared 类型桥
+- **deps:** 移除显式 sass 依赖，SCSS 统一走 sass-embedded
+
 ## [0.9.3](https://github.com/hjdspace/SpaceCode/compare/v0.9.2...v0.9.3) (2026-11-29)
 
 ### Features
