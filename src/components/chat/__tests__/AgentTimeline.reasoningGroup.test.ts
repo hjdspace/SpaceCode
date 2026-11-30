@@ -29,6 +29,10 @@ function toolCall(id: string) {
   return { id, name: 'UnknownTool', input: { file_path: `src/${id}.ts` }, status: 'completed' as const, startTime: 1, endTime: 2 }
 }
 
+function runningToolCall(id: string) {
+  return { id, name: 'UnknownTool', input: { file_path: `src/${id}.ts` }, status: 'running' as const, startTime: 1 }
+}
+
 describe('AgentTimeline 推理并入工具折叠组', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
@@ -74,6 +78,27 @@ describe('AgentTimeline 推理并入工具折叠组', () => {
     await wrapper.setProps({ loading: false })
     expect(wrapper.find('.tool-group__summary').exists()).toBe(true)
     expect(wrapper.findAllComponents({ name: 'ReasoningCard' })).toHaveLength(2)
+  })
+
+  it('回合进行中：已被文本收口的组自动折叠，末尾仍在推进的组保持展开', () => {
+    const msg: Message = {
+      id: 'm1',
+      role: 'assistant',
+      content: '',
+      timestamp: Date.now(),
+      toolCalls: [toolCall('tool-1'), runningToolCall('tool-2')],
+      timelineEvents: [
+        { id: 'r1', type: 'reasoning', timestamp: 1, status: 'completed', content: '第一次' },
+        { id: 'tool-tool-1', type: 'tool_call', timestamp: 2, status: 'completed', toolCallId: 'tool-1' },
+        { id: 't1', type: 'text', timestamp: 3, status: 'running', content: '中间说明' },
+        { id: 'r2', type: 'reasoning', timestamp: 4, status: 'running', content: '第二次' },
+        { id: 'tool-tool-2', type: 'tool_call', timestamp: 5, status: 'running', toolCallId: 'tool-2' },
+      ],
+    }
+
+    const wrapper = mountTimeline([msg], true)
+    expect(wrapper.findAll('.tool-group')).toHaveLength(2)
+    expect(wrapper.findAll('.tool-group__summary')).toHaveLength(1)
   })
 
   it('只有推理、没有工具时不组队（ReasoningCard 本身就是一行）', () => {

@@ -731,9 +731,13 @@ const displayItems = computed<DisplayItem[]>(() => {
 
 // ── 工具组折叠状态 ──
 // 手动操作优先。自动规则：
-// - 回合进行中一律展开 —— 组里是整段循环，若按「本组暂时没有运行中的事件」收起，
-//   第一次工具返回的间隙就会把它压成一行，后续十几步动作全部消失。
-// - 回合结束后收起并保持（sticky）：历史轮次只留一行摘要，想看过程再点开。
+// - 回合进行中只强制展开「末尾那个组」—— 它是唯一还会继续追加事件的循环；
+//   后面已经出现文本/卡片的组已经收口，不可能再长大，按正常规则折叠。
+//   若回合进行中一律展开，一段「推理→调工具→文本→推理→调工具」的长回合会把
+//   每一段循环都全程铺开，正文被一路往下推。
+// - 组内仍有 running/pending 事件时保持展开（即使不是末尾组），避免工具返回与
+//   下一次调用之间的间隙把它压成一行。
+// - 回合结束后全部收起并保持（sticky）：历史轮次只留一行摘要，想看过程再点开。
 const manualToolGroupCollapse = reactive<Record<string, boolean>>({})
 const autoCollapsedGroups = reactive<Record<string, boolean>>({})
 // diff chips 超出 DIFF_CAP 后点击 "+N more" 展开剩余
@@ -748,10 +752,17 @@ watch([displayItems, () => props.loading], () => {
   }
 }, { immediate: true })
 
+// 末尾组 = 唯一还可能被追加事件的组；它之后一旦出现文本/卡片/下一个组，本组就收口了
+const trailingGroupId = computed(() => {
+  const items = displayItems.value
+  const last = items[items.length - 1]
+  return last?.type === 'tool-group' ? last.groupId : undefined
+})
+
 function isToolGroupCollapsed(groupId: string): boolean {
   if (manualToolGroupCollapse[groupId] !== undefined) return manualToolGroupCollapse[groupId]
   if (autoCollapsedGroups[groupId]) return true
-  if (props.loading) return false
+  if (props.loading && groupId === trailingGroupId.value) return false
   const events = displayItems.value.find(item => item.groupId === groupId)?.events
   return !events?.some(e => e.status === 'running' || e.status === 'pending')
 }
