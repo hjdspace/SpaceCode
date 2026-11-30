@@ -1,25 +1,12 @@
 <template>
   <div class="agent-timeline" :class="{ im: presentation === 'im' }">
     <!-- Timeline header with avatar（IM 气泡流不挂角色头，见设计 §10.2） -->
-    <div v-if="presentation !== 'im'" class="timeline-header">
-      <div class="timeline-avatar">
-        <Bot :size="16" />
-      </div>
-      <span class="timeline-agent-name">{{ t('timeline.agent') }}</span>
-      <span
-        v-if="presentation !== 'im'"
-        class="timeline-status-badge"
-        :class="overallStatus"
-      >
-        <Loader2 v-if="overallStatus === 'running'" :size="10" class="spin-icon" />
-        {{ statusLabel }}
-      </span>
-      <!-- 用时计时器（IM 模式的计时由外层 typing 承担，不在每条气泡上挂秒表） -->
-      <div v-if="presentation !== 'im'" class="timeline-timer" :class="overallStatus">
-        <Clock :size="12" class="timer-icon" />
-        <span class="timer-value">{{ timerText }}</span>
-      </div>
-    </div>
+    <AgentTimelineHeader
+      v-if="presentation !== 'im'"
+      :overall-status="overallStatus"
+      :status-label="statusLabel"
+      :timer-text="timerText"
+    />
 
     <!-- Timeline event list -->
     <div class="timeline-events">
@@ -371,25 +358,12 @@
            retryState 会一直保留到真实 assistant 输出到达，因此这里不再只在退避
            倒计时内显示 —— 长请求重试一次要等数分钟，倒计时归零后如果退回通用
            「回复中」，用户仍然无法得知引擎正在重试第几次。 -->
-      <div v-if="engineRetryState" class="timeline-engine-retry">
-        <div class="engine-retry-card" data-testid="engine-retry">
-          <AlertTriangle :size="14" class="engine-retry-icon" />
-          <div class="engine-retry-body">
-            <span class="engine-retry-title">{{ engineRetryTitle }}</span>
-            <span class="engine-retry-detail">
-              {{ engineRetrySeconds > 0
-                ? t('errors.retryCountdown', { attempt: engineRetryState.attempt, max: engineRetryState.maxRetries, seconds: engineRetrySeconds })
-                : t('errors.retrying', { attempt: engineRetryState.attempt, max: engineRetryState.maxRetries }) }}
-            </span>
-            <span
-              v-if="engineRetryState.errorMessage"
-              class="engine-retry-error"
-              :title="engineRetryState.errorMessage"
-            >{{ engineRetryState.errorMessage }}</span>
-          </div>
-          <Loader2 :size="12" class="spin-icon engine-retry-spinner" />
-        </div>
-      </div>
+      <EngineRetryNotice
+        v-if="engineRetryState"
+        :state="engineRetryState"
+        :seconds="engineRetrySeconds"
+        :title="engineRetryTitle"
+      />
 
       <div v-else-if="showActivityIndicator" class="timeline-waiting">
         <LoadingState :labels="activityLabels" :start-time="turnStartMs" />
@@ -423,6 +397,8 @@ import { type ExtensionDialog } from '@/services/extensionDialogService'
 import MarkdownRenderer from '../common/MarkdownRenderer.vue'
 import ErrorCard from '../common/ErrorCard.vue'
 import TurnSummaryBar from './TurnSummaryBar.vue'
+import AgentTimelineHeader from './AgentTimelineHeader.vue'
+import EngineRetryNotice from './EngineRetryNotice.vue'
 import LoadingState from './LoadingState.vue'
 import { useActivityLabels } from '@/composables/useTurnActivity'
 import ReasoningCard from './ReasoningCard.vue'
@@ -431,7 +407,7 @@ import { extractEditParts } from '@/lib/editInput'
 import { errorHandler } from '@/services/errorHandler'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useTurnStore } from '@/stores/turn'
-import { Loader2, X, Bot, AlertCircle, AlertTriangle, Clock } from 'lucide-vue-next'
+import { Loader2, X, AlertCircle } from 'lucide-vue-next'
 import {
   createTimelineEventsBuilder,
   getFinalMetadataMessageId,
@@ -1226,97 +1202,6 @@ function formatOutput(output: string): string {
   }
 }
 
-.timeline-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.timeline-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--surface-glass);
-  color: var(--accent-primary);
-  border: 1px solid var(--surface-border);
-  flex-shrink: 0;
-}
-
-.timeline-agent-name {
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.timeline-status-badge {
-  font-size: var(--text-2xs);
-  font-weight: var(--font-weight-medium);
-  padding: 2px 8px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-
-  &.running {
-    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
-    color: var(--accent-primary);
-  }
-
-  &.completed {
-    background: rgba(34, 197, 94, 0.1);
-    color: #22c55e;
-  }
-
-  &.error {
-    background: rgba(239, 68, 68, 0.1);
-    color: #ef4444;
-  }
-}
-
-.timeline-timer {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--text-2xs);
-  font-family: var(--font-mono);
-  font-weight: var(--font-weight-medium);
-  padding: 2px 8px;
-  border-radius: 10px;
-  transition: all var(--transition-fast);
-
-  &.running {
-    color: var(--accent-primary);
-    background: var(--accent-primary-glow);
-  }
-
-  &.completed {
-    color: var(--text-muted);
-    background: var(--bg-tertiary);
-  }
-
-  &.error {
-    color: var(--error);
-    background: var(--error-glow);
-  }
-
-  .timer-icon {
-    flex-shrink: 0;
-  }
-
-  &.running .timer-icon {
-    animation: timer-pulse 1.5s ease-in-out infinite;
-  }
-}
-
-@keyframes timer-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
-}
 
 .timeline-events {
   margin-left: 14px;
@@ -1330,58 +1215,6 @@ function formatOutput(output: string): string {
 }
 
 /* Engine 内部重试中提示卡片 */
-.timeline-engine-retry {
-  margin: 4px 0 4px 32px;
-}
-
-.engine-retry-card {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--radius-md, 8px);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  background: rgba(245, 158, 11, 0.06);
-}
-
-.engine-retry-icon {
-  flex-shrink: 0;
-  color: #f59e0b;
-}
-
-.engine-retry-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.engine-retry-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.engine-retry-detail {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.engine-retry-error {
-  font-size: 11px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.engine-retry-spinner {
-  flex-shrink: 0;
-  color: var(--text-muted);
-  animation: spin 1s linear infinite;
-}
-
 .timeline-event {
   display: flex;
   align-items: flex-start;
