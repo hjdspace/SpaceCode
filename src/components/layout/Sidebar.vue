@@ -2,20 +2,6 @@
   <aside class="sidebar" :class="{ collapsed: props.collapsed }" :data-collapsed="props.collapsed" :aria-label="t('sidebar.sidebarNav')">
     <!-- Icon Navigation Rail (CodePilot-style) -->
     <div class="sidebar-icons" :class="{ 'mac-icons': isMac }">
-      <!-- New Chat Button (Top) -->
-      <button
-        class="icon-btn new-chat-icon"
-        :disabled="creatingChat"
-        @click="handleNewChat"
-        :title="t('sidebar.newConversation')"
-        :aria-label="t('sidebar.newSession')"
-      >
-        <Plus :size="20" />
-        <span class="icon-label">{{ t('sidebar.new') }}</span>
-      </button>
-
-      <div class="icon-divider" aria-hidden="true"></div>
-
       <!-- History Tab -->
       <button
         class="icon-btn"
@@ -130,6 +116,17 @@
           <!-- Work / Code Mode Tabs -->
           <ModeTabs @select="handleModeSelect" />
 
+          <!-- Primary Action: New Conversation -->
+          <button
+            class="new-chat-primary"
+            :disabled="creatingChat"
+            @click="handleNewChat"
+            :title="t('sidebar.newConversation')"
+          >
+            <Plus :size="14" :stroke-width="2.5" />
+            <span>{{ t('sidebar.newConversation') }}</span>
+          </button>
+
           <!-- Work mode toolbar: workspace switcher + reopen Artifacts -->
           <div v-if="appStore.mode === 'work' && appStore.workWorkspaceConfirmed" class="work-bar">
             <button class="work-bar-chip" :title="appStore.workWorkspace" @click="handleChangeWorkspace">
@@ -141,40 +138,16 @@
             </button>
           </div>
 
-          <!-- Top Action Bar: New Conversation + Search -->
-          <div class="chat-toolbar">
-            <button
-              class="new-chat-btn"
-              :disabled="creatingChat"
-              @click="handleNewChat"
-              :title="t('sidebar.newConversation')"
-            >
-              <span class="new-chat-label">{{ t('sidebar.newConversation') }}</span>
-              <span class="new-chat-plus" aria-hidden="true">
-                <Plus :size="10" :stroke-width="2.5" />
-              </span>
-            </button>
-            <button
-              class="search-btn"
-              :class="{ active: sessionSearchVisible }"
-              :title="t('sidebar.searchConversations')"
-              :aria-label="t('sidebar.searchSession')"
-              @click="handleOpenSearch"
-            >
-              <Search :size="13" />
-            </button>
-          </div>
-
-          <!-- Session Search Bar (inline filter) -->
-          <div v-if="sessionSearchVisible" class="session-search-bar">
+          <!-- Session Search (inline filter) -->
+          <div class="session-search-bar">
             <Search :size="13" />
             <input
-              ref="searchInputRef"
               v-model="sessionSearchQuery"
               type="text"
               class="session-search-input"
               :placeholder="t('sidebar.searchConversations')"
-              @keyup.escape="closeSessionSearch"
+              :aria-label="t('sidebar.searchConversations')"
+              @keyup.escape="sessionSearchQuery = ''"
             />
             <button
               v-if="sessionSearchQuery"
@@ -302,7 +275,7 @@
               :current-project="sessionStore.currentProjectRoot"
               :show-remove-button="true"
               :loading-session-id="switchingSession"
-              :search-active="sessionSearchVisible"
+              :search-active="!!sessionSearchQuery.trim()"
               :search-query="sessionSearchQuery"
               @select="handleSelectSession"
               @delete="handleDeleteSession"
@@ -493,23 +466,7 @@ const mountedTabs = ref({ explorer: false, scm: false })
 // const showMcpManager = ref(false) // 已迁移到 appStore.showMCPManager
 
 // 会话搜索（侧边栏内联过滤）
-const sessionSearchVisible = ref(false)
 const sessionSearchQuery = ref('')
-const searchInputRef = ref<HTMLInputElement | null>(null)
-
-function handleOpenSearch() {
-  if (sessionSearchVisible.value) {
-    closeSessionSearch()
-    return
-  }
-  sessionSearchVisible.value = true
-  nextTick(() => searchInputRef.value?.focus())
-}
-
-function closeSessionSearch() {
-  sessionSearchVisible.value = false
-  sessionSearchQuery.value = ''
-}
 
 // 按当前 Work/Code 模式过滤会话列表（旧会话无 mode 字段时视为 'code'），
 // 再按搜索关键字过滤会话标题
@@ -1138,13 +1095,6 @@ onUnmounted(() => {
     min-height: 20px;
   }
 
-  .icon-divider {
-    width: 24px;
-    height: 1px;
-    background: var(--surface-border);
-    margin: 4px 0;
-  }
-
   .icon-btn {
     @include reset-button;
     width: 40px;
@@ -1207,14 +1157,6 @@ onUnmounted(() => {
 
     &:active {
       transform: scale(0.95);
-    }
-
-    &.new-chat-icon {
-      color: var(--accent-primary);
-
-      &:hover {
-        background: rgba(var(--accent-primary-rgb), 0.1);
-      }
     }
   }
 
@@ -1362,91 +1304,34 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
 
-  .chat-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 12px 8px;
-    flex-shrink: 0;
-  }
-
-  .new-chat-btn {
+  // Primary action: full-width New Conversation button
+  .new-chat-primary {
     @include reset-button;
-    flex: 1;
-    min-width: 0;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 6px 0 10px;
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--accent-primary);
-    text-align: left;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    margin: 6px 12px 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--accent-primary);
     border-radius: var(--radius-md);
     transition: background-color var(--transition-fast), transform var(--transition-fast);
 
-    .new-chat-label {
-      flex: 1;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .new-chat-plus {
-      display: flex;
-      width: 16px;
-      height: 16px;
-      flex: 0 0 16px;
-      align-items: center;
-      justify-content: center;
-      border-radius: 50%;
-      background: var(--accent-primary);
-      color: #fff;
-      transition: transform var(--transition-fast);
-    }
-
     &:hover:not(:disabled) {
-      background: rgba(var(--accent-primary-rgb), 0.1);
+      background: var(--accent-primary-hover);
     }
 
     &:active:not(:disabled) {
-      transform: scale(0.98);
-
-      .new-chat-plus {
-        transform: scale(0.85);
-      }
+      transform: scale(0.99);
     }
 
     &:disabled {
       opacity: 0.5;
       cursor: not-allowed;
-    }
-  }
-
-  .search-btn {
-    @include reset-button;
-    width: 30px;
-    height: 30px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-muted);
-    background: var(--surface-glass);
-    border: 1px solid var(--surface-border);
-    border-radius: var(--radius-md);
-    transition: all var(--transition-fast);
-
-    &:hover {
-      background: var(--surface-glass-hover);
-      color: var(--text-primary);
-    }
-
-    &.active {
-      color: var(--accent-primary);
-      border-color: var(--accent-primary);
-      background: rgba(var(--accent-primary-rgb), 0.08);
     }
   }
 
