@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { Session, SessionType, Message, ToolCall, SessionEngineType } from '@/types'
+import type { HistorySessionSummary } from '@/shared/channels/claudeCode'
 import { ErrorCategory } from '@/types'
 import { i18n } from '@/i18n'
 import zhCommon from '@/i18n/locales/zh-CN/common'
@@ -123,25 +124,6 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   function forgetDeletedSession(sessionId: string) {
     if (deletedSessionIds.delete(sessionId)) {
       saveDeletedSessionIds([...deletedSessionIds])
-    }
-  }
-
-  interface SessionHistoryLite {
-    projectPath?: string
-    sessionId?: string
-    title?: string
-    firstUserMessage?: string
-    lastMessageTimestamp?: number
-    engineType?: SessionEngineType
-    engineSessionId?: string
-    /** 主进程按 Super Agent 状态贴的归属标签；普通聊天不带。 */
-    sessionType?: SessionType
-    metadata?: {
-      customTitle?: string
-      timestamps?: {
-        createdAt?: string
-        lastMessageAt?: string
-      }
     }
   }
 
@@ -433,10 +415,10 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     if (!listAllSessions) return 0
 
     try {
-      const history = await listAllSessions() as SessionHistoryLite[]
+      const history = await listAllSessions() as HistorySessionSummary[]
       if (!Array.isArray(history) || history.length === 0) return 0
 
-      const historyById = new Map<string, SessionHistoryLite>()
+      const historyById = new Map<string, HistorySessionSummary>()
       for (const entry of history) {
         if (!entry?.sessionId) continue
         const existing = historyById.get(entry.sessionId)

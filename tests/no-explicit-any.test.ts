@@ -7,6 +7,9 @@ import { join, relative } from 'node:path'
 // 扫描模式与 issue 的验收命令保持一致：
 //   rg -n ':\s*any\b|\bany\[\]' src electron -g '!**/__tests__/**' -g '!**/*.test.ts'
 // 确实无法避免时按 issue 约定用 `unknown` + 收窄，或 `// type-assertion: <原因>` 留痕。
+// 两个已知边界：本文件不 import 业务模块，`vitest --changed` 的依赖图选不到它，只有全量
+// `npm run test`（以及 CI 的 test:coverage）会跑到；行级正则也盖不住 Record<string, any> /
+// as any 这些形态，要连它们一起清就得换成 AST 检查或 ESLint no-explicit-any。
 const SCAN_ROOTS = ['src', 'electron']
 const SCAN_EXTENSIONS = ['.ts', '.vue']
 const PATTERN = /:\s*any\b|\bany\[\]/

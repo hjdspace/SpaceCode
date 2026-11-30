@@ -16,6 +16,7 @@
 import { defineNamespace } from '@/shared/channelMap'
 import type { DeriveRendererApi, DeriveEventApi } from '@/shared/channelMap'
 import type { EffortLevel } from '@/shared/effort'
+import type { SessionType } from '@/types'
 import type {
   CliDetectionResult,
   CliUpdateCheck,
@@ -193,9 +194,10 @@ export interface EngineAgentInfo {
 }
 
 /**
- * 历史会话列表条目：主进程 SessionLite 叠加 IPC 层补的展示字段后，历史面板与恢复
- * 流程实际读到的那份形状（wire 上还带 sessionType 等归属标签，这里不声明即不消费）。
- * sessionId / projectPath 由主进程保证必填，恢复流程直接把两者传给 getFullSession。
+ * 历史会话列表条目（listProjectSessions / listAllSessions 的 wire 载荷）：主进程
+ * SessionLite 叠加 IPC 层补的展示字段。sessionId / projectPath 由主进程保证必填，
+ * 恢复流程直接把两者传给 getFullSession。
+ * 侧边栏恢复（chatSession store）与历史弹窗共用这一份，不要再各抄一遍。
  */
 export interface HistorySessionSummary {
   sessionId: string
@@ -206,7 +208,15 @@ export interface HistorySessionSummary {
   lastMessageTimestamp?: number
   engineType?: 'claude-code' | 'pi'
   engineSessionId?: string
-  metadata?: { customTitle?: string }
+  /** 主进程按 Super Agent 状态贴的归属标签；普通聊天不带。 */
+  sessionType?: SessionType
+  metadata?: {
+    customTitle?: string
+    timestamps?: {
+      createdAt?: string
+      lastMessageAt?: string
+    }
+  }
   /** 组件模板仍在读的旧字段别名，磁盘条目并不带它们。 */
   id?: string
   lastMessageAt?: number
