@@ -133,7 +133,7 @@ refactor(turn): 拆分 turn god object 为三个深模块
 
 ## 发版流程
 
-项目使用 [github-release skill](./.trae/skills/github-release/SKILL.md) 自动化发版：
+项目使用 [github-release skill](./.agents/skills/github-release/SKILL.md) 自动化发版：
 
 - 默认 patch +1（如 `0.6.6` → `0.6.7`）
 - 主版本与次版本由维护者讨论决定

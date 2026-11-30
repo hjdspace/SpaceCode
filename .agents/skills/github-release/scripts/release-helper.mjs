@@ -1,6 +1,6 @@
 /**
  * GitHub Release 辅助脚本
- * 用法: node .trae/skills/github-release/scripts/release-helper.mjs <command>
+ * 用法: node .agents/skills/github-release/scripts/release-helper.mjs <command>
  *
  * 命令:
  *   analyze    分析从最新 tag 到 HEAD 的提交，按类型分类输出 JSON
