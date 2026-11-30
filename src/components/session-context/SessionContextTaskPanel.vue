@@ -141,7 +141,7 @@
                     <span class="sc-ln old">{{ line.oldNum || '' }}</span>
                     <span class="sc-ln new">{{ line.newNum || '' }}</span>
                     <span class="sc-prefix">{{ line.prefix }}</span>
-                    <span class="sc-code">{{ line.content }}</span>
+                    <span class="sc-code" v-html="line.html"></span>
                   </div>
                 </template>
               </div>
@@ -174,6 +174,7 @@ import { useAppStore } from '@/stores/app'
 import { api } from '@/services/electronAPI'
 import { splitPatch } from '@/services/diffFileBuilder'
 import { useResizablePanel } from '@/composables/useResizablePanel'
+import hljs from 'highlight.js/lib/common'
 
 /** review 的是哪个会话的改动；未传时回退全局当前会话 */
 const props = defineProps<{
@@ -232,6 +233,8 @@ interface DiffLine {
   oldNum?: number
   newNum?: number
   prefix: string
+  /** 语法高亮后的 HTML；纯文本行也存转义结果，模板统一用 v-html 渲染 */
+  html?: string
 }
 
 const diffData = reactive<Record<string, DiffLine[]>>({})
@@ -368,8 +371,58 @@ async function loadFileDiff(path: string) {
   }
 }
 
+/** hljs/common 里 html 走 xml 语法；vue/svelte 同理按标记语言高亮 */
+const HLJS_LANGUAGE_ALIASES: Record<string, string> = { html: 'xml', vue: 'xml', svelte: 'xml' }
+const diffHighlightCache = new Map<string, string>()
+
+function diffLanguage(path: string): string {
+  const language = appStore.getLanguageFromPath(path)
+  const normalized = HLJS_LANGUAGE_ALIASES[language] ?? language
+  return normalized && hljs.getLanguage(normalized) ? normalized : ''
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;')
+}
+
+/** 逐行高亮：diff 的增删行不保证是连续的源码，跨行结构本来就还原不回来 */
+function highlightLineHtml(content: string, language: string): string {
+  const key = `${language}\u0000${content}`
+  const cached = diffHighlightCache.get(key)
+  if (cached !== undefined) return cached
+
+  let html: string
+  if (!language || content.length > 2000) {
+    html = escapeHtml(content)
+  } else {
+    try {
+      html = hljs.highlight(content, { language, ignoreIllegals: true }).value
+    } catch {
+      html = escapeHtml(content)
+    }
+  }
+
+  if (diffHighlightCache.size > 5000) {
+    const oldest = diffHighlightCache.keys().next().value
+    if (oldest !== undefined) diffHighlightCache.delete(oldest)
+  }
+  diffHighlightCache.set(key, html)
+  return html
+}
+
 function setDiff(path: string, source: DiffSource, lines: DiffLine[]) {
   if (lines.length === 0) return
+  const language = diffLanguage(path)
+  for (const line of lines) {
+    line.html = line.type === 'header'
+      ? escapeHtml(line.content)
+      : highlightLineHtml(line.content, language)
+  }
   diffData[path] = lines
   diffSources[path] = source
 }
@@ -475,7 +528,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 <style lang="scss" scoped>
 .sc-right-panel {
   flex-shrink: 0;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   border-left: 1px solid var(--surface-border);
   display: flex;
   flex-direction: column;
@@ -523,9 +576,9 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   border: none;
   background: transparent;
   cursor: pointer;
@@ -548,7 +601,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -679,9 +732,14 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 }
 
 .sc-review-label {
-  font-size: 12px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.sc-review-scope {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 
 .sc-review-stats { display: flex; gap: 5px; }
@@ -693,18 +751,19 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 }
 
 .sc-action-btn {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--surface-border);
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--surface-border-strong);
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-muted);
-  font-size: 11px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
   cursor: pointer;
   font-family: inherit;
   transition: all 150ms ease;
 
-  &:hover { background: var(--bg-hover); color: var(--text-secondary); }
+  &:hover { background: var(--bg-hover); color: var(--text-primary); }
+  &:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 
 .sc-file-list {
@@ -718,7 +777,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   cursor: pointer;
   transition: background 150ms ease;
   border: none;
@@ -727,7 +786,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   width: 100%;
   text-align: left;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
 
   &:hover { background: var(--bg-hover); }
   &.expanded { background: var(--bg-hover); }
@@ -742,7 +801,8 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 
 .sc-file-name {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-sm);
+  font-weight: 500;
   color: var(--text-primary);
   flex-shrink: 0;
 }
@@ -750,7 +810,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 .sc-file-path {
   flex: 1;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -759,11 +819,11 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 
 .sc-file-group-title {
   padding: 8px 12px 4px;
-  font-size: 10px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  background: var(--bg-secondary, transparent);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  background: var(--bg-primary);
   position: sticky;
   top: 0;
   z-index: 1;
@@ -772,8 +832,8 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 .sc-file-tool {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
   padding: 1px 5px;
   border-radius: 3px;
   background: var(--surface-hover);
@@ -781,8 +841,8 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 
 .sc-file-tag {
   flex-shrink: 0;
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
   padding: 1px 5px;
   border-radius: 3px;
   background: var(--surface-hover);
@@ -790,7 +850,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 
 .sc-file-external {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--warning);
   padding: 1px 5px;
   border-radius: 3px;
@@ -805,7 +865,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 
 .sc-diff-note {
   padding: 6px 12px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
   background: var(--surface-hover);
   border-bottom: 1px solid var(--surface-border);
@@ -824,8 +884,8 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   &.rotated { transform: rotate(90deg); }
 }
 
-.sc-stat-add { color: var(--success); font-family: var(--font-mono); font-size: 11px; }
-.sc-stat-del { color: var(--error); font-family: var(--font-mono); font-size: 11px; }
+.sc-stat-add { color: var(--success); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; }
+.sc-stat-del { color: var(--error); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; }
 
 .sc-file-empty {
   display: flex;
@@ -834,13 +894,13 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   gap: 8px;
   padding: 40px 20px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 // Diff block
 .sc-diff-block {
   border-top: 1px solid var(--surface-border);
-  background: var(--bg-primary);
+  background: var(--bg-elevated);
   overflow: hidden;
 }
 
@@ -848,7 +908,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 .sc-diff-error,
 .sc-diff-empty {
   padding: 12px 16px;
-  font-size: 11px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
@@ -856,12 +916,39 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 
 .sc-diff-lines {
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  font-variant-ligatures: none;
+  font-feature-settings: 'liga' 0, 'calt' 0;
+  tab-size: 2;
   /* 纵向由外层 .sc-file-list 负责. 只开横向的话, 横向滚动条占掉的高度会变成
      纵向溢出, 画出一条滑块铺满轨道的幽灵纵向滚动条 —— 所以纵向一并关掉. */
   overflow: auto hidden;
   @include scrollbar-overlay;
+
+  // hljs 输出的是运行时 span，v-html 内容拿不到 scoped 属性，必须 :deep
+  :deep(.hljs-comment),
+  :deep(.hljs-quote) { color: var(--code-comment); font-style: italic; }
+  :deep(.hljs-keyword),
+  :deep(.hljs-selector-tag) { color: var(--code-keyword); }
+  :deep(.hljs-string),
+  :deep(.hljs-regexp) { color: var(--code-string); }
+  :deep(.hljs-number),
+  :deep(.hljs-literal) { color: var(--code-number); }
+  :deep(.hljs-title),
+  :deep(.hljs-section),
+  :deep(.hljs-name),
+  :deep(.hljs-selector-id),
+  :deep(.hljs-selector-class) { color: var(--code-function); }
+  :deep(.hljs-attribute),
+  :deep(.hljs-attr),
+  :deep(.hljs-variable),
+  :deep(.hljs-template-variable),
+  :deep(.hljs-type) { color: var(--code-attr); }
+  :deep(.hljs-built_in) { color: var(--code-builtin); }
+  :deep(.hljs-tag) { color: var(--code-tag); }
+  :deep(.hljs-meta) { color: var(--code-meta); }
+  :deep(.hljs-punctuation) { color: var(--code-punctuation); }
 }
 
 .sc-diff-line {
@@ -870,39 +957,39 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   white-space: pre;
 
   &.add {
-    background: rgba(34, 197, 94, 0.08);
-    .sc-prefix { color: var(--success); }
+    background: var(--gdc-add-bg-color);
+    .sc-prefix { color: var(--gdc-add-text-color); }
   }
   &.remove {
-    background: rgba(239, 68, 68, 0.08);
-    .sc-prefix { color: var(--error); }
+    background: var(--gdc-remove-bg-color);
+    .sc-prefix { color: var(--gdc-remove-text-color); }
   }
   &.header {
-    background: rgba(59, 130, 246, 0.08);
-    color: var(--accent-primary);
-    padding: 4px 8px;
+    background: var(--surface-soft);
+    color: var(--text-secondary);
+    padding: 4px 10px;
     font-weight: 500;
   }
 }
 
 .sc-ln {
-  width: 36px;
+  width: 40px;
   text-align: right;
   padding-right: 8px;
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   user-select: none;
-  opacity: 0.5;
 }
 
 .sc-prefix {
-  width: 14px;
+  width: 16px;
   flex-shrink: 0;
   text-align: center;
 }
 
 .sc-code {
   flex: 1;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 </style>
