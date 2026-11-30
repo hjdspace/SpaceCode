@@ -107,7 +107,6 @@
     "png-to-ico": "^3.0.2",
     "prism-react-renderer": "^2.4.1",
     "qrcode": "^1.5.4",
-    "sass": "^1.104.0",
     "sass-embedded": "^1.104.0",
     "sharp": "^0.34.5",
     "tsx": "^4.23.0",
