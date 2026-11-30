@@ -69,11 +69,20 @@ const props = withDefaults(
     hasEarlier?: boolean
     loadingEarlier?: boolean
     onRevealEarlier?: () => void
+    /**
+     * 窗口化渲染时未挂载消息没有 DOM 锚点，由宿主提供估算偏移量，
+     * 让活动标记与跳转位置仍覆盖整段会话。
+     */
+    virtualOffsets?: ReadonlyMap<string, number> | null
+    /** 窗口化下的跳转：宿主可先把目标滚进渲染窗口并按真实位置校正。 */
+    jumpHandler?: ((messageId: string) => boolean) | null
   }>(),
   {
     hasEarlier: false,
     loadingEarlier: false,
     onRevealEarlier: undefined,
+    virtualOffsets: null,
+    jumpHandler: null,
   },
 )
 
@@ -132,41 +141,39 @@ function setMarkerRef(id: string, el: HTMLButtonElement | null) {
 }
 
 // ── Offset computation ──
-function recomputeOffsets() {
-  const el = props.scrollRef
-  if (!el) {
-    cachedOffsets = []
-    return
-  }
-  const baseTop = el.getBoundingClientRect().top
-  const markerIds = new Set(markers.value.map((m) => m.id))
-  const out: { id: string; offset: number }[] = []
-  el.querySelectorAll<HTMLElement>('[data-minimap-id]').forEach((node) => {
-    const id = node.dataset.minimapId || ''
-    if (!markerIds.has(id)) return
-    out.push({
-      id,
-      offset: node.getBoundingClientRect().top - baseTop + el.scrollTop,
-    })
-  })
-  cachedOffsets = out
-}
-
 function getOffsets(): { id: string; offset: number }[] {
   const el = props.scrollRef
   if (!el) return []
   const baseTop = el.getBoundingClientRect().top
   const markerIds = new Set(markers.value.map((m) => m.id))
   const out: { id: string; offset: number }[] = []
+  const seen = new Set<string>()
   el.querySelectorAll<HTMLElement>('[data-minimap-id]').forEach((node) => {
     const id = node.dataset.minimapId || ''
-    if (!markerIds.has(id)) return
+    if (!markerIds.has(id) || seen.has(id)) return
+    seen.add(id)
     out.push({
       id,
       offset: node.getBoundingClientRect().top - baseTop + el.scrollTop,
     })
   })
+
+  // 窗口化：未挂载的消息没有 DOM 锚点，用宿主给的估算偏移量补齐；
+  // 已挂载的仍以真实 DOM 为准，避免估算误差影响当前位置。
+  const virtual = props.virtualOffsets
+  if (virtual) {
+    for (const [id, offset] of virtual) {
+      if (!markerIds.has(id) || seen.has(id)) continue
+      seen.add(id)
+      out.push({ id, offset })
+    }
+  }
+  out.sort((a, b) => a.offset - b.offset)
   return out
+}
+
+function recomputeOffsets() {
+  cachedOffsets = getOffsets()
 }
 
 // ── Magnify center measurement (read-only pass, no style writes) ──
@@ -224,6 +231,7 @@ function updateOverflow() {
 
 // ── Jump to a marker ──
 function jumpTo(id: string) {
+  if (props.jumpHandler?.(id)) return
   const el = props.scrollRef
   if (!el) return
   const target = getOffsets().find((entry) => entry.id === id)
@@ -319,6 +327,33 @@ watch(markerIdentity, () => {
     recomputeOffsets()
     updateOverflow()
     measureMagnifyCenters()
+    updateActive()
+  })
+})
+
+// 窗口化偏移量会随实测高度变化，重算后刷新活动标记。
+// 流式输出会让偏移表频繁重建，先做一次纯数值比较，避免每个 delta 都触发 DOM 查询。
+let lastVirtualOffsets: ReadonlyMap<string, number> | null = props.virtualOffsets ?? null
+
+function sameVirtualOffsets(
+  a: ReadonlyMap<string, number> | null,
+  b: ReadonlyMap<string, number> | null | undefined,
+): boolean {
+  const right = b ?? null
+  if (a === right) return true
+  if (!a || !right) return !a && !right
+  if (a.size !== right.size) return false
+  for (const [id, offset] of a) {
+    if (right.get(id) !== offset) return false
+  }
+  return true
+}
+
+watch(() => props.virtualOffsets, (next) => {
+  if (sameVirtualOffsets(lastVirtualOffsets, next)) return
+  lastVirtualOffsets = next ?? null
+  nextTick(() => {
+    recomputeOffsets()
     updateActive()
   })
 })

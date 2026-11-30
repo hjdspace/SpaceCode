@@ -3,6 +3,8 @@
     <ConversationMinimap
       :scroll-ref="listRef"
       :messages="props.messages"
+      :virtual-offsets="minimapOffsets"
+      :jump-handler="scrollToMessageId"
     />
     <div class="message-list" ref="listRef" :class="{ 'has-messages': props.messages.length > 0 || props.loading || !!props.heldMessage }">
       <div class="messages-container" :class="{ im: props.presentation === 'im' }">
@@ -12,7 +14,22 @@
           <span>{{ t('chat.startConversationDesc') }}</span>
         </div>
 
-        <template v-for="item in displayItems" :key="item.key">
+        <!-- 长会话窗口化：历史区用占位块撑起滚动高度，只挂载视口附近的项 -->
+        <div
+          v-if="topSpacerHeight > 0"
+          class="window-spacer"
+          :style="{ height: `${topSpacerHeight}px` }"
+          aria-hidden="true"
+        />
+
+        <div
+          v-for="item in renderedItems"
+          :key="item.key"
+          :data-window-key="item.key"
+          ref="itemElRefs"
+          class="window-item"
+          :class="{ 'is-windowed': windowEnabled }"
+        >
           <!-- 用户消息：始终用 MessageItem（bubble 渲染） -->
           <div v-if="item.type === 'user-group'" :data-minimap-id="item.group!.messages[0].id" class="minimap-anchor">
             <MessageItem
@@ -68,7 +85,14 @@
             v-else-if="item.type === 'artifact-card' && presentation !== 'im'"
             :artifacts="item.artifacts!"
           />
-        </template>
+        </div>
+
+        <div
+          v-if="bottomSpacerHeight > 0"
+          class="window-spacer"
+          :style="{ height: `${bottomSpacerHeight}px` }"
+          aria-hidden="true"
+        />
 
         <!-- 没有任何 assistant 分组时（会话刚起就弹确认框），对话框没有时间线可挂 -->
         <div v-if="ungroupedDialogs.length" class="session-dialog-list">
@@ -148,6 +172,11 @@ import {
   type RewindTurnTarget,
   type TurnGroupAnchor,
 } from '@/utils/turnCheckpointUtils'
+import {
+  buildOffsets,
+  computeWindowRange,
+  findItemIndexAtOffset,
+} from '@/utils/messageWindow'
 
 const { t } = useI18n()
 const sessionStore = useChatSessionStore()
@@ -461,9 +490,289 @@ watch(
   { immediate: true }
 )
 
-// ========== 优化2: 滚动位置记忆与恢复 ==========
+// ========== 优化2: 长会话窗口化渲染 ==========
+// 只窗口化历史区：最后一条用户消息之后（当前回合 / 流式输出）始终全量渲染，
+// 流式贴底跟随与工具卡片交互不受影响。高度采用「按内容估算 + ResizeObserver
+// 实测校正」，实测变化时用视口顶部项做锚点补偿 scrollTop，避免历史区跳动。
+// 无 ResizeObserver 的环境（jsdom / SSR）或短会话自动退化为全量渲染。
+const VIRTUALIZE_MIN_ITEMS = 50
+const WINDOW_OVERSCAN_PX = 800
+const FALLBACK_VIEWPORT_HEIGHT = 720
+
+const canMeasureLayout = typeof ResizeObserver !== 'undefined'
+const viewportHeight = ref(0)
+// 初始视为在底部：长会话首帧直接渲染尾部，避免先渲染顶部再跳到底
+const scrollTopPos = ref(Number.MAX_SAFE_INTEGER)
+const pinnedIndex = ref<number | null>(null)
+const measuredItemHeights = new Map<string, number>()
+const measurementTick = ref(0)
+const itemElRefs = ref<HTMLElement[]>([])
+const itemElements = new Map<string, HTMLElement>()
+let itemResizeObserver: ResizeObserver | null = null
+let viewportResizeObserver: ResizeObserver | null = null
+let measureRaf = 0
+let scrollTrackRaf = 0
+const pendingMeasureKeys = new Set<string>()
+
+const windowEnabled = computed(
+  () => canMeasureLayout && displayItems.value.length > VIRTUALIZE_MIN_ITEMS,
+)
+
+function estimateItemHeight(item: DisplayItem): number {
+  if (item.type === 'user-group') {
+    const content = item.group?.messages[0]?.content ?? ''
+    return 72 + Math.min(240, Math.ceil(content.length / 48) * 22)
+  }
+  if (item.type === 'assistant-group') {
+    let height = 96
+    for (const message of item.group?.messages ?? []) {
+      height += Math.ceil((message.content?.length ?? 0) / 48) * 22
+      height += (message.reasoning?.content?.length ?? 0) > 0 ? 40 : 0
+      height += (message.toolCalls?.length ?? 0) * 64
+      height += (message.timelineEvents?.length ?? 0) * 48
+    }
+    return Math.min(height, 4000)
+  }
+  return item.type === 'artifact-card' ? 180 : 140
+}
+
+const itemOffsets = computed(() => {
+  void measurementTick.value
+  return buildOffsets(
+    displayItems.value.map(item => measuredItemHeights.get(item.key) ?? estimateItemHeight(item)),
+  )
+})
+
+// 尾部起点：最后一条用户消息（含本轮 turn/产物卡片）；没有用户消息时兜底最后 8 项
+const tailStartIndex = computed(() => {
+  const items = displayItems.value
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i].type === 'user-group') return i
+  }
+  return Math.max(0, items.length - 8)
+})
+
+const windowRange = computed(() => {
+  if (!windowEnabled.value) {
+    return { start: 0, end: displayItems.value.length, topPadding: 0, bottomPadding: 0 }
+  }
+  return computeWindowRange({
+    offsets: itemOffsets.value,
+    tailStart: tailStartIndex.value,
+    scrollTop: scrollTopPos.value,
+    viewportHeight: viewportHeight.value || FALLBACK_VIEWPORT_HEIGHT,
+    overscan: WINDOW_OVERSCAN_PX,
+    pinnedIndex: pinnedIndex.value,
+  })
+})
+
+const renderedItems = computed(() => {
+  const items = displayItems.value
+  if (!windowEnabled.value) return items
+  const { start, end } = windowRange.value
+  const tailStart = tailStartIndex.value
+  // end 恒 <= tailStart，窗口与常驻尾部不会重叠
+  const visible = items.slice(start, end)
+  visible.push(...items.slice(tailStart))
+  return visible
+})
+
+const topSpacerHeight = computed(() => (windowEnabled.value ? windowRange.value.topPadding : 0))
+const bottomSpacerHeight = computed(() => (windowEnabled.value ? windowRange.value.bottomPadding : 0))
+
+const minimapOffsets = computed<Map<string, number> | undefined>(() => {
+  if (!windowEnabled.value) return undefined
+  const offsets = itemOffsets.value
+  const map = new Map<string, number>()
+  displayItems.value.forEach((item, index) => {
+    const id = item.group?.messages[0]?.id
+    if (id) map.set(id, offsets[index] ?? 0)
+  })
+  return map
+})
+
+function handleItemResize(entries: ResizeObserverEntry[]) {
+  if (!windowEnabled.value) return
+  for (const entry of entries) {
+    const key = (entry.target as HTMLElement).dataset?.windowKey
+    if (key) pendingMeasureKeys.add(key)
+  }
+  scheduleMeasureFlush()
+}
+
+function scheduleMeasureFlush() {
+  if (measureRaf) return
+  measureRaf = requestAnimationFrame(() => {
+    measureRaf = 0
+    flushMeasurements()
+  })
+}
+
+function measureItemEl(el: HTMLElement): number {
+  return Math.ceil(el.getBoundingClientRect().height)
+}
+
+function flushMeasurements() {
+  if (!windowEnabled.value) {
+    pendingMeasureKeys.clear()
+    return
+  }
+  if (pendingMeasureKeys.size === 0) return
+
+  // 先按「视口顶部所在项」记录锚点，测量后把 scrollTop 补偿同样的偏移量
+  const beforeOffsets = itemOffsets.value
+  const anchorIndex = findItemIndexAtOffset(
+    beforeOffsets,
+    scrollTopPos.value,
+    displayItems.value.length,
+  )
+  const beforeAnchorOffset = anchorIndex >= 0 ? beforeOffsets[anchorIndex] : 0
+
+  let changed = false
+  for (const key of pendingMeasureKeys) {
+    const el = itemElements.get(key)
+    if (!el) continue
+    const height = measureItemEl(el)
+    if (height > 0 && measuredItemHeights.get(key) !== height) {
+      measuredItemHeights.set(key, height)
+      changed = true
+    }
+  }
+  pendingMeasureKeys.clear()
+  if (!changed) return
+
+  measurementTick.value += 1
+  void nextTick(() => {
+    if (!listRef.value) return
+    if (shouldAutoScrollRef.value) {
+      scrollToBottom()
+      return
+    }
+    if (anchorIndex < 0) return
+    const delta = (itemOffsets.value[anchorIndex] ?? 0) - beforeAnchorOffset
+    if (Math.abs(delta) >= 1) {
+      listRef.value.scrollTop += delta
+      scrollTopPos.value = listRef.value.scrollTop
+    }
+  })
+}
+
+function syncObservedItems() {
+  const next = new Map<string, HTMLElement>()
+  for (const raw of itemElRefs.value) {
+    const el = raw as HTMLElement | null
+    const key = el?.dataset?.windowKey
+    if (el && key) next.set(key, el)
+  }
+  for (const [key, el] of itemElements) {
+    if (next.get(key) !== el) itemResizeObserver?.unobserve(el)
+  }
+  for (const [key, el] of next) {
+    if (itemElements.get(key) !== el) itemResizeObserver?.observe(el)
+  }
+  itemElements.clear()
+  for (const [key, el] of next) itemElements.set(key, el)
+  scheduleMeasureAll()
+}
+
+function scheduleMeasureAll() {
+  if (!windowEnabled.value) {
+    pendingMeasureKeys.clear()
+    return
+  }
+  for (const key of itemElements.keys()) pendingMeasureKeys.add(key)
+  scheduleMeasureFlush()
+}
+
+function trackScrollPosition() {
+  if (!windowEnabled.value || scrollTrackRaf) return
+  scrollTrackRaf = requestAnimationFrame(() => {
+    scrollTrackRaf = 0
+    if (listRef.value) scrollTopPos.value = listRef.value.scrollTop
+  })
+}
+
+/**
+ * 窗口化下跳转到指定消息：先把目标拉进渲染窗口并滚到估算位置，
+ * 下一帧再按真实 DOM 位置校正。非窗口化场景返回 false，交给 minimap 原有平滑滚动。
+ */
+function scrollToMessageId(messageId: string): boolean {
+  const el = listRef.value
+  if (!el || !windowEnabled.value) return false
+  // minimap 的 assistant marker 可能是组内首条有内容的消息，按整组匹配
+  const index = displayItems.value.findIndex(item =>
+    item.group?.messages.some(message => message.id === messageId),
+  )
+  if (index < 0) return false
+  const anchorId = displayItems.value[index].group?.messages[0]?.id ?? messageId
+
+  // 主动跳往历史 = 关闭自动跟随，避免紧随的流式 delta 把视口拉回底部
+  shouldAutoScrollRef.value = false
+  pinnedIndex.value = index
+  el.scrollTop = Math.max(0, itemOffsets.value[index] ?? 0)
+  scrollTopPos.value = el.scrollTop
+  void nextTick(() => {
+    const target = Array.from(el.querySelectorAll<HTMLElement>('[data-minimap-id]'))
+      .find(node => node.dataset.minimapId === anchorId || node.dataset.minimapId === messageId)
+    if (target) {
+      const containerTop = el.getBoundingClientRect().top
+      const top = target.getBoundingClientRect().top - containerTop + el.scrollTop
+      el.scrollTop = Math.max(0, top - 24)
+      scrollTopPos.value = el.scrollTop
+    }
+    pinnedIndex.value = null
+  })
+  return true
+}
+
+function findScrollAnchor(element: HTMLElement): { key: string | null; inset: number } {
+  if (!windowEnabled.value) return { key: null, inset: 0 }
+  const containerTop = element.getBoundingClientRect().top
+  for (const item of renderedItems.value) {
+    const node = itemElements.get(item.key)
+    if (!node || !node.isConnected) continue
+    const rect = node.getBoundingClientRect()
+    const top = rect.top - containerTop + element.scrollTop
+    if (top + rect.height > element.scrollTop + 1) {
+      return { key: item.key, inset: top - element.scrollTop }
+    }
+  }
+  return { key: null, inset: 0 }
+}
+
+function offsetForItemKey(key: string): number | null {
+  const index = displayItems.value.findIndex(item => item.key === key)
+  return index >= 0 ? (itemOffsets.value[index] ?? null) : null
+}
+
+// 显示项集合变化时清理已不存在的实测高度，避免切会话后无限增长
+watch(
+  () => displayItems.value.map(item => item.key).join('|'),
+  () => {
+    if (measuredItemHeights.size <= displayItems.value.length * 2) return
+    const alive = new Set(displayItems.value.map(item => item.key))
+    for (const key of measuredItemHeights.keys()) {
+      if (!alive.has(key)) measuredItemHeights.delete(key)
+    }
+  },
+)
+
+// 渲染窗口变化时同步 ResizeObserver 的观察目标
+watch(
+  () => renderedItems.value.map(item => item.key).join('|'),
+  () => syncObservedItems(),
+  { flush: 'post' },
+)
+
+// ========== 优化3: 滚动位置记忆与恢复 ==========
 const MAX_SCROLL_SNAPSHOTS = 10
-const sessionScrollSnapshots = new Map<string, { scrollTop: number; wasAtBottom: boolean }>()
+interface SessionScrollSnapshot {
+  scrollTop: number
+  wasAtBottom: boolean
+  anchorKey: string | null
+  anchorInset: number
+}
+const sessionScrollSnapshots = new Map<string, SessionScrollSnapshot>()
 
 function rememberSessionScroll(sessionId: string, element: HTMLElement) {
   // LRU策略：超过10个时删除最旧的
@@ -472,9 +781,12 @@ function rememberSessionScroll(sessionId: string, element: HTMLElement) {
     if (oldestSessionId) sessionScrollSnapshots.delete(oldestSessionId)
   }
 
+  const anchor = findScrollAnchor(element)
   sessionScrollSnapshots.set(sessionId, {
     scrollTop: element.scrollTop,
     wasAtBottom: isNearScrollBottom(element),
+    anchorKey: anchor.key,
+    anchorInset: anchor.inset,
   })
 }
 
@@ -482,13 +794,18 @@ function restoreSessionScroll(sessionId: string, element: HTMLElement) {
   const snapshot = sessionScrollSnapshots.get(sessionId)
 
   if (snapshot && !snapshot.wasAtBottom) {
-    // 恢复之前的滚动位置（用户在阅读历史）
-    element.scrollTop = snapshot.scrollTop
+    // 优先按「视口顶部项 + 项内偏移」恢复，窗口化后 scrollTop 坐标系会随实测高度变化
+    const anchorOffset = snapshot.anchorKey ? offsetForItemKey(snapshot.anchorKey) : null
+    element.scrollTop = anchorOffset != null
+      ? Math.max(0, anchorOffset - snapshot.anchorInset)
+      : snapshot.scrollTop
   } else {
     // 新会话或之前在底部 → 自动滚到底部
     element.scrollTop = element.scrollHeight
   }
+  scrollTopPos.value = element.scrollTop
 }
+
 
 // ========== 优化3: 智能自动滚动控制 ==========
 const listRef = ref<HTMLElement | null>(null)
@@ -520,6 +837,7 @@ function scrollToBottom(behavior: 'auto' | 'smooth' = 'auto') {
       top: listRef.value.scrollHeight,
       behavior,
     })
+    scrollTopPos.value = listRef.value.scrollTop
     // 在下一帧清除标志，避免 scroll 事件误判
     requestAnimationFrame(() => {
       isProgrammaticScrollingRef.value = false
@@ -529,6 +847,7 @@ function scrollToBottom(behavior: 'auto' | 'smooth' = 'auto') {
 
 // 用户滚动事件处理
 function handleScroll() {
+  trackScrollPosition()
   if (isProgrammaticScrollingRef.value || !listRef.value) return
 
   const isAtBottom = isNearScrollBottom(listRef.value)
@@ -554,6 +873,7 @@ function scrollToLatest() {
   shouldAutoScrollRef.value = true
   isProgrammaticScrollingRef.value = true
   el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  scrollTopPos.value = el.scrollTop
 
   let timer: ReturnType<typeof setTimeout> | null = null
   const finish = () => {
@@ -562,7 +882,16 @@ function scrollToLatest() {
     timer = null
     scrollSettleCleanup = null
     isProgrammaticScrollingRef.value = false
+    const wasFollowing = shouldAutoScrollRef.value
     shouldAutoScrollRef.value = isNearScrollBottom(el)
+    scrollTopPos.value = el.scrollTop
+    // 平滑滚动期间历史项被实测/挂载会改变总高度，旧目标已过期：
+    // 仍在跟随就补贴到新的底部，否则按实际位置记住快照。
+    if (wasFollowing && !shouldAutoScrollRef.value) {
+      shouldAutoScrollRef.value = true
+      scrollToBottom()
+      return
+    }
     const sessionId = sessionStore.currentSessionId
     if (sessionId) rememberSessionScroll(sessionId, el)
   }
@@ -735,6 +1064,22 @@ onMounted(async () => {
     unregisterSelectionHost = registerSelectionHost(listRef.value, { context: 'chat' })
   }
 
+  // 窗口化：测量视口高度并观察已渲染项；无 ResizeObserver 时保持全量渲染
+  if (canMeasureLayout && listRef.value) {
+    viewportHeight.value = listRef.value.clientHeight
+    itemResizeObserver = new ResizeObserver(handleItemResize)
+    viewportResizeObserver = new ResizeObserver(() => {
+      if (!listRef.value) return
+      const nextHeight = listRef.value.clientHeight
+      if (nextHeight > 0 && nextHeight !== viewportHeight.value) {
+        viewportHeight.value = nextHeight
+        scheduleMeasureAll()
+      }
+    })
+    viewportResizeObserver.observe(listRef.value)
+    syncObservedItems()
+  }
+
   if (props.messages.length > 0) {
     scrollToBottom()
   }
@@ -759,6 +1104,15 @@ onUnmounted(() => {
   if (_turnCheckpointsTimeout) {
     clearTimeout(_turnCheckpointsTimeout)
   }
+
+  if (scrollTrackRaf) cancelAnimationFrame(scrollTrackRaf)
+  if (measureRaf) cancelAnimationFrame(measureRaf)
+  itemResizeObserver?.disconnect()
+  viewportResizeObserver?.disconnect()
+  itemResizeObserver = null
+  viewportResizeObserver = null
+  itemElements.clear()
+  pendingMeasureKeys.clear()
 })
 </script>
 
@@ -793,6 +1147,28 @@ onUnmounted(() => {
 
   > * {
     flex-shrink: 0;
+  }
+}
+
+/*
+ * 窗口化占位块：撑起未挂载历史项的高度。窗口项建立 BFC，让子项 margin
+ * 计入实测高度，占位总高才与真实布局一致；未启用窗口化时用 display: contents
+ * 保持原有 DOM 布局（包裹层不参与 flex 排版）。
+ */
+.window-spacer,
+.window-item {
+  flex-shrink: 0;
+}
+
+.window-item {
+  display: contents;
+
+  > * {
+    flex-shrink: 0;
+  }
+
+  &.is-windowed {
+    display: flow-root;
   }
 }
 
