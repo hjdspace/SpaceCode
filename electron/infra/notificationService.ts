@@ -9,10 +9,19 @@
 // 直接弹出一个置顶的无边框提醒窗口（showNotificationPopup），应用在后台
 // 也能在桌面右下角看到提醒，点击弹窗聚焦（并还原）主窗口。
 
+// Windows 点击链路：Electron 通知的进程内 click 事件在本机从未送达过（实测
+// ~/.claude/debug 日志：84 次弹出、0 次 click 回调），Windows 点击 toast 的
+// 实际行为是按 AUMID 快捷方式拉起新实例。因此 Windows 的 toast 改用协议激活
+// （activationType="protocol" launch="spacecode://notify?sessionId=..."）：
+// 点击时系统经 spacecode:// 协议拉起新实例，url 出现在新实例 argv 里，由
+// main.ts 的 second-instance 处理器解析出 sessionId 转发回渲染层切会话，
+// 不再依赖 click 事件。macOS/Linux 的 click 事件路径保持原样。
+
 import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, Notification, screen } from 'electron'
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
-import { join } from 'path'
+import { join, resolve } from 'path'
+import { pathToFileURL } from 'url'
 import { info, warn } from './logger'
 
 export interface SystemNotificationOptions {
@@ -180,6 +189,85 @@ function bringToFront(win: BrowserWindow): void {
   if (isWindows) win.setAlwaysOnTop(false)
 }
 
+// ── Windows toast 协议激活 ──────────────────────────────────────────
+
+const NOTIFICATION_PROTOCOL = 'spacecode'
+const NOTIFICATION_URL_PREFIX = `${NOTIFICATION_PROTOCOL}://`
+
+/** toast 点击时经协议拉起的回传 URL：spacecode://notify?sessionId=<encoded> */
+function buildNotificationLaunchUrl(sessionId?: string): string {
+  return sessionId
+    ? `${NOTIFICATION_URL_PREFIX}notify?sessionId=${encodeURIComponent(sessionId)}`
+    : `${NOTIFICATION_URL_PREFIX}notify`
+}
+
+function escapeXmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+/**
+ * 构造 Windows toast 的 XML（activationType="protocol"）。
+ * 点击 toast 不再走 Electron 通知的进程内 click 事件，而是让系统按协议拉起新实例，
+ * launch URL 会出现在新实例的 argv 里（从通知中心点历史通知同样有效）。
+ */
+export function buildNotificationToastXml(options: {
+  title: string
+  message: string
+  sessionId?: string
+  /** toast 左侧应用图标的本地路径（file:// URI 内嵌），缺省则用系统默认图标 */
+  iconPath?: string
+}): string {
+  const icon = options.iconPath
+    ? `<image placement="appLogoOverride" src="${escapeXmlText(pathToFileURL(options.iconPath).href)}"/>`
+    : ''
+  return (
+    `<toast activationType="protocol" launch="${escapeXmlText(buildNotificationLaunchUrl(options.sessionId))}">` +
+    `<visual><binding template="ToastGeneric">` +
+    `<text>${escapeXmlText(options.title)}</text>` +
+    `<text>${escapeXmlText(options.message)}</text>` +
+    icon +
+    `</binding></visual></toast>`
+  )
+}
+
+/**
+ * 从 second-instance 的 argv 里解析协议激活带回的 sessionId。
+ * 无 spacecode:// 参数或 sessionId 为空时返回 null。
+ */
+export function parseNotificationLaunchArgv(argv: readonly string[]): string | null {
+  const url = argv.find(arg => typeof arg === 'string' && arg.startsWith(NOTIFICATION_URL_PREFIX))
+  if (!url) return null
+  try {
+    const sessionId = new URL(url).searchParams.get('sessionId')
+    return sessionId ? sessionId : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 注册 spacecode:// 协议（仅 Windows 调用）。
+ * 打包版注册到自身可执行文件；dev 版显式带上应用根目录 —— 否则注册表里
+ * 只落一个裸 electron.exe，协议激活拉起的是空白 Electron 而非 dev 实例。
+ */
+export function registerNotificationProtocol(): void {
+  try {
+    if (app.isPackaged) {
+      app.setAsDefaultProtocolClient(NOTIFICATION_PROTOCOL)
+    } else {
+      app.setAsDefaultProtocolClient(NOTIFICATION_PROTOCOL, process.execPath, [resolve(app.getAppPath())])
+    }
+    info('Notification', `Protocol registered | scheme=${NOTIFICATION_PROTOCOL} | packaged=${app.isPackaged}`)
+  } catch (err) {
+    warn('Notification', 'Failed to register notification protocol', { error: String(err) })
+  }
+}
+
 /**
  * 弹出系统通知。支持 Windows（右下角 toast）与 Linux（libnotify）。
  * @returns 是否成功弹出
@@ -201,11 +289,22 @@ export function showSystemNotification(options: SystemNotificationOptions): bool
     // 任务栏组图标随即回退到进程 exe 图标（不是只影响下次启动，同一存活窗口当场就翻）。dev 态靠
     // scripts/patch-dev-electron-icon.cjs 把应用图标做进 exe 来兜住这条回退链，完整机制见
     // electron/main.ts 的 setAppUserModelId 注释。
-    const notification = new Notification({
-      title: options.title,
-      body: options.message,
-      ...(iconPath ? { icon: nativeImage.createFromPath(iconPath) } : {}),
-    })
+    // Windows 用协议激活的 toastXml 点击链路（见文件头注释与 buildNotificationToastXml）；
+    // 其余平台走 Electron 默认通知模板 + 进程内 click 事件。
+    const notification = process.platform === 'win32'
+      ? new Notification({
+          toastXml: buildNotificationToastXml({
+            title: options.title,
+            message: options.message,
+            ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+            ...(iconPath ? { iconPath } : {}),
+          }),
+        })
+      : new Notification({
+          title: options.title,
+          body: options.message,
+          ...(iconPath ? { icon: nativeImage.createFromPath(iconPath) } : {}),
+        })
 
     const target = options.window && !options.window.isDestroyed() ? options.window : null
 

@@ -153,25 +153,30 @@ describe('notificationService', () => {
   })
 
   describe('showSystemNotification', () => {
-    it('creates a notification with title/body and app icon', () => {
+    it('creates a protocol-activation toast on Windows', () => {
       const originalPlatform = process.platform
       Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
-      const ok = showSystemNotification({ title: 'T', message: 'M' })
+      const ok = showSystemNotification({ title: 'T', message: 'M', sessionId: 'sess-1' })
 
       try {
         expect(ok).toBe(true)
         expect(electronMock.Notification).toHaveBeenCalledTimes(1)
         const inst = electronMock.notificationInstances[0]
-        expect(inst.opts.title).toBe('T')
-        expect(inst.opts.body).toBe('M')
-        expect(inst.opts.icon).toBeDefined()
+        // Windows 走 toastXml 协议激活：title/body/icon 不再单独传
+        expect(inst.opts.toastXml).toContain('activationType="protocol"')
+        expect(inst.opts.toastXml).toContain('launch="spacecode://notify?sessionId=sess-1"')
+        expect(inst.opts.toastXml).toContain('<text>T</text>')
+        expect(inst.opts.toastXml).toContain('<text>M</text>')
+        expect(inst.opts.toastXml).toContain('template="ToastGeneric"')
+        expect(inst.opts.title).toBeUndefined()
+        expect(inst.opts.body).toBeUndefined()
         expect(inst.show).toHaveBeenCalledTimes(1)
       } finally {
         Object.defineProperty(process, 'platform', { configurable: true, value: originalPlatform })
       }
     })
 
-    it('omits icon when no valid icon file resolves', () => {
+    it('omits the icon image when no valid icon file resolves', () => {
       const originalPlatform = process.platform
       Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
       electronMock.nativeImage.createFromPath.mockImplementation(() => ({ isEmpty: () => true }))
@@ -180,7 +185,7 @@ describe('notificationService', () => {
         showSystemNotification({ title: 'T', message: 'M' })
 
         const opts = electronMock.notificationInstances[0].opts
-        expect(opts.icon).toBeUndefined()
+        expect(opts.toastXml).not.toContain('<image')
       } finally {
         Object.defineProperty(process, 'platform', { configurable: true, value: originalPlatform })
       }
@@ -367,8 +372,9 @@ describe('notificationService', () => {
 
       handler({}, { title: 'Hello', message: 'World' })
       expect(electronMock.Notification).toHaveBeenCalledTimes(1)
-      expect(electronMock.notificationInstances[0].opts.title).toBe('Hello')
-      expect(electronMock.notificationInstances[0].opts.body).toBe('World')
+      // beforeEach 固定平台为 win32：通知经 toastXml 构造，标题正文在 XML 文本节点里
+      expect(electronMock.notificationInstances[0].opts.toastXml).toContain('<text>Hello</text>')
+      expect(electronMock.notificationInstances[0].opts.toastXml).toContain('<text>World</text>')
     })
 
     it('ignores malformed payloads', () => {

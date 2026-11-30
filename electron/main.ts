@@ -12,7 +12,7 @@
  */
 import { app, globalShortcut, BrowserWindow, ipcMain, session } from 'electron'
 import { resolve } from 'path'
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { config } from 'dotenv'
 import { TerminalManager } from './infra/terminalManager'
 import { claudeCodeNamespace } from '@/shared/channels/claudeCode'
@@ -36,7 +36,7 @@ import { checkCliUpdate, getCliUpdateState, invalidateCliUpdateState } from './e
 import { initAutoUpdater, registerAutoUpdaterIPC, destroyAutoUpdater, installUpdateOnQuit } from './infra/autoUpdaterService'
 import { registerPromptOptimizerIPC } from './skills/promptOptimizerIPC'
 import { registerDesignIPCHandlers } from './design/designService'
-import { registerNotificationIPCHandlers } from './infra/notificationService'
+import { parseNotificationLaunchArgv, registerNotificationIPCHandlers, registerNotificationProtocol } from './infra/notificationService'
 import {
   initLogger, info, warn, error, debug, isDebugMode,
 } from './infra/logger'
@@ -148,6 +148,18 @@ earlyLog('Process started')
 
 const isDev = process.env.NODE_ENV !== 'production' && !app.isPackaged
 
+// Dev 使用独立 profile：与安装版共用 userData 时，下面的单实例锁会让后启动的 dev
+// 直接退出（锁按 userData 区分）；强行绕过又会回到两进程同写一份 localStorage
+// LevelDB 的问题。必须在 requestSingleInstanceLock() 与 app ready 之前切换。
+if (isDev) {
+  const devUserData = resolve(`${app.getPath('userData')}-dev`)
+  mkdirSync(devUserData, { recursive: true })
+  app.setPath('userData', devUserData)
+  // cookies / cache / localStorage 挂在 sessionData 下，默认值在 ready 时固化
+  app.setPath('sessionData', devUserData)
+  earlyLog(`Dev userData | ${devUserData}`)
+}
+
 // ============================================================
 // Single Instance Guard
 // ============================================================
@@ -166,13 +178,22 @@ if (!acquiredSingleInstance) {
   earlyLog('Another instance owns this userData | exiting in favour of it')
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     const existing = getMainWindow()
     if (existing) {
       if (existing.isMinimized()) existing.restore()
       if (!existing.isVisible()) existing.show()
       existing.focus()
       info('App', `Second launch focused existing window | pid=${process.pid}`)
+      // Windows toast 的协议激活：点击 toast 时系统按 spacecode:// 协议拉起新实例，
+      // URL 落在新实例 argv 里。这里解析出 sessionId 转发给渲染层切换到对应会话 ——
+      // 不依赖 Electron 通知的进程内 click 事件（该事件在本机从未送达，见
+      // notificationService.ts 文件头注释）。
+      const sessionId = parseNotificationLaunchArgv(argv)
+      if (sessionId) {
+        existing.webContents.send('app:notificationClicked', { sessionId })
+        info('Notification', `Toast activation routed | sessionId=${sessionId.slice(0, 8)}`)
+      }
       return
     }
     // 首个实例还在启动中 —— 它自己马上会建窗口，这里再建就是两个窗口。
@@ -208,6 +229,10 @@ setupLinuxPlatform().forEach(note => earlyLog(`Platform | ${note}`))
 // Windows: set AppUserModelId (see original comment in git history for details)
 if (process.platform === 'win32') {
   app.setAppUserModelId(app.isPackaged ? 'com.spacecode.desktop' : 'com.spacecode.desktop.dev')
+  // 注册 spacecode:// 协议：Windows toast 点击走协议激活（见 notificationService.ts
+  // 的 buildNotificationToastXml），系统据此带 URL 拉起新实例，sessionId 经
+  // second-instance 转发回渲染层切会话。
+  registerNotificationProtocol()
 }
 
 app.commandLine.appendSwitch('no-sandbox')
