@@ -50,39 +50,24 @@
 
     <div class="input-wrapper" :class="{ 'has-content': hasContent, 'is-sending': isSending, 'is-optimizing': isOptimizing, 'is-voice-active': voiceActive }">
       <!-- 输入框上方悬浮行：任务/改动胶囊 + 回到最新消息按钮 -->
-      <div v-if="(!compact || showStatusBar) || showScrollToLatest" class="composer-float-row">
-        <!-- 悬浮任务/改动状态栏 -->
-        <ComposerStatusBar
-          v-if="!compact || showStatusBar"
-          :session-id="sessionId"
-          :open-task-panel="!compact"
-        />
-        <button
-          v-if="showScrollToLatest"
-          type="button"
-          class="scroll-to-latest-btn"
-          :title="t('chat.scrollToBottom')"
-          :aria-label="t('chat.scrollToBottom')"
-          @click="emit('scroll-to-latest')"
-          @mousedown.middle.prevent="emit('scroll-to-latest')"
-        >
-          <ArrowDown :size="16" />
-        </button>
-      </div>
+      <ComposerFloatRow
+        v-if="(!compact || showStatusBar) || showScrollToLatest"
+        :session-id="sessionId"
+        :status-bar-visible="!compact || !!showStatusBar"
+        :scroll-to-latest-visible="!!showScrollToLatest"
+        :open-task-panel="!compact"
+        @scroll-to-latest="emit('scroll-to-latest')"
+      />
 
       <!-- 引用文本附件条（选中文本浮条"添加到对话"） -->
       <QuoteAttachmentsBar :quotes="attachedQuotes" @remove="removeQuoteAttachment" />
 
       <!-- 上传/粘贴的文件附件：卡片位于输入框内、正文上方 -->
-      <div v-if="attachmentCards.length" class="composer-file-attachments">
-        <FileAttachmentCard
-          v-for="file in attachmentCards"
-          :key="file.path"
-          :file="file"
-          removable
-          @remove="removeAttachment(file.path)"
-        />
-      </div>
+      <ComposerFileAttachments
+        v-if="attachmentCards.length"
+        :files="attachmentCards"
+        @remove="removeAttachment"
+      />
 
       <!-- 文本输入区域 — contenteditable 支持内联 chip -->
       <div class="textarea-wrapper" :class="{ 'has-optimize-btn': showActions }" @click="focusEditor">
@@ -227,33 +212,13 @@
         <!-- 右侧按钮组：语音输入 + 发送/停止 -->
         <div class="toolbar-right">
           <!-- 语音输入：录音中显示电平波形与停止方块 -->
-          <template v-if="voiceSupported">
-            <VoiceWaveform v-if="voiceActive" :level="voiceLevel" class="voice-waveform-slot" />
-            <button
-              type="button"
-              class="toolbar-btn voice-btn"
-              :class="{ 'is-recording': voiceActive }"
-              :title="voiceActive ? t('chatInput.voiceStop') : t('chatInput.voiceStart')"
-              :aria-label="voiceActive ? t('chatInput.voiceStop') : t('chatInput.voiceStart')"
-              :aria-pressed="voiceActive"
-              @mousedown.prevent
-              @click.stop.prevent="handleVoiceClick"
-            >
-              <span v-if="voiceActive" class="voice-stop-square" aria-hidden="true"></span>
-              <Mic v-else :size="16" />
-            </button>
-            <button
-              v-if="voiceActive"
-              type="button"
-              class="toolbar-btn voice-cancel-btn"
-              :title="t('chatInput.voiceCancel')"
-              :aria-label="t('chatInput.voiceCancel')"
-              @mousedown.prevent
-              @click.stop.prevent="cancelVoice"
-            >
-              <X :size="14" />
-            </button>
-          </template>
+          <ComposerVoiceControls
+            v-if="voiceSupported"
+            :active="voiceActive"
+            :level="voiceLevel"
+            @toggle="handleVoiceClick"
+            @cancel="cancelVoice"
+          />
 
           <!-- 发送/停止按钮 -->
           <button
@@ -332,7 +297,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch, nextTick } from 'vue'
 import {
-  ArrowUp, ArrowDown, Plus, Square, X,
+  ArrowUp, Plus, Square, X,
   Loader2, Zap, FolderOpen, Brain,
   Sparkles, Image, Archive, LayoutGrid, AlertTriangle,
   Mic
@@ -342,7 +307,6 @@ import ChatContextToolbar from './ChatContextToolbar.vue'
 import SlashCommandMenu from './SlashCommandMenu.vue'
 import ContextMenu from './ContextMenu.vue'
 import AttachmentMenu from './AttachmentMenu.vue'
-import FileAttachmentCard from './FileAttachmentCard.vue'
 import { useAppStore, type InputInjectPayload } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useTurnStore } from '@/stores/turn'
@@ -353,12 +317,13 @@ import { useOpenProjectWorkflow } from '@/composables/useOpenProjectWorkflow'
 import { usePendingMessages } from '@/composables/usePendingMessages'
 import { useFileToChat } from '@/composables/useFileToChat'
 import PermissionModeSelector from './PermissionModeSelector.vue'
-import ComposerStatusBar from './ComposerStatusBar.vue'
+import ComposerFloatRow from './ComposerFloatRow.vue'
+import ComposerFileAttachments from './ComposerFileAttachments.vue'
+import ComposerVoiceControls from './ComposerVoiceControls.vue'
 import ModelPickerMenu from './ModelPickerMenu.vue'
 import PendingQueueBar from './PendingQueueBar.vue'
 import QuoteAttachmentsBar from './QuoteAttachmentsBar.vue'
 import VoiceModelInstallDialog from '@/components/common/VoiceModelInstallDialog.vue'
-import VoiceWaveform from './VoiceWaveform.vue'
 
 // ── Composables ──────────────────────────────────────────────────
 import { useModelSelector } from '@/composables/useModelSelector'
@@ -1764,39 +1729,6 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 
 // 输入框上方的悬浮行：状态胶囊与「回到最新消息」按钮共处一行。
 // 行整体居中 —— 只有按钮时它在正中，胶囊出现后按钮自然落在胶囊右侧。
-.composer-float-row {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100% - 16px);
-  z-index: 30;
-}
-
-.scroll-to-latest-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid var(--surface-border-strong);
-  border-radius: 50%;
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
-  cursor: pointer;
-  transition: all 0.2s ease;
-
-  &:hover {
-    color: var(--text-primary);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
-  }
-}
 
 .input-wrapper {
   display: flex;
@@ -2025,13 +1957,6 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   transform: translateY(2px);
 }
 
-// 文本输入区域
-.composer-file-attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 10px;
-}
 
 .textarea-wrapper {
   position: relative;
@@ -2201,54 +2126,6 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   }
 }
 
-// 语音输入：录音中变为浅红底的停止方块，波形紧挨在左侧
-.voice-waveform-slot {
-  flex: 0 1 auto;
-  max-width: 140px;
-}
-
-.voice-btn {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  @include flex-center;
-  color: var(--text-secondary);
-
-  &:hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-
-  &.is-recording {
-    color: var(--error);
-    background: color-mix(in srgb, var(--error) 12%, transparent);
-
-    &:hover {
-      color: var(--error);
-      background: color-mix(in srgb, var(--error) 18%, transparent);
-    }
-  }
-}
-
-.voice-stop-square {
-  width: 11px;
-  height: 11px;
-  border-radius: 2px;
-  background: currentColor;
-}
-
-.voice-cancel-btn {
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  @include flex-center;
-  color: var(--text-muted);
-
-  &:hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-}
 
 // 发送按钮
 .send-btn {
