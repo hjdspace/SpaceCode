@@ -6,8 +6,12 @@ import * as os from 'os'
 // Mock electron 模块（main.ts 依赖 app.getPath / app.isPackaged / app.whenReady 等）
 vi.mock('electron', () => ({
   app: {
-    getPath: vi.fn((_name: string) => os.tmpdir()),
+    // main.ts 的 dev profile 在模块加载时读写 userData，让它落在临时目录内
+    getPath: vi.fn((name: string) =>
+      name === 'userData' ? path.join(os.tmpdir(), 'spacecode-main-test') : os.tmpdir()
+    ),
     isPackaged: false,
+    setPath: vi.fn(),
     setAppUserModelId: vi.fn(),
     requestSingleInstanceLock: vi.fn(() => true),
     // Linux 上 main.ts → setupLinuxPlatform 会读 switch 并可能关硬件加速
@@ -99,9 +103,10 @@ beforeAll(async () => {
   vi.mocked(ipcMain.handle).mockImplementation((channel: string, handler: any) => {
     ipcHandlers[channel] = handler
   })
-  // 动态导入 main.ts，触发顶层 ipcMain.handle 注册
+  // 动态导入 main.ts，触发顶层 ipcMain.handle 注册。冷模块图在并发 fork 下会超过
+  // vitest 默认的 10s hook 超时，这里单独放宽。
   await import('../main')
-})
+}, 60_000)
 
 // 每个测试用独立的临时 .spacecode 目录
 let tmpHome: string
