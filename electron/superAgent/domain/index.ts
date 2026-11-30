@@ -6,7 +6,7 @@
  * 原样 re-export，保持 `./domain` 的对外导入面不变。
  *
  * 一个 Domain 实例独占一份 `SuperAgentDomainState`，所有变更只能经公开命令进入；
- * 命令只追加领域事实，阶段由 ./stage.ts 派生。持久化与 IPC 由后续票接入，
+ * 命令只追加领域事实，阶段由 ../stage.ts 派生。持久化与 IPC 由后续票接入，
  * 本模块不读写磁盘。
  *
  * 幂等：事件键 / UI requestId / Report 的 assignmentId+reportId / Outbox messageId。

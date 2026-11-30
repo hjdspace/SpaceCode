@@ -11,7 +11,15 @@ import { createWorkerCommands } from './commands/worker'
 import { createSystemCommands } from './commands/system'
 import type { SuperAgentService, SuperAgentServiceOptions } from './types'
 
-export * from './types'
+export type {
+  SuperAgentService,
+  SuperAgentServiceOptions,
+  SuperAgentWorkerDeliveryRequest,
+  SuperAgentWorkerDeliveryOutcome,
+  SuperAgentWorkerDeliverer,
+  SuperAgentWorkerReportResult,
+  SuperAgentShutdownResult,
+} from './types'
 export {
   renderSuperAgentDesktopResultReply,
   renderSuperAgentResultReply,
