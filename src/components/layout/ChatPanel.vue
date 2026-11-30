@@ -22,42 +22,17 @@
 
     <!-- Chat Content -->
     <div v-show="!isTerminalTab && !isOrchestrationTab && !isFactoryTab && !isSuperAgentTab" class="chat-content-wrapper">
-      <div v-if="!compact" class="chat-header">
-        <div class="header-left">
-          <h2>{{ currentSession?.title || t('common.newConversation') }}</h2>
-        </div>
-        <div class="header-actions">
-          <button
-            class="history-btn"
-            @click="showHistoryModal = true"
-            :title="t('chatPanel.historyConversations')"
-            :aria-label="t('chatPanel.historyConversations')"
-          >
-            <History :size="16" />
-          </button>
-          <span
-            class="agent-badge"
-            :class="{ 'agent-unapplied': agentUnapplied }"
-            v-if="activeAgent"
-            :title="agentUnapplied ? t('chatInput.agentNotApplied', { agent: activeAgent }) : activeAgent"
-          >
-            <span class="badge-dot agent-dot" aria-hidden="true"></span>
-            {{ activeAgent }}
-          </span>
-          <ContextUsageChip
-            v-if="!showNoProjectWelcome"
-            @open="showContextModal = true"
-          />
-          <span class="provider-badge" v-if="provider">
-            <span class="badge-dot" aria-hidden="true"></span>
-            {{ provider.toUpperCase() }}
-          </span>
-          <span class="status-indicator" :class="{ configured: isConfigured }">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span class="status-text">{{ isConfigured ? t('chat.ready') : t('chat.notConfigured') }}</span>
-          </span>
-        </div>
-      </div>
+      <ChatPanelHeader
+        v-if="!compact"
+        :title="currentSession?.title || t('common.newConversation')"
+        :active-agent="activeAgent"
+        :agent-unapplied="agentUnapplied"
+        :provider="provider"
+        :is-configured="isConfigured"
+        :show-context-usage="!showNoProjectWelcome"
+        @open-history="showHistoryModal = true"
+        @open-context="showContextModal = true"
+      />
 
       <!-- Body: flex-row with chat left + panel right -->
       <div class="chat-body-row">
@@ -225,37 +200,11 @@
     </div>
     
     <!-- History Session Modal -->
-    <Transition name="modal-fade">
-      <div 
-        v-if="showHistoryModal" 
-        class="history-modal-overlay" 
-        @click.self="showHistoryModal = false"
-      >
-        <div class="history-modal-content">
-          <div class="history-modal-header">
-            <h3>{{ t('chatPanel.restoreHistory') }}</h3>
-            <button class="history-close-btn" @click="showHistoryModal = false">×</button>
-          </div>
-          
-          <div class="history-modal-body">
-            <!-- Search Input -->
-            <input
-              type="text"
-              v-model="historySearchQuery"
-              :placeholder="t('chatPanel.searchPlaceholder')"
-              class="history-search-input"
-              autofocus
-            />
-            
-            <!-- Session List -->
-            <HistorySessionList
-              :search-query="historySearchQuery"
-              @select="handleRestoreHistorySession"
-            />
-          </div>
-        </div>
-      </div>
-    </Transition>
+    <ChatHistoryModal
+      v-if="showHistoryModal"
+      v-model:show="showHistoryModal"
+      :pane-id="paneId"
+    />
 
     <ContextUsageModal v-if="showContextModal" v-model:show="showContextModal" />
 
@@ -301,7 +250,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTurnStore } from '@/stores/turn'
 import { useChatSessionStore } from '@/stores/chatSession'
@@ -313,7 +262,6 @@ import type { EffortLevel } from '@/shared/effort'
 import type { Message } from '@/types'
 import type { WorkRoutingCardState } from '@/types/workRouting'
 import { useAppStore } from '@/stores/app'
-import { useSplitLayoutStore } from '@/stores/splitLayout'
 import MessageList from '../chat/MessageList.vue'
 import RecommendedPrompts from '../chat/RecommendedPrompts.vue'
 import WelcomeHero from '../chat/WelcomeHero.vue'
@@ -330,8 +278,7 @@ interface AllAttachments {
 
 import NoProjectHome from './NoProjectHome.vue'
 import ToastNotification from '../common/ToastNotification.vue'
-import { History, ClipboardList } from 'lucide-vue-next'
-import ContextUsageChip from '../chat/ContextUsageChip.vue'
+import { ClipboardList } from 'lucide-vue-next'
 import ContextUsageWarningBar from '../chat/ContextUsageWarningBar.vue'
 import { useContextUsageStore } from '@/stores/contextUsage'
 import { useSessionContext } from '@/stores/sessionContext'
@@ -340,7 +287,6 @@ import { sessionFilesSignature } from '@/lib/sessionFileChanges'
 import { useScmStore } from '@/stores/scm'
 import { useTaskManager } from '@/composables/useTaskManager'
 import { syncTaskStateFromToolCall } from '@/utils/taskToolSync'
-import { buildMessagesFromHistory } from '@/utils/sessionRestore'
 import { initLLMService, llmState } from '@/services/llm'
 import { pathsEqual } from '@/utils/recentProjectRoots'
 import { resolveModelAliasForEngine } from '@/utils/engineModel'
@@ -351,6 +297,8 @@ import { useRewindFlow } from '@/composables/useRewindFlow'
 import { useAgentsStore, type AgentDef } from '@/stores/agents'
 import { api } from '@/services/electronAPI'
 import { isH5Mode } from '@/services/h5ApiClient'
+import ChatPanelHeader from './ChatPanelHeader.vue'
+import ChatHistoryModal from './ChatHistoryModal.vue'
 
 const TerminalPanel = defineAsyncComponent(() => import('../terminal/TerminalPanel.vue'))
 const OrchestrationCanvas = defineAsyncComponent(() => import('../orchestration/OrchestrationCanvas.vue'))
@@ -359,7 +307,6 @@ const SuperAgentView = defineAsyncComponent(() => import('../superAgent/SuperAge
 const RewindDialog = defineAsyncComponent(() => import('../chat/RewindDialog.vue'))
 const CodeRewindConfirmDialog = defineAsyncComponent(() => import('../chat/CodeRewindConfirmDialog.vue'))
 const MessageSelector = defineAsyncComponent(() => import('../chat/MessageSelector.vue'))
-const HistorySessionList = defineAsyncComponent(() => import('../explorer/HistorySessionList.vue'))
 const ContextUsageModal = defineAsyncComponent(() => import('../chat/ContextUsageModal.vue'))
 const DiffExplorer = defineAsyncComponent(() => import('../chat/DiffExplorer.vue'))
 const SessionContextEnvPanel = defineAsyncComponent(() => import('../session-context/SessionContextEnvPanel.vue'))
@@ -374,7 +321,6 @@ const sessionStore = useChatSessionStore()
 const goalStore = useGoalStore()
 const settingsStore = useSettingsStore()
 const appStore = useAppStore()
-const splitLayout = useSplitLayoutStore()
 const agentsStore = useAgentsStore()
 const { t, locale, tm } = useI18n()
 const { openDefaultProject } = useOpenProjectWorkflow()
@@ -437,7 +383,6 @@ const paneViewedTeammate = computed(() =>
 )
 
 const showHistoryModal = ref(false)
-const historySearchQuery = ref('')
 const showContextModal = ref(false)
 const showDiffPanel = ref(false)
 const diffPanelData = ref<any>(null)
@@ -1597,93 +1542,6 @@ async function handleToolSkip(messageId: string, toolId: string) {
   await turnStore.skipToolAnswer(paneSessionId.value, messageId, toolId)
 }
 
-async function handleRestoreHistorySession(session: any) {
-  try {
-    const claudeCode = api.claudeCode
-    if (!claudeCode || !session?.sessionId) return
-
-    const existingSession = sessionStore.sessions.find(s => s.id === session.sessionId)
-
-    if (existingSession) {
-      console.log('[ChatPanel] Reusing existing session:', session.sessionId)
-      if (!existingSession.engineType && session.engineType) {
-        existingSession.engineType = session.engineType
-        existingSession.engineSessionId = session.engineSessionId
-        sessionStore.saveToStorage()
-      }
-      sessionStore.selectSession(session.sessionId)
-      showHistoryModal.value = false
-      await nextTick()
-      const reusedProjectPath = existingSession.workingDirectory || session.projectPath
-      try {
-        await sessionStore.loadTurnCheckpoints(session.sessionId, reusedProjectPath)
-      } catch (err) {
-        console.warn('[ChatPanel] loadTurnCheckpoints failed:', err)
-      }
-      return
-    }
-
-    const fullSession = await claudeCode.getFullSession(
-      session.projectPath,
-      session.sessionId,
-      session.engineType,
-    )
-    if (!fullSession?.messages) return
-
-    const restoredSession = sessionStore.createSession(
-      session.metadata?.customTitle ||
-      (session.firstUserMessage ? session.firstUserMessage.slice(0, 60) : t('chatPanel.historyRestoreTitle')),
-      session.projectPath,
-      session.sessionId
-    )
-    // 恢复出的会话必须记住历史条目的引擎：pi 的续聊只认
-    // pi-sessions.json 里原来的 SpaceCode sessionId，换 id 或换引擎都会变空白会话。
-    restoredSession.engineType = session.engineType || fullSession.engineType
-    restoredSession.engineSessionId = session.engineSessionId || fullSession.engineSessionId
-    sessionStore.saveToStorage()
-
-    const restoredMessages = buildMessagesFromHistory(fullSession.messages as any[])
-
-    for (const msg of restoredMessages) {
-      // 子代理（sidechain）消息会被构建成 teammate-message，仅用于队友转录，
-      // 不应进入主时间线（否则会被渲染成普通用户/助手消息）。其转录由下方
-      // recordTeammateMessage 单独处理。
-      if (msg.metadata?.kind === 'teammate-message') continue
-      sessionStore.addMessage(msg, restoredSession.id)
-    }
-
-    for (const raw of fullSession.messages as any[]) {
-      sessionStore.recordTeammateMessage(raw, restoredSession.id)
-    }
-
-    showHistoryModal.value = false
-
-    // 分屏模式下：把恢复的会话放入当前 pane
-    if (props.paneId) {
-      const tabId = `session-${restoredSession.id}`
-      splitLayout.setPaneContent(props.paneId, { kind: 'session', tabId })
-      splitLayout.setActivePane(props.paneId)
-    }
-
-    // 历史会话加载后显式触发轮次变更卡片加载，避免依赖 MessageList watcher
-    // 的时序（destructured props / 异步消息追加可能导致 watcher 未在合适时机触发）。
-    await nextTick()
-    try {
-      await sessionStore.loadTurnCheckpoints(restoredSession.id, session.projectPath)
-    } catch (err) {
-      console.warn('[ChatPanel] loadTurnCheckpoints failed:', err)
-    }
-
-    console.log(
-      '[ChatPanel] History session restored with original ID:',
-      restoredSession.id,
-      '| Messages loaded:',
-      restoredSession.messages.length
-    )
-  } catch (error) {
-    console.error('[ChatPanel] Failed to restore history session:', error)
-  }
-}
 </script>
 
 <style lang="scss" scoped>
@@ -1797,257 +1655,6 @@ async function handleRestoreHistorySession(session: any) {
   position: relative;
 }
 
-.chat-header {
-  height: 52px;
-  flex-shrink: 0;
-  padding: 0 24px;
-  // 头部融入中央面板：无底色、无分隔线，整块面板读起来是一个整体
-  background: transparent;
-  @include flex-between;
-  position: relative;
-
-  .header-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  
-  h2 {
-    font-family: var(--font-display);
-    font-size: var(--text-base-plus);
-    font-weight: 600;
-    color: var(--text-primary);
-    @include truncate;
-    max-width: 300px;
-  }
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.provider-badge,
-.agent-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-}
-
-.agent-badge {
-  background: color-mix(in srgb, var(--accent-secondary) 10%, transparent);
-  color: var(--accent-primary, #6366f1);
-  border: 1px solid color-mix(in srgb, var(--accent-secondary) 30%, transparent);
-
-  .badge-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent-primary, #6366f1);
-    flex-shrink: 0;
-  }
-
-  // 选了但引擎没落地：换成告警色，圆点改成空心，避免和「正在以该 agent 运行」长一个样
-  &.agent-unapplied {
-    background: color-mix(in srgb, var(--warning) 12%, transparent);
-    color: var(--warning);
-    border-color: color-mix(in srgb, var(--warning) 35%, transparent);
-
-    .badge-dot {
-      background: transparent;
-      border: 1px solid var(--warning);
-    }
-  }
-}
-
-.provider-badge {
-  background: var(--accent-primary);
-  color: white;
-  
-  .badge-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: white;
-    animation: pulse 2s ease-in-out infinite;
-  }
-}
-
-.status-indicator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
-  background: var(--surface-glass);
-  border: 1px solid var(--surface-border);
-  
-  .status-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--error);
-    box-shadow: 0 0 8px var(--error-glow);
-    transition: all var(--transition-fast);
-  }
-  
-  .status-text {
-    font-size: var(--text-2xs);
-    font-weight: 500;
-    color: var(--text-muted);
-  }
-  
-  &.configured {
-    .status-dot {
-      background: var(--success);
-      box-shadow: 0 0 8px var(--success-glow);
-    }
-    
-    .status-text {
-      color: var(--success);
-    }
-  }
-}
-
-@keyframes pulse {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-}
-
-/* History Button */
-.history-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: var(--surface-glass-hover);
-    color: var(--accent-primary);
-  }
-}
-
-/* History Modal */
-.history-modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  z-index: 1000;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 10vh;
-}
-
-.history-modal-content {
-  width: 90%;
-  max-width: 640px;
-  max-height: 75vh;
-  background: var(--bg-primary);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.history-modal-header {
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--surface-border);
-  @include flex-between;
-
-  h3 {
-    font-size: var(--text-lg);
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0;
-  }
-}
-
-.history-close-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-xl);
-  cursor: pointer;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: var(--surface-glass-hover);
-    color: var(--error);
-  }
-}
-
-.history-modal-body {
-  padding: 12px;
-  overflow-y: auto;
-  @include scrollbar-overlay;
-  flex: 1;
-}
-
-.history-search-input {
-  width: 100%;
-  padding: 10px 14px;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--text-md);
-  outline: none;
-  transition: all 0.2s ease;
-  margin-bottom: 8px;
-
-  &::placeholder {
-    color: var(--text-muted);
-  }
-
-  &:focus {
-    border-color: var(--accent-primary);
-    box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.15);
-  }
-}
-
-/* Modal Transition */
-.modal-fade-enter-active,
-.modal-fade-leave-active {
-  transition: all 0.25s ease;
-}
-
-.modal-fade-enter-from,
-.modal-fade-leave-to {
-  opacity: 0;
-
-  .history-modal-content {
-    transform: translateY(-10px) scale(0.98);
-  }
-}
 
 /* Diff Modal */
 .diff-overlay {

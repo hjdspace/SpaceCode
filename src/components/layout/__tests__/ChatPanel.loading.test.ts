@@ -188,7 +188,7 @@ describe('ChatPanel loading state', () => {
 
     const reviewerView = shallowMount(ChatPanel, {
       props: { sessionId: reviewer.id },
-      global: { plugins: [pinia] },
+      global: { plugins: [pinia], stubs: { ChatPanelHeader: false } },
     })
     await nextTick()
     expect(reviewerView.find('.agent-badge').text()).toBe('reviewer')
@@ -197,7 +197,7 @@ describe('ChatPanel loading state', () => {
 
     const otherView = shallowMount(ChatPanel, {
       props: { sessionId: other.id },
-      global: { plugins: [pinia] },
+      global: { plugins: [pinia], stubs: { ChatPanelHeader: false } },
     })
     await nextTick()
     expect(otherView.find('.agent-badge').text()).toBe('planner')
@@ -206,7 +206,7 @@ describe('ChatPanel loading state', () => {
 
     const plainView = shallowMount(ChatPanel, {
       props: { sessionId: plain.id },
-      global: { plugins: [pinia] },
+      global: { plugins: [pinia], stubs: { ChatPanelHeader: false } },
     })
     await nextTick()
     expect(plainView.find('.agent-badge').exists()).toBe(false)
@@ -223,7 +223,9 @@ describe('ChatPanel loading state', () => {
     sessionStore.currentSessionId = null
     sessionStore.currentAgent = 'reviewer'
 
-    const newChatView = shallowMount(ChatPanel, { global: { plugins: [pinia] } })
+    const newChatView = shallowMount(ChatPanel, {
+      global: { plugins: [pinia], stubs: { ChatPanelHeader: false } },
+    })
     await nextTick()
     expect(newChatView.find('.agent-badge').text()).toBe('reviewer')
     newChatView.unmount()
@@ -231,7 +233,7 @@ describe('ChatPanel loading state', () => {
     // 一旦有了会话，哪怕它没选过 agent，也不能再借全局默认亮徽章
     const plainView = shallowMount(ChatPanel, {
       props: { sessionId: plain.id },
-      global: { plugins: [pinia] },
+      global: { plugins: [pinia], stubs: { ChatPanelHeader: false } },
     })
     await nextTick()
     expect(plainView.find('.agent-badge').exists()).toBe(false)
