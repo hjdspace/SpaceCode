@@ -175,11 +175,12 @@ function showLinuxNotification(options: SystemNotificationOptions, iconPath?: st
 
 /**
  * 把主窗口带到前台。
- * Windows 有前台锁：非前台进程调用 SetForegroundWindow 会被系统拒绝，只留任务栏闪烁。
- * 点击 toast 的输入归属系统 shell 而非本进程，所以 focus() 在窗口已可见但被压在
- * 后面时基本无效。先临时置顶再撤销，是绕过该限制的通行做法。
+ * Windows 有前台锁：非前台进程调用 SetForegroundWindow 会被系统拒绝，只留任务栏闪烁
+ * ——本进程在后台待得越久越容易被拒（toast 协议激活经 second-instance 聚焦窗口时
+ * 同样受限，故导出给 main.ts 复用同一套绕行）。先临时置顶再撤销（HWND_NOTOPMOST
+ * 会落在非置顶窗口的最顶端），是绕过该限制的通行做法。
  */
-function bringToFront(win: BrowserWindow): void {
+export function bringToFront(win: BrowserWindow): void {
   if (win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
   const isWindows = process.platform === 'win32'

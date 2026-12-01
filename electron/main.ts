@@ -36,7 +36,7 @@ import { checkCliUpdate, getCliUpdateState, invalidateCliUpdateState } from './e
 import { initAutoUpdater, registerAutoUpdaterIPC, destroyAutoUpdater, installUpdateOnQuit } from './infra/autoUpdaterService'
 import { registerPromptOptimizerIPC } from './skills/promptOptimizerIPC'
 import { registerDesignIPCHandlers } from './design/designService'
-import { parseNotificationLaunchArgv, registerNotificationIPCHandlers, registerNotificationProtocol } from './infra/notificationService'
+import { bringToFront, parseNotificationLaunchArgv, registerNotificationIPCHandlers, registerNotificationProtocol } from './infra/notificationService'
 import {
   initLogger, info, warn, error, debug, isDebugMode,
 } from './infra/logger'
@@ -181,9 +181,10 @@ if (!acquiredSingleInstance) {
   app.on('second-instance', (_event, argv) => {
     const existing = getMainWindow()
     if (existing) {
-      if (existing.isMinimized()) existing.restore()
-      if (!existing.isVisible()) existing.show()
-      existing.focus()
+      // 裸 restore/show/focus 会被 Windows 前台锁间歇性拒绝（本进程在后台待久后只剩
+      // 任务栏闪烁，用户看到的是「弹不出前台」）。bringToFront 的临时置顶绕行与
+      // toast 点击路径同一套语义，见 notificationService.ts。
+      bringToFront(existing)
       info('App', `Second launch focused existing window | pid=${process.pid}`)
       // Windows toast 的协议激活：点击 toast 时系统按 spacecode:// 协议拉起新实例，
       // URL 落在新实例 argv 里。这里解析出 sessionId 转发给渲染层切换到对应会话 ——
