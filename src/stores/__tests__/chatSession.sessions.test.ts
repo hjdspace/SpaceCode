@@ -433,6 +433,20 @@ describe('chatSession projects', () => {
     expect(store.sessions[0].workingDirectory).toBe('D:\\new\\dir')
   })
 
+  it('syncs the app project root so the composer toolbar shows the new project', async () => {
+    const { useAppStore } = await import('../app')
+    const store = await loadStore()
+    const app = useAppStore()
+    app.setProjectRoot('D:/old/dir')
+    store.createSession('Empty draft', 'D:/old/dir')
+
+    // 侧栏项目组头部的「+」只调 switchProject；工具栏/文件树/SCM 读 appStore.projectRoot
+    store.switchProject('D:/new/dir')
+    store.createSession('New in project', 'D:/new/dir')
+
+    expect(app.projectRoot).toBe('D:\\new\\dir')
+  })
+
   it('leaves a session that already has messages on its own directory', async () => {
     const store = await loadStore()
     const session = store.createSession('Busy', 'D:\\old\\dir')

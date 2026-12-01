@@ -541,6 +541,10 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   function switchProject(projectPath: string) {
     const next = projectPath ? normalizeAbsolutePath(projectPath) : projectPath
     currentProjectRoot.value = next
+    // 项目组头部的「+」和标题点击都只改这个指针；输入框底部工具栏、文件树、SCM
+    // 读的是 appStore.projectRoot，指针换了但全局根目录不动，新会话会显示上一个
+    // 项目的目录。
+    appStore.setProjectRoot(next)
     if (!next) return
 
     const session = getSession(currentSessionId.value)

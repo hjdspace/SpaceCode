@@ -108,7 +108,11 @@
 
           <!-- 展开面板（grid 动画）：专用卡片 + generic 工具行 + diff chips -->
           <div class="tool-group__expand-panel" :class="{ 'tool-group__expand-panel--open': !isToolGroupCollapsed(item.groupId!) }">
-            <div class="tool-group__expand-clip">
+            <div
+              class="tool-group__expand-clip"
+              :ref="(el) => setGroupClipRef(item.groupId!, el)"
+              @scroll.passive="handleGroupScroll(item.groupId!, $event)"
+            >
               <div class="tool-group__events">
                 <template v-for="event in item.events!" :key="event.id">
                   <!-- 推理：沿用原思考块 UI，放入组内 -->
@@ -387,7 +391,7 @@
 import type { Message, ToolCall, ReasoningBlock } from '@/types'
 import { ErrorCategory } from '@/types'
 import type { Component } from 'vue'
-import { computed, markRaw, onMounted, onUnmounted, reactive, watch, ref } from 'vue'
+import { computed, markRaw, nextTick, onMounted, onUnmounted, reactive, watch, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { hasToolComponent, resolveToolComponent, PROMOTED_TOOL_NAMES } from '@/components/chat/tools/index'
 import { unwrapExtraToolCall } from '@/components/chat/tools/unwrapExtraTool'
@@ -744,8 +748,57 @@ function isToolGroupCollapsed(groupId: string): boolean {
 }
 
 function toggleToolGroup(groupId: string) {
-  manualToolGroupCollapse[groupId] = !isToolGroupCollapsed(groupId)
+  const collapsed = !isToolGroupCollapsed(groupId)
+  manualToolGroupCollapse[groupId] = collapsed
+  if (collapsed) return
+  // 手动展开时直接看到最新的事件（展开动画后限高生效，需要等一帧再滚）
+  groupPinnedToBottom.set(groupId, true)
+  nextTick(() => pinGroupToBottom(groupId))
 }
+
+// ── 展开组内部滚动跟随 ──
+// 展开组限高后自身滚动；流式期间新事件追加到底部，用户没主动往上翻时滚动条
+// 必须跟着最新内容走（与 MessageList 贴底判定同口径），否则要手动滚轮才能看到。
+const GROUP_SCROLL_BOTTOM_THRESHOLD = 24
+const groupClipEls = new Map<string, HTMLElement>()
+const groupPinnedToBottom = new Map<string, boolean>()
+
+function setGroupClipRef(groupId: string, el: unknown) {
+  if (el instanceof HTMLElement) {
+    groupClipEls.set(groupId, el)
+  } else {
+    groupClipEls.delete(groupId)
+    groupPinnedToBottom.delete(groupId)
+  }
+}
+
+function isGroupNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < GROUP_SCROLL_BOTTOM_THRESHOLD
+}
+
+function handleGroupScroll(groupId: string, event: Event) {
+  const el = event.target as HTMLElement
+  groupPinnedToBottom.set(groupId, isGroupNearBottom(el))
+}
+
+function pinGroupToBottom(groupId: string) {
+  const el = groupClipEls.get(groupId)
+  if (!el) return
+  el.scrollTop = el.scrollHeight
+  groupPinnedToBottom.set(groupId, true)
+}
+
+// displayItems 覆盖新事件与推理文本增长；toolCallsById 覆盖组内卡片（如 Bash）
+// 流式追加 output 时的高度增长 —— 这两类都不改变组本身的结构键。
+watch([displayItems, toolCallsById], () => {
+  for (const item of displayItems.value) {
+    if (item.type !== 'tool-group') continue
+    const groupId = item.groupId!
+    if (isToolGroupCollapsed(groupId)) continue
+    if (groupPinnedToBottom.get(groupId) === false) continue
+    pinGroupToBottom(groupId)
+  }
+}, { flush: 'post' })
 
 function getGroupRunStatus(events: TimelineEvent[]): 'running' | 'error' | 'completed' {
   if (events.some(e => e.status === 'running' || e.status === 'pending')) return 'running'
