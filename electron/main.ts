@@ -82,6 +82,8 @@ import type { SuperAgentService } from './superAgent/service'
 import { defaultSuperAgentEngineBridge } from './superAgent/engineBridge'
 import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize'
 import { TeamDatabaseError } from './team/database'
+import { createTeamService } from './team/service'
+import { registerTeamIPCHandlers } from './team/teamIpc'
 import { registerVoiceShortcut, unregisterVoiceShortcut } from './voice/voiceShortcut'
 
 // claudeCode handler channel 名从表派生 — main.ts 侧仅 engineSourceChanged 一个 handler
@@ -390,6 +392,13 @@ app.whenReady().then(async () => {
   })
   registerSuperAgentIPCHandlers(superAgentService)
   info('Startup', 'Super Agent IPC handlers registered')
+
+  // PA-03：团队域命令的唯一入口。库已由 PA-01/02 打开并完成导入，
+  // 这里只装配门面与 IPC；后续队友/频道/工作流命令都挂到同一门面。
+  if (teamStorage) {
+    registerTeamIPCHandlers(createTeamService({ db: teamStorage.db }))
+    info('Startup', 'Team IPC handlers registered')
+  }
 
   if (registerVoiceShortcut(() => getMainWindow())) {
     info('Startup', 'Voice Input shortcut registered (Alt+V)')

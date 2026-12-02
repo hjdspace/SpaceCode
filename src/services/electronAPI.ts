@@ -421,6 +421,7 @@ import { session } from './api/session'
 import { shell } from './api/shell'
 import { skills } from './api/skills'
 import { superAgent } from './api/superAgent'
+import { team } from './api/team'
 import { terminal } from './api/terminal'
 import { todo } from './api/todo'
 import { trace } from './api/trace'
@@ -866,6 +867,7 @@ export const api = {
   shell,
   skills,
   superAgent,
+  team,
   terminal,
   todo,
   trace,
