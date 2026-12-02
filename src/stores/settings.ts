@@ -7,6 +7,10 @@ import type { ModelProfile, ModelCapabilityOverride, ModelDetectedCapabilities, 
 import type { ImageGenConfig } from '@/shared/imageGenReference'
 import type { RouterConfig } from '@/types/workRouting'
 import { type EffortLevel, normalizeEffortLevel } from '@/shared/effort'
+import {
+  normalizeSuperAgentMaxWorkers,
+  SUPER_AGENT_DEFAULT_MAX_WORKERS,
+} from '@/shared/channels/superAgent'
 
 export type AuthMethod = 'anthropic_compatible' | 'openai_compatible' | 'gemini_api' | 'claudeai' | 'console'
 
@@ -94,6 +98,8 @@ export interface AuthSettings {
   showSkillsManagerEntry?: boolean
   /** 自动归档阈值（天）：超过这么多天未更新的会话自动归档。0 = 禁用（默认）。 */
   archiveAfterDays?: number
+  /** Super Agent 并行 Worker 上限（安全阀，默认 10）。串行固定 1，并行至少 2。 */
+  superAgentMaxWorkers?: number
   /** 语音模型的自定义下载地址，仅作为 GitHub 与镜像都失败后的第三顺位来源 */
   voiceInputCustomUrl?: string
   /** 用户最近一次在输入框下拉中选择的模型（实际模型名，非别名）。
@@ -377,6 +383,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const showSkillsManagerEntry = ref<boolean>(saved.showSkillsManagerEntry ?? false)
   // 默认禁用：升级后若默认开启，超过阈值的旧会话会在首次启动时集体从侧栏消失。
   const archiveAfterDays = ref<number>(saved.archiveAfterDays ?? 0)
+  // Super Agent 并行上限（安全阀）：缺省 10，非法值回落默认。
+  const superAgentMaxWorkers = ref<number>(
+    normalizeSuperAgentMaxWorkers(saved.superAgentMaxWorkers ?? SUPER_AGENT_DEFAULT_MAX_WORKERS),
+  )
   const voiceInputCustomUrl = ref<string>(saved.voiceInputCustomUrl ?? '')
   const lastSelectedModel = ref<string>(saved.lastSelectedModel || '')
   const hasCompletedOnboarding = ref<boolean>(saved.hasCompletedOnboarding === true)
@@ -633,6 +643,7 @@ export const useSettingsStore = defineStore('settings', () => {
       aiSessionTitleEnabled: aiSessionTitleEnabled.value,
       showSkillsManagerEntry: showSkillsManagerEntry.value,
       archiveAfterDays: archiveAfterDays.value,
+      superAgentMaxWorkers: superAgentMaxWorkers.value,
       voiceInputCustomUrl: voiceInputCustomUrl.value.trim() || undefined,
       lastSelectedModel: lastSelectedModel.value || undefined,
       hasCompletedOnboarding: hasCompletedOnboarding.value,
@@ -929,6 +940,9 @@ export const useSettingsStore = defineStore('settings', () => {
     if (settings.aiSessionTitleEnabled !== undefined) aiSessionTitleEnabled.value = settings.aiSessionTitleEnabled
     if (settings.showSkillsManagerEntry !== undefined) showSkillsManagerEntry.value = settings.showSkillsManagerEntry
     if (settings.archiveAfterDays !== undefined) archiveAfterDays.value = settings.archiveAfterDays
+    if (settings.superAgentMaxWorkers !== undefined) {
+      superAgentMaxWorkers.value = normalizeSuperAgentMaxWorkers(settings.superAgentMaxWorkers)
+    }
     saveSettings()
   }
 
@@ -955,6 +969,9 @@ export const useSettingsStore = defineStore('settings', () => {
     if (settings.aiSessionTitleEnabled !== undefined) aiSessionTitleEnabled.value = settings.aiSessionTitleEnabled
     if (settings.showSkillsManagerEntry !== undefined) showSkillsManagerEntry.value = settings.showSkillsManagerEntry
     if (settings.archiveAfterDays !== undefined) archiveAfterDays.value = settings.archiveAfterDays
+    if (settings.superAgentMaxWorkers !== undefined) {
+      superAgentMaxWorkers.value = normalizeSuperAgentMaxWorkers(settings.superAgentMaxWorkers)
+    }
     if (settings.voiceInputCustomUrl !== undefined) voiceInputCustomUrl.value = settings.voiceInputCustomUrl
     if (settings.hasCompletedOnboarding !== undefined) hasCompletedOnboarding.value = settings.hasCompletedOnboarding
     if (settings.imageGenConfig !== undefined) imageGenConfig.value = settings.imageGenConfig
@@ -1139,6 +1156,7 @@ export const useSettingsStore = defineStore('settings', () => {
     aiSessionTitleEnabled,
     showSkillsManagerEntry,
     archiveAfterDays,
+    superAgentMaxWorkers,
     voiceInputCustomUrl,
     setVoiceInputCustomUrl,
     imageGenConfig,

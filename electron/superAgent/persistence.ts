@@ -110,6 +110,8 @@ export function openPersistedSuperAgentProject(input: {
   deps?: ProjectStoreDeps
   /** T24 #93：显式传入的项目级 Source 配置；缺省原样保留 project.json 已有值。 */
   sources?: SuperAgentSourcesConfig
+  /** 并行上限的可配置安全阀（来自设置）；缺省 10。 */
+  parallelMaxWorkersCap?: () => number
 }): PersistedSuperAgentProject {
   let opened: ProjectStore<SuperAgentDomainState>
   try {
@@ -130,6 +132,9 @@ export function openPersistedSuperAgentProject(input: {
     }
     throw err
   }
-  const domain = createSuperAgentDomain({ initialState: opened.state })
+  const domain = createSuperAgentDomain({
+    initialState: opened.state,
+    parallelMaxWorkersCap: input.parallelMaxWorkersCap,
+  })
   return { domain: persistingDomain(domain, opened), store: opened }
 }

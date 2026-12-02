@@ -111,6 +111,8 @@ export default {
   autoArchiveDesc: 'Sessions with no updates for the chosen number of days are archived automatically (running sessions are skipped)',
   autoArchiveDisabled: 'Disabled',
   autoArchiveDays: '{count} days',
+  superAgentMaxWorkers: 'Super Agent parallel limit',
+  superAgentMaxWorkersDesc: 'Maximum number of workers running at once in parallel mode (default 10, minimum 2)',
   saving: 'Saving...',
   confirmClose: 'You have unsaved changes. Are you sure you want to close?',
 }

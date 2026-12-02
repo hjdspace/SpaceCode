@@ -30,6 +30,7 @@ import { superAgentError } from './errors'
 import { createCheckpointStore, type SuperAgentCheckpointStore } from './checkpoint'
 import { createTicketWorktreePreparer, type TicketWorktreePreparer } from './ticketWorktree'
 import { superAgentTicketWorkerSessionId } from './sessionId'
+import { normalizeSuperAgentMaxWorkers } from '@/shared/channels/superAgent'
 import {
   createExecFileGitRunner,
   defaultWorkspaceProbe,
@@ -77,6 +78,11 @@ export interface SuperAgentSchedulerOptions {
   onLaunchError?: (ticketId: string, err: unknown) => void
   /** T06 #76：pending Assignment 已占槽、launch 尚未回报 → 卡片 preparing 子态。 */
   onPreparingChanged?: (ticketId: string, preparing: boolean) => void
+  /**
+   * 并行上限的可配置安全阀（设置项）。实际并发取 min(策略值, 上限)，
+   * 因此调低设置对已在跑的持久策略也即时收紧。
+   */
+  parallelMaxWorkersCap?: () => number
   /** T06 #76：launch 生命周期改变领域事实/派生状态后通知投影同步。 */
   onDomainChanged?: () => void
   /**
@@ -128,6 +134,9 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
 
   /** 策略是持久领域事实：每次调度读取当前值，变更即时生效。 */
   const policy = () => domain.state.executionPolicy
+  /** 全局并行安全阀（设置可配）：实际并发按 min(策略值, 上限) 收敛。 */
+  const effectiveMaxWorkers = (): number =>
+    Math.min(policy().maxWorkers, normalizeSuperAgentMaxWorkers(options.parallelMaxWorkersCap?.()))
 
   // 并行必须 per-ticket worktree（共享目录并行写被代码拒绝）；正常路径由
   // domain.setExecutionPolicy 结构性保证，此处守住持久状态损坏的兜底。
@@ -188,7 +197,7 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
         dirty: null,
       }))
 
-    return { repoRoot, maxWorkers: policy().maxWorkers, running, queued }
+    return { repoRoot, maxWorkers: effectiveMaxWorkers(), running, queued }
   }
 
   function notify(): void {
@@ -223,8 +232,10 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
     // T11 #81：shutdown draining 与项目暂停期间都不再启动新 launch
     // （暂停只阻止新 launch/delivery；活动 turn 不被静默打断）。
     if (stopping || domain.state.paused) return
+    // 上限读取有设置文件 IO：每次 pump 只取一次，别在循环条件里反复读。
+    const limit = effectiveMaxWorkers()
     // T23 #94：等权限回答的 Worker 优先回到槽位，其次才是新工单
-    while (active < policy().maxWorkers && permissionWaiters.length > 0) {
+    while (active < limit && permissionWaiters.length > 0) {
       const waiter = permissionWaiters.shift()!
       const assignment = answerableAssignmentOf(waiter.ticketId)
       if (!assignment) {
@@ -234,7 +245,7 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
       reserveSlot(waiter.ticketId, assignment.assignmentId)
       for (const resolve of waiter.resolvers) resolve(true)
     }
-    while (active < policy().maxWorkers) {
+    while (active < limit) {
       const next = pendingAssignments().find(
         (assignment) => !reserved.has(assignment.ticketId),
       )
@@ -331,7 +342,7 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
     if (stopping || domain.state.paused || !launcher) return Promise.resolve(false)
     const assignment = answerableAssignmentOf(ticketId)
     if (!assignment) return Promise.resolve(false)
-    if (active < policy().maxWorkers) {
+    if (active < effectiveMaxWorkers()) {
       reserveSlot(ticketId, assignment.assignmentId)
       notify()
       return Promise.resolve(true)

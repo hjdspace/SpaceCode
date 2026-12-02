@@ -111,6 +111,8 @@ export default {
   autoArchiveDesc: '超过指定天数未更新的会话将自动归档（正在运行的会话除外）',
   autoArchiveDisabled: '禁用',
   autoArchiveDays: '{count} 天',
+  superAgentMaxWorkers: 'Super Agent 并行上限',
+  superAgentMaxWorkersDesc: '并行模式下最多同时运行的 Worker 数量（默认 10，最小 2）',
   saving: '保存中...',
   confirmClose: '你有未保存的更改，确定要关闭吗？',
 }

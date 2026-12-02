@@ -536,7 +536,7 @@ describe('registerSuperAgentIPCHandlers executionPolicy & checkpointï¼ˆT12 #82ã€
     await expect(
       invokeDispatch('executionPolicySet', '/repo/a', {
         mode: 'parallel',
-        maxWorkers: 9,
+        maxWorkers: 11,
         confirmed: true,
       }),
     ).rejects.toThrow()

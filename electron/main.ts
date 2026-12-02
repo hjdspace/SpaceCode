@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { config } from 'dotenv'
 import { TerminalManager } from './infra/terminalManager'
 import { claudeCodeNamespace } from '@/shared/channels/claudeCode'
+import { normalizeSuperAgentMaxWorkers } from '@/shared/channels/superAgent'
 import { GENUI_SANDBOX_DEV_PORT } from '@/shared/genuiSandbox'
 import { channelNames, eventChannels } from '@/shared/channelMap'
 import { registerGitIPCHandlers } from './git/gitService'
@@ -69,7 +70,7 @@ import { registerH5AccessIPCHandlers, getH5Server, setH5Server, getH5AuthService
 import { registerImIPCHandlers } from './ipc/imIpcHandlers'
 import { registerRtkIPCHandlers } from './ipc/rtkIpcHandlers'
 import { registerMobileIPCHandlers, getMobileServer, setMobileServer, getMobileUnsubscribe, setMobileUnsubscribe } from './ipc/mobileIpcHandlers'
-import { registerSettingsIPCHandlers, loadGuiSettings } from './ipc/settingsIpc'
+import { registerSettingsIPCHandlers, loadGuiSettings, readGuiSettingsSync } from './ipc/settingsIpc'
 import { registerTraceIPCHandlers } from './ipc/traceIpc'
 import { registerVoiceIPCHandlers } from './voice/voiceIpcHandlers'
 import { registerFactoryIPCHandlers } from './factory/factoryService'
@@ -355,6 +356,9 @@ app.whenReady().then(async () => {
   superAgentService = createBroadcastingSuperAgentService({
     userDataDir: app.getPath('userData'),
     bridge: defaultSuperAgentEngineBridge,
+    // 并行上限可配置：每次求值都读最新 gui-settings.json，设置改动即时生效
+    parallelMaxWorkersCap: () =>
+      normalizeSuperAgentMaxWorkers(readGuiSettingsSync()?.superAgentMaxWorkers),
   })
   registerSuperAgentIPCHandlers(superAgentService)
   info('Startup', 'Super Agent IPC handlers registered')

@@ -332,10 +332,10 @@ export function createLifecycleCommands(
 
   /**
    * T12 #82：执行策略变更。worktree 由 mode 派生（并行强制 per-ticket，
-   * 串行共享根目录），上限 serial=1、parallel=2–6；相同策略幂等不推进 seq。
+   * 串行共享根目录），上限 serial=1、parallel=2–设置上限（默认 10）；相同策略幂等不推进 seq。
    */
   function setExecutionPolicy(input: SetExecutionPolicyInput): SetExecutionPolicyResult {
-    const next = resolveExecutionPolicy(input)
+    const next = resolveExecutionPolicy(input, core.parallelMaxWorkersCap())
     const changed =
       state.executionPolicy.mode !== next.mode ||
       state.executionPolicy.maxWorkers !== next.maxWorkers ||

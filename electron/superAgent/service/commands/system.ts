@@ -32,7 +32,7 @@ export function createSystemCommands(
   | 'checkpoint'
   | 'checkpointRollback'
 > {
-  const { projectOf, assertCommandsAllowed, shutdownProject, drainPendingInputs, projects, probe } = rt
+  const { projectOf, assertCommandsAllowed, shutdownProject, drainPendingInputs, projects, probe, parallelMaxWorkersCap } = rt
 
   return {
     recordHealthSuccess(repoRoot, category) {
@@ -120,7 +120,15 @@ export function createSystemCommands(
       const policy = project.domain.state.executionPolicy
       return {
         repoRoot,
-        policy: { mode: policy.mode, maxWorkers: policy.maxWorkers, worktree: policy.worktree },
+        policy: {
+          mode: policy.mode,
+          // 视图按当前设置上限收敛，避免设置调低后仍显示旧的高并发值
+          maxWorkers:
+            policy.mode === 'parallel'
+              ? Math.min(policy.maxWorkers, parallelMaxWorkersCap())
+              : policy.maxWorkers,
+          worktree: policy.worktree,
+        },
       }
     },
 
@@ -128,7 +136,10 @@ export function createSystemCommands(
       const project = projectOf(repoRoot)
       assertCommandsAllowed(project, repoRoot)
       // 结构校验先行：上限/派生与 domain 单一出处（resolveExecutionPolicy）
-      const next = resolveExecutionPolicy({ mode: command.mode, maxWorkers: command.maxWorkers })
+      const next = resolveExecutionPolicy(
+        { mode: command.mode, maxWorkers: command.maxWorkers },
+        parallelMaxWorkersCap(),
+      )
       const current = project.domain.state.executionPolicy
       const changed =
         current.mode !== next.mode ||

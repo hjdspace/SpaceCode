@@ -37,7 +37,8 @@ function ensureClaudeDir(): void {
 
 // ── GUI Settings load/save ──────────────────────────────────────
 
-export async function loadGuiSettings(): Promise<Record<string, any> | null> {
+/** 同步读取 gui-settings.json 的解析结果；主进程组合根需要同步读取时使用。 */
+export function readGuiSettingsSync(): Record<string, any> | null {
   try {
     const settingsPath = getGuiSettingsPath()
     if (!existsSync(settingsPath)) return null
@@ -47,6 +48,10 @@ export async function loadGuiSettings(): Promise<Record<string, any> | null> {
   } catch {
     return null
   }
+}
+
+export async function loadGuiSettings(): Promise<Record<string, any> | null> {
+  return readGuiSettingsSync()
 }
 
 /** 保存后代理与配置的对照结果，回给渲染端，"已保存"才等于"代理真的对齐了"。 */

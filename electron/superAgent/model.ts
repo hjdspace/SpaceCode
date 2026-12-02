@@ -32,7 +32,7 @@ export type SuperAgentWorktreeMode = 'none' | 'per-ticket'
 
 export interface SuperAgentExecutionPolicy {
   mode: SuperAgentExecutionMode
-  /** serial 固定 1；parallel 为 2–6。 */
+  /** serial 固定 1；parallel 为 2–可配置上限（默认 10）。 */
   maxWorkers: number
   /** 由 mode 派生：serial → 'none'，parallel → 'per-ticket'。 */
   worktree: SuperAgentWorktreeMode

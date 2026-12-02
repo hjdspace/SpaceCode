@@ -7,6 +7,7 @@ import { createWorkerRuntime } from './workers'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SuperAgentHealthCategory, SuperAgentSnapshot, SuperAgentSourceCandidate, SuperAgentWorkerMirror } from '@/shared/channels/superAgent'
+import { normalizeSuperAgentMaxWorkers } from '@/shared/channels/superAgent'
 import { createSuperAgentDomain, AddInputResult, SuperAgentDomain } from '../domain'
 import type { SuperAgentOutboxKind, SuperAgentOutboxReplyPayload, SuperAgentTicket } from '../model'
 import { SuperAgentDomainError, superAgentError, serializeSuperAgentError } from '../errors'
@@ -197,12 +198,15 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
           repoRoot,
           deps: options.storeDeps,
           sources: options.sources,
+          parallelMaxWorkersCap: options.parallelMaxWorkersCap,
         })
         store = persisted.store
         domain = persisted.domain
         startupRecovery = runStartupRecovery(domain)
       } else {
-        domain = createSuperAgentDomain()
+        domain = createSuperAgentDomain({
+          parallelMaxWorkersCap: options.parallelMaxWorkersCap,
+        })
       }
       const projector = createSuperAgentProgressProjector({
         domain,
@@ -226,6 +230,7 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
         repoRoot,
         launcher: resolveLauncher(repoRoot),
         checkpoints,
+        parallelMaxWorkersCap: options.parallelMaxWorkersCap,
         onQueueChanged: (snapshot) => options.onQueueChanged?.(repoRoot, snapshot),
         onPreparingChanged: (ticketId, preparing) => projector.setPreparing(ticketId, preparing),
         onDomainChanged: () => {
@@ -1117,6 +1122,8 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
     drainPendingInputs,
     notifyTakeoverChanged,
     bindExplicitPrFollows,
+    /** 并行上限的可配置安全阀（设置项）；命令层校验与视图收敛共用。 */
+    parallelMaxWorkersCap: () => normalizeSuperAgentMaxWorkers(options.parallelMaxWorkersCap?.()),
   }
 }
 

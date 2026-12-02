@@ -351,7 +351,7 @@ export interface MarkReviewRemindedInput {
 /** T12 #82：执行策略变更 —— worktree 由 mode 派生，运行中不热切换的闸门在上层。 */
 export interface SetExecutionPolicyInput {
   mode: SuperAgentExecutionMode
-  /** 缺省：serial → 1，parallel → 2。 */
+  /** 缺省：serial → 1，parallel → 2；上限由设置里的并行上限约束（默认 10）。 */
   maxWorkers?: number
   at?: string
 }
@@ -617,6 +617,11 @@ export interface SuperAgentDomainOptions {
    * 未知字段按结构透传保留（§9.4 未见过的字段必须可被忽略）。
    */
   initialState?: SuperAgentDomainState
+  /**
+   * 并行 Worker 上限的可配置安全阀（设置项）。缺省为 10；读取时实时求值，
+   * 设置改动对后续策略变更生效。
+   */
+  parallelMaxWorkersCap?: () => number
 }
 
 export interface SuperAgentDomain {
@@ -666,7 +671,7 @@ export interface SuperAgentDomain {
   markReviewReminded(input: MarkReviewRemindedInput): SuperAgentTicket
   /**
    * T12 #82：执行策略变更（持久领域事实）。worktree 由 mode 派生：并行强制
-   * per-ticket worktree，串行回到共享根目录；上限校验 serial=1、parallel=2–6。
+   * per-ticket worktree，串行回到共享根目录；上限校验 serial=1、parallel=2–可配置上限。
    * 运行中不热切换（有 Worker 活动时拒绝）的闸门在 service/scheduler 层。
    */
   setExecutionPolicy(input: SetExecutionPolicyInput): SetExecutionPolicyResult

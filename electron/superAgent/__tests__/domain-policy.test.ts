@@ -5,7 +5,7 @@
  * 覆盖验收：
  *  - 默认串行（serial/1/none），与 T05 行为一致，不受新代码影响；
  *  - 并行强制 per-ticket worktree：worktree 由 mode 派生，并行不存在共享目录形态；
- *  - 并行上限 2–6、串行固定 1（invalidWorkerLimit）；
+ *  - 并行上限 2–可配置上限（默认 10）、串行固定 1（invalidWorkerLimit）；
  *  - 策略是持久领域事实：落 state.executionPolicy，重水化原样保留、缺失补默认；
  *  - 相同策略重复设置幂等（不推进 seq）。
  */
@@ -15,12 +15,16 @@ import type { SuperAgentDomainState } from '../model'
 
 const AT = '2026-01-01T00:00:00.000Z'
 
-function makeDomain(initialState?: SuperAgentDomainState) {
+function makeDomain(
+  initialState?: SuperAgentDomainState,
+  options: { parallelMaxWorkersCap?: () => number } = {},
+) {
   let counter = 0
   return createSuperAgentDomain({
     now: () => new Date(AT),
     newId: (kind) => `${kind}-${++counter}`,
     ...(initialState ? { initialState } : {}),
+    ...options,
   })
 }
 
@@ -72,13 +76,37 @@ describe('setExecutionPolicy validation', () => {
     expect(domain.state.executionPolicy.worktree).toBe('per-ticket')
   })
 
-  it('rejects parallel worker limits outside 2..6', () => {
+  it('rejects parallel worker limits outside 2..configured cap (default 10)', () => {
     const domain = makeDomain()
-    for (const maxWorkers of [0, 1, 7, 100]) {
+    for (const maxWorkers of [0, 1, 11, 100]) {
       expect(() => domain.setExecutionPolicy({ mode: 'parallel', maxWorkers })).toThrowError(
         expect.objectContaining({ code: 'invalidWorkerLimit' }),
       )
     }
+    // 10 是默认上限本身，合法
+    expect(domain.setExecutionPolicy({ mode: 'parallel', maxWorkers: 10 }).policy.maxWorkers).toBe(10)
+  })
+
+  it('honors a configured cap lower than the default', () => {
+    const domain = makeDomain(undefined, { parallelMaxWorkersCap: () => 4 })
+    expect(domain.setExecutionPolicy({ mode: 'parallel', maxWorkers: 4 }).policy.maxWorkers).toBe(4)
+    expect(() =>
+      domain.setExecutionPolicy({ mode: 'parallel', maxWorkers: 5 }),
+    ).toThrowError(expect.objectContaining({ code: 'invalidWorkerLimit' }))
+  })
+
+  it('clamps a persisted policy above the configured cap on rehydrate', () => {
+    const persisted = makeDomain()
+    persisted.setExecutionPolicy({ mode: 'parallel', maxWorkers: 10 })
+    const rehydrated = makeDomain(
+      JSON.parse(JSON.stringify(persisted.state)) as SuperAgentDomainState,
+      { parallelMaxWorkersCap: () => 4 },
+    )
+    expect(rehydrated.state.executionPolicy).toEqual({
+      mode: 'parallel',
+      maxWorkers: 4,
+      worktree: 'per-ticket',
+    })
   })
 
   it('rejects serial mode with a non-default worker limit', () => {

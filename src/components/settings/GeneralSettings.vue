@@ -237,6 +237,22 @@
             </option>
           </select>
         </div>
+        <div class="s-toggle-wrapper">
+          <div class="s-toggle-info">
+            <span class="s-toggle-label">{{ $t('settings.superAgentMaxWorkers') }}</span>
+            <span class="s-toggle-description">{{ $t('settings.superAgentMaxWorkersDesc') }}</span>
+          </div>
+          <input
+            type="number"
+            min="2"
+            step="1"
+            class="s-form-input s-worker-limit-input"
+            data-testid="super-agent-max-workers"
+            :aria-label="$t('settings.superAgentMaxWorkers')"
+            :value="settingsStore.superAgentMaxWorkers"
+            @change="onSuperAgentMaxWorkersChange"
+          />
+        </div>
       </div>
     </div>
   </div>
@@ -255,6 +271,7 @@ import { useChatSessionStore } from '@/stores/chatSession'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { AUTO_ARCHIVE_DAY_OPTIONS } from '@/utils/sessionArchive'
+import { normalizeSuperAgentMaxWorkers } from '@/shared/channels/superAgent'
 import { recordRecentProjectRoot } from '@/utils/recentProjectRoots'
 import { useSettingsStore } from '@/stores/settings'
 import type { EngineType } from '@/stores/settings'
@@ -337,6 +354,15 @@ const archiveAfterDays = computed({
     emit('change')
   }
 })
+
+/** 并行上限只在 change（失焦/回车）时规范化并保存，避免输入过程中被夹到默认值。 */
+function onSuperAgentMaxWorkersChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  settingsStore.superAgentMaxWorkers = normalizeSuperAgentMaxWorkers(Number(input.value))
+  input.value = String(settingsStore.superAgentMaxWorkers)
+  settingsStore.saveSettings()
+  emit('change')
+}
 
 /** 主进程回不了话时按「不可用、也别引导安装」收口，不给界面留猜的余地 (#52) */
 const UNAVAILABLE: EngineAvailability = { available: false, reason: 'not-found', version: null, installable: false }
@@ -514,6 +540,13 @@ function applyProjectRoot(path: string) {
   flex-shrink: 0;
   padding: 8px 32px 8px 12px;
   font-size: 13px;
+}
+
+/* Super Agent 并行上限输入：与开关行右侧对齐 */
+.s-worker-limit-input {
+  width: 120px;
+  flex-shrink: 0;
+  text-align: right;
 }
 
 /* First-run guide row */

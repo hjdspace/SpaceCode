@@ -159,6 +159,11 @@ export interface SuperAgentServiceOptions {
    */
   probe?: WorkspaceProbe
   /**
+   * 并行 Worker 上限的可配置安全阀（来自设置 gui-settings.json）。
+   * 缺省 10；运行时实时读取，调度按 min(策略值, 上限) 收敛。
+   */
+  parallelMaxWorkersCap?: () => number
+  /**
    * T12 #82：检查点存储（每轮 launch 前保存、按文件人工回退）。内部按
    * repoRoot 分键，跨项目共享单实例；缺省内建（真实 git）。
    */

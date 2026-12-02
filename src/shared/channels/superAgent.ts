@@ -844,12 +844,26 @@ export interface SuperAgentAuthorizationPolicySetResult extends SuperAgentAuthor
 
 // ── 执行策略与检查点（T12 #82）────────────────────────────────────
 
+/** 并行 Worker 下限：串行固定 1，显式并行至少 2。 */
+export const SUPER_AGENT_MIN_WORKERS = 2
+/** 并行 Worker 上限的默认值（安全阀）。可在设置里调整，见 gui-settings.json。 */
+export const SUPER_AGENT_DEFAULT_MAX_WORKERS = 10
+
+/** 规范化配置里的并行上限：非整数或低于下限时回落到默认值。 */
+export function normalizeSuperAgentMaxWorkers(value: unknown): number {
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= SUPER_AGENT_MIN_WORKERS
+    ? value
+    : SUPER_AGENT_DEFAULT_MAX_WORKERS
+}
+
 /** T12 #82：执行策略视图 —— worktree 由 mode 派生（并行强制 per-ticket）。 */
 export interface SuperAgentExecutionPolicyView {
   repoRoot: string
   policy: {
     mode: 'serial' | 'parallel'
-    /** serial 固定 1；parallel 为 2–6。 */
+    /** serial 固定 1；parallel 为 2–当前配置上限（默认 10）。 */
     maxWorkers: number
     /** serial → 'none'（共享根目录）；parallel → 'per-ticket'。 */
     worktree: 'none' | 'per-ticket'
@@ -859,7 +873,7 @@ export interface SuperAgentExecutionPolicyView {
 /** T12 #82：策略变更命令 —— 开启并行必须显式确认（UI 二次确认后传 confirmed）。 */
 export interface SuperAgentPolicySetCommand {
   mode: 'serial' | 'parallel'
-  /** 缺省：serial → 1，parallel → 2。 */
+  /** 缺省：serial → 1，parallel → 2；上限不超过设置里的并行上限（默认 10）。 */
   maxWorkers?: number
   /** 切到 parallel 时必须 true；否则 policyConfirmRequired。 */
   confirmed?: boolean

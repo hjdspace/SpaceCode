@@ -426,12 +426,18 @@ function broadcastRouterStatus(repoRoot: string, router: SuperAgentRouterState):
  * 都不需要它。未注入 bridge 时没有运行时：工单如实停在排队，不假装启动。
  */
 export function createBroadcastingSuperAgentService(
-  options: { userDataDir?: string; bridge?: SuperAgentEngineBridge } = {},
+  options: {
+    userDataDir?: string
+    bridge?: SuperAgentEngineBridge
+    /** 并行上限的可配置安全阀（设置 gui-settings.json）；缺省 10。 */
+    parallelMaxWorkersCap?: () => number
+  } = {},
 ): SuperAgentService {
   return createSuperAgentService({
     // T11 #81：提供 userDataDir 后启用每项目持久化与重启恢复
     userDataDir: options.userDataDir,
     bridge: options.bridge,
+    parallelMaxWorkersCap: options.parallelMaxWorkersCap,
     onHealthChanged: broadcastHealthChanged,
     onRouterStatusChanged: broadcastRouterStatus,
     onWorkerUpdated: broadcastWorkerUpdated,

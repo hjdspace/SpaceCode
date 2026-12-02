@@ -25,9 +25,9 @@ import type {
 import {
   DEFAULT_EXECUTION_POLICY,
   DEFAULT_SUBSCRIPTION_TTL_MS,
-  PARALLEL_MAX_WORKERS,
   PARALLEL_MIN_WORKERS,
 } from './constants'
+import { normalizeSuperAgentMaxWorkers } from '@/shared/channels/superAgent'
 import type { SetExecutionPolicyInput, SuperAgentDomainOptions } from './types'
 
 export function canonical(value: unknown): string {
@@ -58,20 +58,24 @@ function newThread(threadId: string, source: string): SuperAgentThread {
 
 /**
  * T12 #82：解析目标执行策略（纯函数）—— worktree 由 mode 派生，上限校验
- * serial=1、parallel=2–6。setExecutionPolicy 与 service 闸门共用，保证派生
- * 逻辑单一出处。
+ * serial=1、parallel=2–maxWorkersCap（缺省为设置可配的安全阀，默认 10）。
+ * setExecutionPolicy 与 service 闸门共用，保证派生逻辑单一出处。
  */
-export function resolveExecutionPolicy(input: SetExecutionPolicyInput): SuperAgentExecutionPolicy {
+export function resolveExecutionPolicy(
+  input: SetExecutionPolicyInput,
+  maxWorkersCap?: number,
+): SuperAgentExecutionPolicy {
   const mode: SuperAgentExecutionMode = input.mode
   if (mode !== 'serial' && mode !== 'parallel') {
     throw superAgentError('invalidWorkerLimit', { mode })
   }
+  const cap = normalizeSuperAgentMaxWorkers(maxWorkersCap)
   const maxWorkers = input.maxWorkers ?? (mode === 'parallel' ? PARALLEL_MIN_WORKERS : 1)
   if (
     !Number.isInteger(maxWorkers) ||
     (mode === 'serial'
       ? maxWorkers !== 1
-      : maxWorkers < PARALLEL_MIN_WORKERS || maxWorkers > PARALLEL_MAX_WORKERS)
+      : maxWorkers < PARALLEL_MIN_WORKERS || maxWorkers > cap)
   ) {
     throw superAgentError('invalidWorkerLimit', { maxWorkers, mode })
   }
@@ -102,6 +106,8 @@ export interface DomainCore {
   stageOf(ticketId: string): SuperAgentTicketStage
   findByIdempotencyKey(key: string): SuperAgentIdempotencyEntry | undefined
   assertSameFact(existing: SuperAgentIdempotencyEntry, fingerprint: string): void
+  /** 当前生效的并行上限（设置可配，非法值回落默认）。 */
+  parallelMaxWorkersCap(): number
 }
 
 export function createDomainCore(options: SuperAgentDomainOptions = {}): DomainCore {
@@ -109,6 +115,8 @@ export function createDomainCore(options: SuperAgentDomainOptions = {}): DomainC
   const newId = options.newId ?? ((kind: string) => `${kind}-${randomUUID()}`)
   const evalTtlMs = options.evalTtlMs ?? 60_000
   const subscriptionTtlMs = options.subscriptionTtlMs ?? DEFAULT_SUBSCRIPTION_TTL_MS
+  const parallelMaxWorkersCap = (): number =>
+    normalizeSuperAgentMaxWorkers(options.parallelMaxWorkersCap?.())
   const fresh = (): SuperAgentDomainState => ({
     seq: 0,
     triggers: {},
@@ -141,6 +149,14 @@ export function createDomainCore(options: SuperAgentDomainOptions = {}): DomainC
   }
   // #100：旧快照没有 Worker 指令审计列表时补空数组。
   if (!Array.isArray(state.workerActions)) state.workerActions = []
+  // 并行上限是可配置的全局安全阀：持久值高于当前上限时按上限收敛，避免设置
+  // 调低后旧策略仍按原值调度。收敛只发生在装载时，不推进 seq（不是新事实）。
+  if (state.executionPolicy.mode === 'parallel') {
+    const cap = parallelMaxWorkersCap()
+    if (state.executionPolicy.maxWorkers > cap) {
+      state.executionPolicy = { ...state.executionPolicy, maxWorkers: cap }
+    }
+  }
 
   const atNow = (at?: string): string => at ?? now().toISOString()
 
@@ -210,5 +226,6 @@ export function createDomainCore(options: SuperAgentDomainOptions = {}): DomainC
     stageOf,
     findByIdempotencyKey,
     assertSameFact,
+    parallelMaxWorkersCap,
   }
 }
