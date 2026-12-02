@@ -625,6 +625,15 @@ async function runQuitStep(name: string, step: () => unknown): Promise<void> {
 app.on('before-quit', async () => {
   markQuitting()
   info('App', 'App quitting')
+  // 托盘销毁必须同步排在任何 await 之前：Electron 不会等待 async before-quit
+  // 处理器，排在下面的长清理链里时，前面的异步步骤（trace sidecar flush、
+  // Super Agent shutdown 等）一旦让进程先退出，destroyTray 就永远轮不到执行，
+  // Windows 通知区域会留下僵尸图标（Shell_NotifyIcon 的删除消息没发出去）。
+  try {
+    destroyTray()
+  } catch (err) {
+    warn('App', 'Quit step failed | destroyTray', err)
+  }
   await runQuitStep('flushTraceSidecars', flushTraceSidecars)
   // T11 #81：Super Agent 显式 shutdown —— 停止接受命令 → 有界等待在途
   // Effect（服务内部默认 10s）→ 关 Store 释放项目锁；超时部分下次启动经恢复顺序收尾
@@ -646,7 +655,6 @@ app.on('before-quit', async () => {
   await runQuitStep('cleanupBrowserUseMcp', cleanupBrowserUseMcp)
   await runQuitStep('stopImageGenMcp', stopImageGenMcpServer)
   await runQuitStep('stopArtifactsWatch', stopArtifactsWatch)
-  await runQuitStep('destroyTray', destroyTray)
   await runQuitStep('destroyAutoUpdater', destroyAutoUpdater)
   await runQuitStep('unregisterVoiceShortcut', () => unregisterVoiceShortcut())
   await runQuitStep('globalShortcut.unregisterAll', () => globalShortcut.unregisterAll())
