@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>个人助手团队 · 原型 · SpaceCode</title>
+<style>
+:root {
+  color-scheme: dark;
+  --font-body: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Consolas', 'Noto Sans SC', monospace;
+  --radius-xs: 4px; --radius-sm: 6px; --radius-md: 9px; --radius-lg: 12px; --radius-xl: 16px; --radius-full: 9999px;
+  --bg-primary: #0d0d0d; --bg-secondary: #141414; --bg-tertiary: #1a1a1a; --bg-elevated: #1f1f1f;
+  --bg-hover: #262626; --bg-active: #2e2e2e;
+  --surface-soft: #121212; --surface-card: #171717; --surface-strong: #1f1f1f;
+  --text-primary: #f5f5f5; --text-secondary: #a3a3a3; --text-muted: #737373; --text-disabled: #525252;
+  --accent-primary: #3b82f6; --accent-primary-hover: #60a5fa; --accent-primary-glow: rgba(59,130,246,.22);
+  --accent-secondary: #64748b;
+  --success: #22c55e; --success-glow: rgba(34,197,94,.2);
+  --warning: #f59e0b; --warning-glow: rgba(245,158,11,.18);
+  --error: #ef4444; --error-glow: rgba(239,68,68,.2);
+  --info: #60a5fa; --info-glow: rgba(96,165,250,.2);
+  --border-subtle: rgba(255,255,255,.04); --border-default: rgba(255,255,255,.08); --border-strong: rgba(255,255,255,.15);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.3);
+  --shadow-md: 0 4px 12px rgba(0,0,0,.4);
+  --shadow-lg: 0 8px 24px rgba(0,0,0,.5);
+  --code-bg: #0d1117;
+  --text-2xs: 10.5px; --text-xs: 11.5px; --text-sm: 12px; --text-md: 13px; --text-base: 14px;
+  --transition-fast: 150ms cubic-bezier(.4,0,.2,1);
+  --rail-w: 56px; --sidebar-w: 304px;
+}
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-primary: #f8f9fb; --bg-secondary: #f1f2f6; --bg-tertiary: #e7e9ef; --bg-elevated: #ffffff;
+  --bg-hover: #e4e6ec; --bg-active: #dbdde5;
+  --surface-soft: #f3f4f8; --surface-card: #ffffff; --surface-strong: #eceef4;
+  --text-primary: #18191f; --text-secondary: #44475a; --text-muted: #5c5f7a; --text-disabled: #9da1b8;
+  --accent-primary: #0d9488; --accent-primary-hover: #14b8a6; --accent-primary-glow: rgba(13,148,136,.12);
+  --accent-secondary: #6366f1;
+  --success: #059669; --success-glow: rgba(5,150,105,.15);
+  --warning: #d97706; --warning-glow: rgba(217,119,6,.15);
+  --error: #dc2626; --error-glow: rgba(220,38,38,.15);
+  --info: #3b82f6; --info-glow: rgba(59,130,246,.15);
+  --border-subtle: rgba(24,25,31,.05); --border-default: rgba(24,25,31,.09); --border-strong: rgba(24,25,31,.15);
+  --shadow-sm: 0 1px 2px rgba(24,25,31,.06);
+  --shadow-md: 0 4px 12px rgba(24,25,31,.08);
+  --shadow-lg: 0 8px 24px rgba(24,25,31,.11);
+  --code-bg: #eef0f5;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  font-family: var(--font-body); font-size: var(--text-base); line-height: 1.45;
+  color: var(--text-primary); background: var(--bg-primary);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+button { cursor: pointer; border: none; outline: none; background: transparent; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent-primary); outline-offset: 2px;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+::-webkit-scrollbar-track { background: transparent; }
+.icon {
+  width: 18px; height: 18px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+.app { display: flex; width: 100%; height: 100%; }
+
+/* ============ 最左 rail ============ */
+.rail {
+  width: var(--rail-w); min-width: var(--rail-w); height: 100%;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 10px 0 12px; gap: 6px;
+  background: var(--bg-secondary); border-right: 1px solid var(--border-default);
+}
+.rail-logo {
+  width: 34px; height: 34px; border-radius: 10px; margin-bottom: 8px;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(145deg, #0ea5e9, #6366f1);
+  font-weight: 700; font-size: 15px; letter-spacing: -.5px;
+}
+.rail-btn {
+  width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center;
+  color: var(--text-muted); transition: background var(--transition-fast), color var(--transition-fast);
+}
+.rail-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.rail-btn[aria-current="page"] { background: var(--bg-active); color: var(--text-primary); }
+.rail-spacer { flex: 1; }
+.rail-ring { position: relative; width: 36px; height: 36px; display: grid; place-items: center; }
+.rail-ring svg.ring { position: absolute; inset: 0; transform: rotate(-90deg); }
+.rail-ring .ring-bg { stroke: var(--border-default); }
+.rail-ring .ring-fg { stroke: var(--success); }
+.rail-avatar {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: linear-gradient(145deg, #f59e0b, #ef4444);
+  display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 600;
+}
+
+/* ============ 侧边栏 ============ */
+.sidebar {
+  width: var(--sidebar-w); min-width: var(--sidebar-w); height: 100%;
+  display: flex; flex-direction: column;
+  background: var(--bg-secondary); border-right: 1px solid var(--border-default);
+}
+.sidebar-top { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
+.team-name { font-size: var(--text-md); font-weight: 650; letter-spacing: -.1px; flex: 1; }
+.team-sub { font-size: var(--text-2xs); color: var(--text-muted); font-weight: 400; margin-top: 1px; }
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center;
+  color: var(--text-muted); transition: background var(--transition-fast), color var(--transition-fast);
+}
+.icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.search-wrap { padding: 0 12px 8px; }
+.search {
+  display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
+  border-radius: 8px; background: var(--bg-tertiary); border: 1px solid transparent;
+  color: var(--text-muted); font-size: var(--text-sm);
+}
+.search:focus-within { border-color: var(--border-strong); }
+.search input { border: none; background: transparent; outline: none; width: 100%; color: var(--text-primary); }
+.search input::placeholder { color: var(--text-disabled); }
+
+.sidebar-scroll { flex: 1; overflow-y: auto; padding: 2px 8px 12px; }
+.section { margin-top: 6px; }
+.section-head {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 5px 6px; border-radius: 6px; color: var(--text-muted);
+  font-size: var(--text-2xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+}
+.section-head:hover { background: var(--bg-hover); color: var(--text-secondary); }
+.section-head .chevron { transition: transform var(--transition-fast); }
+.section.collapsed .chevron { transform: rotate(-90deg); }
+.section.collapsed .section-body { display: none; }
+.section-count { margin-left: auto; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.section-add { margin-left: auto; opacity: 0; }
+.section-head:hover .section-add { opacity: 1; }
+
+.row {
+  display: grid; grid-template-columns: 38px minmax(0,1fr) auto;
+  gap: 9px; align-items: center;
+  padding: 7px 7px; border-radius: 9px; position: relative; cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.row:hover { background: var(--bg-hover); }
+.row.active { background: var(--bg-active); }
+.row.dragging { opacity: .45; }
+.row.drop-target { box-shadow: inset 0 2px 0 var(--accent-primary); }
+.avatar {
+  width: 38px; height: 38px; border-radius: 12px; position: relative;
+  display: grid; place-items: center; color: #fff; font-size: 14px; font-weight: 650;
+  letter-spacing: -.3px; user-select: none;
+}
+.avatar.round { border-radius: 50%; }
+.avatar .status {
+  position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px;
+  border-radius: 50%; border: 2.5px solid var(--bg-secondary);
+}
+.status.working { background: var(--success); }
+.status.waiting { background: var(--warning); }
+.status.idle { background: var(--text-disabled); }
+.status.working::after {
+  content: ''; position: absolute; inset: -4px; border-radius: 50%;
+  border: 1.5px solid var(--success); opacity: .5; animation: pulse 1.8s infinite;
+}
+@keyframes pulse { 0% { transform: scale(.7); opacity: .6; } 70% { transform: scale(1.5); opacity: 0; } 100% { opacity: 0; } }
+.row-main { min-width: 0; }
+.row-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row-name { font-size: var(--text-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.role-badge {
+  flex: none; font-size: var(--text-2xs); font-weight: 500; color: var(--text-secondary);
+  background: var(--surface-strong); border: 1px solid var(--border-subtle);
+  padding: 1px 6px; border-radius: var(--radius-full); max-width: 96px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.row-preview {
+  font-size: var(--text-xs); color: var(--text-muted); margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.row-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.row-time { font-size: var(--text-2xs); color: var(--text-disabled); }
+.unread {
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-full);
+  background: var(--accent-primary); color: #fff; font-size: 10px; font-weight: 650;
+  display: grid; place-items: center; line-height: 1;
+}
+.unread.wait { background: var(--warning); }
+.row-wait-label { font-size: var(--text-2xs); color: var(--warning); white-space: nowrap; }
+
+.channel-avatars { display: flex; margin-left: -8px; }
+.channel-avatars .mini {
+  width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--bg-secondary);
+  display: grid; place-items: center; color: #fff; font-size: 8px; font-weight: 700;
+}
+.channel-icon {
+  width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
+  background: var(--surface-strong); color: var(--text-secondary); border: 1px solid var(--border-subtle);
+}
+.wf-state { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-2xs); color: var(--success); }
+.wf-state .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--success); }
+
+.sidebar-foot {
+  padding: 8px 12px 12px; border-top: 1px solid var(--border-subtle);
+  display: flex; align-items: center; gap: 8px;
+}
+.new-teammate {
+  flex: 1; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: var(--bg-tertiary); border: 1px solid var(--border-default);
+  color: var(--text-secondary); font-size: var(--text-sm); font-weight: 500;
+}
+.new-teammate:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+/* ============ 中置对话区 ============ */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-primary); position: relative; }
+.topbar {
+  height: 52px; flex: none; display: flex; align-items: center; gap: 10px;
+  padding: 0 16px; border-bottom: 1px solid var(--border-subtle);
+  -webkit-app-region: drag;
+}
+.topbar .avatar { width: 30px; height: 30px; border-radius: 9px; font-size: 12px; }
+.topbar-name { font-size: var(--text-base); font-weight: 650; }
+.topbar-title { font-size: var(--text-2xs); color: var(--text-muted); }
+.model-chip {
+  margin-left: 6px; font-size: var(--text-2xs); color: var(--text-secondary);
+  background: var(--surface-strong); border: 1px solid var(--border-subtle);
+  padding: 3px 8px; border-radius: var(--radius-full); display: inline-flex; align-items: center; gap: 5px;
+}
+.model-chip .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent-primary); }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 4px; -webkit-app-region: no-drag; }
+
+.timeline { flex: 1; overflow-y: auto; padding: 18px 0 26px; }
+.thread { max-width: 940px; margin: 0 auto; padding: 0 24px; display: flex; flex-direction: column; gap: 20px; }
+.time-marker { display: flex; align-items: center; justify-content: center; margin: 2px 0 4px; }
+.time-marker span { font-size: var(--text-2xs); color: var(--text-disabled); }
+
+.msg { display: flex; flex-direction: column; gap: 5px; }
+.msg.user { align-items: flex-end; }
+.msg.user .bubble {
+  max-width: 76%; background: var(--accent-primary-glow); border: 1px solid rgba(59,130,246,.28);
+  padding: 10px 13px; border-radius: 14px 14px 4px 14px; font-size: var(--text-base); line-height: 1.55;
+}
+.msg-author { display: flex; align-items: center; gap: 7px; }
+.msg-author .avatar { width: 26px; height: 26px; border-radius: 8px; font-size: 10px; }
+.msg-author-name { font-size: var(--text-sm); font-weight: 600; color: var(--agent-color, var(--text-secondary)); }
+.msg-author-time { font-size: var(--text-2xs); color: var(--text-disabled); opacity: 0; transition: opacity var(--transition-fast); }
+.msg:hover .msg-author-time { opacity: 1; }
+.msg-body { padding-left: 33px; font-size: var(--text-base); line-height: 1.6; color: var(--text-primary); }
+.msg-body p + p { margin-top: 8px; }
+
+/* 跨队友交接折叠块 */
+.handoff {
+  margin-left: 33px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md);
+  background: var(--surface-soft); overflow: hidden;
+}
+.handoff-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 11px;
+  font-size: var(--text-sm); color: var(--text-secondary); text-align: left;
+}
+.handoff-head:hover { background: var(--bg-hover); }
+.handoff-head .chevron { margin-left: auto; transition: transform var(--transition-fast); }
+.handoff.open .handoff-head .chevron { transform: rotate(90deg); }
+.handoff-body { display: none; padding: 0 12px 12px 30px; font-size: var(--text-sm); color: var(--text-secondary); }
+.handoff.open .handoff-body { display: block; }
+.handoff-src { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: var(--text-2xs); }
+.handoff-src .mini-dot { width: 8px; height: 8px; border-radius: 3px; background: #f59e0b; }
+.handoff-quote {
+  margin-top: 8px; padding: 8px 10px; border-left: 2px solid var(--border-strong);
+  background: var(--bg-tertiary); border-radius: 0 6px 6px 0; color: var(--text-secondary);
+}
+
+/* 富消息卡 */
+.card {
+  margin-top: 10px; border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  background: var(--surface-card); overflow: hidden;
+}
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
+th { color: var(--text-muted); font-weight: 500; font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: .04em; }
+tr:last-child td { border-bottom: none; }
+.card-foot {
+  display: flex; align-items: center; gap: 12px; padding: 7px 12px;
+  border-top: 1px solid var(--border-subtle); background: var(--surface-soft);
+}
+.card-foot button {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--text-2xs); color: var(--text-muted);
+}
+.card-foot button:hover { color: var(--text-primary); }
+.card-foot .icon { width: 14px; height: 14px; }
+.source-line { margin-top: 8px; font-size: var(--text-xs); color: var(--text-muted); }
+
+.attach {
+  margin-top: 10px; display: flex; align-items: center; gap: 10px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  background: var(--surface-card); padding: 9px 11px; max-width: 460px;
+}
+.attach-icon {
+  width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--bg-tertiary); color: var(--text-secondary); flex: none;
+}
+.attach-main { min-width: 0; flex: 1; }
+.attach-name { font-size: var(--text-sm); font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.attach-size { font-size: var(--text-2xs); color: var(--text-muted); }
+.attach-actions { display: flex; gap: 2px; }
+
+/* composer */
+.composer-wrap { flex: none; padding: 10px 24px 18px; }
+.composer {
+  max-width: 940px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px;
+  background: var(--bg-tertiary); border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl); padding: 8px 10px; box-shadow: var(--shadow-sm);
+}
+.composer:focus-within { border-color: var(--border-strong); }
+.composer textarea {
+  flex: 1; resize: none; border: none; background: transparent; outline: none;
+  color: var(--text-primary); font-size: var(--text-base); line-height: 1.5;
+  max-height: 120px; padding: 5px 2px;
+}
+.composer textarea::placeholder { color: var(--text-disabled); }
+.send-btn {
+  width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--accent-primary); color: #fff;
+}
+.send-btn:hover { background: var(--accent-primary-hover); }
+.composer .icon-btn { width: 30px; height: 30px; }
+
+/* dialog */
+dialog {
+  border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+  background: var(--bg-elevated); color: var(--text-primary); padding: 0;
+  width: 380px; box-shadow: var(--shadow-lg);
+}
+dialog::backdrop { background: rgba(0,0,0,.55); }
+.dialog-head { padding: 14px 16px 10px; font-size: var(--text-base); font-weight: 650; }
+.dialog-body { padding: 0 16px 4px; display: flex; flex-direction: column; gap: 10px; }
+.field label { display: block; font-size: var(--text-2xs); color: var(--text-muted); margin-bottom: 4px; }
+.field input, .field select {
+  width: 100%; height: 32px; padding: 0 9px; border-radius: 7px;
+  background: var(--bg-tertiary); border: 1px solid var(--border-default); outline: none;
+}
+.field input:focus, .field select:focus { border-color: var(--border-strong); }
+.dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px 14px; }
+.btn { height: 30px; padding: 0 12px; border-radius: 7px; font-size: var(--text-sm); }
+.btn.ghost { color: var(--text-secondary); }
+.btn.ghost:hover { background: var(--bg-hover); }
+.btn.primary { background: var(--accent-primary); color: #fff; }
+.btn.primary:hover { background: var(--accent-primary-hover); }
+
+.toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 14px);
+  background: var(--bg-elevated); border: 1px solid var(--border-default);
+  color: var(--text-primary); font-size: var(--text-sm);
+  padding: 8px 14px; border-radius: var(--radius-full); box-shadow: var(--shadow-md);
+  opacity: 0; pointer-events: none; transition: all 180ms ease;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (max-width: 900px) {
+  .sidebar { width: 260px; min-width: 260px; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/></symbol>
+    <symbol id="i-flow" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 6h6M7.5 8.5 10.5 16M16.5 8.5 13.5 16"/></symbol>
+    <symbol id="i-tasks" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.7-1.5 1.2-1.5 2.3"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.8 6.8 0 0 0 9.8 9.8Z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-7.5 7.5a2 2 0 0 1-3-3L15 7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <!-- rail -->
+  <nav class="rail" aria-label="主导航">
+    <div class="rail-logo">S</div>
+    <button class="rail-btn" aria-current="page" title="对话"><svg class="icon"><use href="#i-chat"/></svg></button>
+    <button class="rail-btn" title="工作流"><svg class="icon"><use href="#i-flow"/></svg></button>
+    <button class="rail-btn" title="任务"><svg class="icon"><use href="#i-tasks"/></svg></button>
+    <button class="rail-btn" title="日程"><svg class="icon"><use href="#i-calendar"/></svg></button>
+    <button class="rail-btn" title="文件"><svg class="icon"><use href="#i-folder"/></svg></button>
+    <button class="rail-btn" title="邮件"><svg class="icon"><use href="#i-mail"/></svg></button>
+    <button class="rail-btn" title="更多"><svg class="icon"><use href="#i-more"/></svg></button>
+    <div class="rail-spacer"></div>
+    <div class="rail-ring" title="本周用量 62%">
+      <svg class="ring" viewBox="0 0 36 36"><circle class="ring-bg" cx="18" cy="18" r="16" fill="none" stroke-width="2"/><circle class="ring-fg" cx="18" cy="18" r="16" fill="none" stroke-width="2" stroke-linecap="round" stroke-dasharray="62 100" pathLength="100"/></svg>
+      <span style="font-size:10px;color:var(--text-muted)">62</span>
+    </div>
+    <button class="rail-btn" id="theme-toggle" title="切换主题"><svg class="icon"><use href="#i-sun"/></svg></button>
+    <button class="rail-btn" title="帮助"><svg class="icon"><use href="#i-help"/></svg></button>
+    <button class="rail-btn" title="设置"><svg class="icon"><use href="#i-settings"/></svg></button>
+    <div class="rail-avatar">你</div>
+  </nav>
+
+  <!-- sidebar -->
+  <aside class="sidebar" aria-label="团队与会话">
+    <div class="sidebar-top">
+      <div>
+        <div class="team-name">SpaceCode 团队</div>
+        <div class="team-sub">1 人在线 · 5 个队友</div>
+      </div>
+      <button class="icon-btn" title="新建"><svg class="icon"><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="search-wrap">
+      <div class="search">
+        <svg class="icon" style="width:14px;height:14px"><use href="#i-search"/></svg>
+        <input type="text" placeholder="搜索队友、频道、工作流" aria-label="搜索">
+      </div>
+    </div>
+
+    <div class="sidebar-scroll" id="sidebar-scroll">
+      <section class="section" data-section="launch">
+        <button class="section-head" data-toggle>
+          <svg class="icon chevron" style="width:12px;height:12px"><use href="#i-chevron"/></svg>
+          <span>Launch</span>
+          <span class="section-count">3</span>
+          <span class="section-add" title="在此分组新建"><svg class="icon" style="width:13px;height:13px"><use href="#i-plus"/></svg></span>
+        </button>
+        <div class="section-body" data-drop>
+          <div class="row" draggable="true" data-name="Pulse" data-title="Signals" data-color="#8b5cf6,#6366f1" data-status="idle" data-model="Claude Sonnet 4.5">
+            <div class="avatar" style="background:linear-gradient(145deg,#8b5cf6,#6366f1)">P<span class="status idle"></span></div>
+            <div class="row-main">
+              <div class="row-title"><span class="row-name">Pulse</span><span class="role-badge">Signals</span></div>
+              <div class="row-preview">Mentions of agent teams are up 3x this week…</div>
+            </div>
+            <div class="row-meta"><span class="row-time">20:13</span><span class="unread">1</span></div>
+          </div>
+          <div class="row" draggable="true" data-name="Forge" data-title="Builder" data-color="#22c55e,#0d9488" data-status="working" data-model="GPT-5.2 Codex">
+            <div class="avatar" style="background:linear-gradient(145deg,#22c55e,#0d9488)">F<span class="status working"></span></div>
+            <div class="row-main">
+              <div class="row-title"><span class="row-name">Forge</span><span class="role-badge">Builder</span></div>
+              <div class="row-preview">PR #412 is ready: the pricing page…</div>
+            </div>
+            <div class="row-meta"><span class="row-time">20:05</span></div>
+          </div>
+          <div class="row" draggable="true" data-name="Atlas" data-title="Team lead" data-color="#f59e0b,#ef4444" data-status="waiting" data-model="Gemini 3.1 Pro">
+            <div class="avatar" style="background:linear-gradient(145deg,#f59e0b,#ef4444)">A<span class="status waiting"></span></div>
+            <div class="row-main">
+              <div class="row-title"><span class="row-name">Atlas</span><span class="role-badge">Team lead</span></div>
+              <div class="row-preview">Three things need you today: the…</div>
+            </div>
+            <div class="row-meta"><span class="row-time">19:37</span><span class="unread wait">2</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" data-section="research">
+        <button class="section-head" data-toggle>
+          <svg class="icon chevron" style="width:12px;height:12px"><use href="#i-chevron"/></svg>
+          <span>Research</span>
+          <span class="section-count">2</span>
+          <span class="section-add" title="在此分组新建"><svg class="icon" style="width:13px;height:13px"><use href="#i-plus"/></svg></span>
+        </button>
+        <div class="section-body" data-drop>
+          <div class="row" data-kind="channel">
+            <div class="channel-icon"><svg class="icon"><use href="#i-folder"/></svg></div>
+            <div class="row-main">
+              <div class="row-title">
+                <span class="row-name"># launch</span>
+                <span class="channel-avatars">
+                  <span class="mini" style="background:linear-gradient(145deg,#f59e0b,#ef4444)">A</span>
+                  <span class="mini" style="background:linear-gradient(145deg,#8b5cf6,#6366f1)">P</span>
+                  <span class="mini" style="background:linear-gradient(145deg,#22c55e,#0d9488)">F</span>
+                </span>
+              </div>
+              <div class="row-preview">Nobody else launches on Friday. We should…</div>
+            </div>
+            <div class="row-meta"><span class="row-time">20:24</span><span class="unread">3</span></div>
+          </div>
+          <div class="row active" draggable="true" data-name="Scout" data-title="Research" data-color="#3b82f6,#0ea5e9" data-status="idle" data-model="Gemini 3.1 Pro">
+            <div class="avatar" style="background:linear-gradient(145deg,#3b82f6,#0ea5e9)">S<span class="status idle"></span></div>
+            <div class="row-main">
+              <div class="row-title"><span class="row-name">Scout</span><span class="role-badge">Research</span></div>
+              <div class="row-preview">Two competitors changed their pric…</div>
+            </div>
+            <div class="row-meta"><span class="row-time">19:53</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" data-section="workflows">
+        <button class="section-head" data-toggle>
+          <svg class="icon chevron" style="width:12px;height:12px"><use href="#i-chevron"/></svg>
+          <span>Workflows</span>
+          <span class="section-count">1</span>
+          <span class="section-add" title="新建工作流"><svg class="icon" style="width:13px;height:13px"><use href="#i-plus"/></svg></span>
+        </button>
+        <div class="section-body" data-drop>
+          <div class="row" data-kind="workflow">
+            <div class="channel-icon" style="color:var(--accent-primary)"><svg class="icon"><use href="#i-flow"/></svg></div>
+            <div class="row-main">
+              <div class="row-title"><span class="row-name">发布周检</span></div>
+              <div class="row-preview"><span class="wf-state"><span class="dot"></span>已启用 · 每天 09:00</span></div>
+            </div>
+            <div class="row-meta"><span class="row-time">4 步</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section collapsed" data-section="chats">
+        <button class="section-head" data-toggle>
+          <svg class="icon chevron" style="width:12px;height:12px"><use href="#i-chevron"/></svg>
+          <span>会话</span>
+          <span class="section-count">2</span>
+        </button>
+        <div class="section-body">
+          <div class="row" data-kind="chat">
+            <div class="channel-icon" style="color:var(--text-muted)"><svg class="icon"><use href="#i-chat"/></svg></div>
+            <div class="row-main">
+              <div class="row-title"><span class="row-name">重构 turn store</span></div>
+              <div class="row-preview">已断开事件订阅…</div>
+            </div>
+            <div class="row-meta"><span class="row-time">昨天</span></div>
+          </div>
+          <div class="row" data-kind="chat">
+            <div class="channel-icon" style="color:var(--text-muted)"><svg class="icon"><use href="#i-chat"/></svg></div>
+            <div class="row-main">
+              <div class="row-title"><span class="row-name">修复图片预览</span></div>
+              <div class="row-preview">Card sandbox origin 已切换…</div>
+            </div>
+            <div class="row-meta"><span class="row-time">周一</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="sidebar-foot">
+      <button class="new-teammate" id="open-new">
+        <svg class="icon" style="width:15px;height:15px"><use href="#i-plus"/></svg>
+        新建队友
+      </button>
+      <button class="icon-btn" title="团队设置"><svg class="icon"><use href="#i-settings"/></svg></button>
+    </div>
+  </aside>
+
+  <!-- main -->
+  <main class="main">
+    <header class="topbar">
+      <div class="avatar" id="head-avatar" style="background:linear-gradient(145deg,#3b82f6,#0ea5e9)">S</div>
+      <div>
+        <div class="topbar-name" id="head-name">Scout</div>
+        <div class="topbar-title" id="head-title">Research</div>
+      </div>
+      <span class="model-chip"><span class="dot"></span><span id="head-model">Gemini 3.1 Pro</span></span>
+      <div class="topbar-right">
+        <button class="icon-btn" title="搜索对话"><svg class="icon"><use href="#i-search"/></svg></button>
+        <button class="icon-btn" title="对话信息"><svg class="icon"><use href="#i-info"/></svg></button>
+      </div>
+    </header>
+
+    <div class="timeline" id="timeline">
+      <div class="thread">
+        <div class="time-marker"><span>今天 21:11</span></div>
+
+        <div class="msg user">
+          <div class="bubble">Two competitors changed their prices this week. Both raised their team plans by $5 per seat. The sources and the full table are in the brief.</div>
+        </div>
+
+        <div class="msg">
+          <div class="msg-author">
+            <div class="avatar" style="background:linear-gradient(145deg,#8b5cf6,#6366f1);--agent-color:#a78bfa">P</div>
+            <span class="msg-author-name" style="--agent-color:#a78bfa">Pulse</span>
+            <span class="msg-author-time">20:13</span>
+          </div>
+          <div class="msg-body">我在 Signals 里看到两条定价变动的讨论，已经把线索交给 Scout。原始链接留在附件里。</div>
+        </div>
+
+        <div class="msg">
+          <div class="msg-author">
+            <div class="avatar" id="msg-avatar" style="background:linear-gradient(145deg,#3b82f6,#0ea5e9)">S</div>
+            <span class="msg-author-name" id="msg-name" style="--agent-color:#60a5fa">Scout</span>
+            <span class="msg-author-time">21:11</span>
+          </div>
+          <div class="msg-body">
+            <p>两家都调整了团队版价格。汇总如下，完整来源附在表格下方。</p>
+
+            <div class="handoff" id="handoff">
+              <button class="handoff-head" id="handoff-toggle" aria-expanded="false">
+                <svg class="icon" style="width:14px;height:14px;color:var(--text-muted)"><use href="#i-mail"/></svg>
+                <span>消息来自 <strong style="color:#fbbf24;font-weight:600">Atlas</strong></span>
+                <span style="color:var(--text-muted);font-size:var(--text-2xs)">交接 2 条</span>
+                <svg class="icon chevron" style="width:13px;height:13px;color:var(--text-muted)"><use href="#i-chevron"/></svg>
+              </button>
+              <div class="handoff-body">
+                <div class="handoff-src"><span class="mini-dot"></span>Atlas → Scout · 19:37 · 期待回复</div>
+                <div class="handoff-quote">定价页的对比交给 Scout 跟进；发布节奏那部分先别动，等周五的发布检查。</div>
+                <div class="attach" style="margin-top:8px">
+                  <div class="attach-icon"><svg class="icon"><use href="#i-folder"/></svg></div>
+                  <div class="attach-main">
+                    <div class="attach-name">pricing-watch.md</div>
+                    <div class="attach-size">6 KB · Markdown</div>
+                  </div>
+                  <div class="attach-actions">
+                    <button class="icon-btn" title="下载"><svg class="icon" style="width:15px;height:15px"><use href="#i-download"/></svg></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Product</th><th>Next launch</th><th>Clash with Friday</th></tr></thead>
+                  <tbody>
+                    <tr><td>Relay</td><td>Tuesday</td><td>No</td></tr>
+                    <tr><td>Crewdesk</td><td>Tuesday</td><td>No</td></tr>
+                    <tr><td>Taskline</td><td>Not announced</td><td>Low</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="card-foot">
+                <button data-copy="markdown"><svg class="icon"><use href="#i-copy"/></svg>复制为 Markdown</button>
+                <button data-copy="csv"><svg class="icon"><use href="#i-copy"/></svg>复制为 CSV</button>
+              </div>
+            </div>
+
+            <div class="source-line">Sources: the Relay changelog, the Crewdesk events page and Taskline's last three launch posts.</div>
+
+            <div class="attach">
+              <div class="attach-icon"><svg class="icon"><use href="#i-paperclip"/></svg></div>
+              <div class="attach-main">
+                <div class="attach-name">launch-week-notes.pdf</div>
+                <div class="attach-size">3 KB · PDF</div>
+              </div>
+              <div class="attach-actions">
+                <button class="icon-btn" title="下载"><svg class="icon" style="width:15px;height:15px"><use href="#i-download"/></svg></button>
+                <button class="icon-btn" title="打开"><svg class="icon" style="width:15px;height:15px"><use href="#i-external"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer-wrap">
+      <div class="composer">
+        <button class="icon-btn" title="添加附件"><svg class="icon"><use href="#i-plus"/></svg></button>
+        <textarea id="composer-input" rows="1" placeholder="发消息给 Scout" aria-label="消息输入"></textarea>
+        <button class="icon-btn" title="语音输入"><svg class="icon"><use href="#i-mic"/></svg></button>
+        <button class="send-btn" id="send-btn" title="发送"><svg class="icon" style="width:16px;height:16px"><use href="#i-send"/></svg></button>
+      </div>
+    </div>
+  </main>
+</div>
+
+<dialog id="new-dialog">
+  <form method="dialog" id="new-form">
+    <div class="dialog-head">新建队友</div>
+    <div class="dialog-body">
+      <div class="field">
+        <label for="f-name">名字</label>
+        <input id="f-name" name="name" placeholder="例如 Scout" required maxlength="24">
+      </div>
+      <div class="field">
+        <label for="f-title">角色标签</label>
+        <input id="f-title" name="title" placeholder="例如 Research" maxlength="20">
+      </div>
+      <div class="field">
+        <label for="f-template">从模板导入（快照）</label>
+        <select id="f-template" name="template">
+          <option value="blank">空白队友</option>
+          <option value="work">办公助手模板</option>
+          <option value="chat">Chat Agent 人格文件</option>
+        </select>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <button class="btn ghost" value="cancel" type="submit">取消</button>
+      <button class="btn primary" value="create" type="submit">创建</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const palette = [
+    ['#8b5cf6', '#6366f1'],
+    ['#22c55e', '#0d9488'],
+    ['#f59e0b', '#ef4444'],
+    ['#3b82f6', '#0ea5e9'],
+    ['#ec4899', '#8b5cf6'],
+    ['#14b8a6', '#22c55e']
+  ];
+  let paletteIndex = 0;
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const toastEl = $('#toast');
+  let toastTimer = null;
+
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  }
+
+  // 主题
+  const themeToggle = $('#theme-toggle');
+  themeToggle.addEventListener('click', () => {
+    const root = document.documentElement;
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    themeToggle.querySelector('use').setAttribute('href', next === 'dark' ? '#i-sun' : '#i-moon');
+  });
+
+  // 分组折叠
+  $$('[data-toggle]').forEach((head) => {
+    head.addEventListener('click', (event) => {
+      if (event.target.closest('.section-add')) return;
+      head.closest('.section').classList.toggle('collapsed');
+    });
+  });
+
+  // 交接块展开
+  const handoff = $('#handoff');
+  const handoffToggle = $('#handoff-toggle');
+  handoffToggle.addEventListener('click', () => {
+    const open = handoff.classList.toggle('open');
+    handoffToggle.setAttribute('aria-expanded', String(open));
+  });
+
+  // 切换队友
+  function selectRow(row) {
+    $$('.row').forEach((r) => r.classList.remove('active'));
+    row.classList.add('active');
+    const name = row.dataset.name;
+    if (!name) return;
+    const color = row.dataset.color;
+    const initial = name.trim().charAt(0).toUpperCase();
+    const headAvatar = $('#head-avatar');
+    headAvatar.textContent = initial;
+    headAvatar.style.background = `linear-gradient(145deg, ${color})`;
+    $('#head-name').textContent = name;
+    $('#head-title').textContent = row.dataset.title || '队友';
+    $('#head-model').textContent = row.dataset.model || '跟随全局配置';
+    $('#msg-avatar').textContent = initial;
+    $('#msg-avatar').style.background = `linear-gradient(145deg, ${color})`;
+    $('#msg-name').textContent = name;
+    $('#composer-input').placeholder = `发消息给 ${name}`;
+    const unread = $('.unread', row);
+    if (unread) unread.remove();
+    toast(`已切换到 ${name} 的对话`);
+  }
+
+  $$('.row').forEach((row) => {
+    row.addEventListener('click', (event) => {
+      if (event.target.closest('.row-meta')) return;
+      if (row.dataset.kind && row.dataset.kind !== 'agent') {
+        toast(row.dataset.kind === 'channel' ? '打开频道（原型未展开）' : '打开对应视图（原型未展开）');
+        return;
+      }
+      selectRow(row);
+    });
+  });
+
+  // 拖拽排序 / 跨分组
+  let dragged = null;
+  $$('.row[draggable="true"]').forEach((row) => {
+    row.addEventListener('dragstart', (event) => {
+      dragged = row;
+      row.classList.add('dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      try { event.dataTransfer.setData('text/plain', row.dataset.name || ''); } catch {}
+    });
+    row.addEventListener('dragend', () => {
+      row.classList.remove('dragging');
+      $$('.drop-target').forEach((el) => el.classList.remove('drop-target'));
+      dragged = null;
+    });
+  });
+  $$('[data-drop]').forEach((body) => {
+    body.addEventListener('dragover', (event) => {
+      if (!dragged) return;
+      event.preventDefault();
+      body.classList.add('drop-target');
+      const rows = $$('.row[draggable="true"]', body);
+      const after = rows.find((row) => {
+        const rect = row.getBoundingClientRect();
+        return event.clientY < rect.top + rect.height / 2;
+      });
+      if (after) body.insertBefore(dragged, after);
+      else body.appendChild(dragged);
+    });
+    body.addEventListener('dragleave', (event) => {
+      if (!body.contains(event.relatedTarget)) body.classList.remove('drop-target');
+    });
+    body.addEventListener('drop', (event) => {
+      event.preventDefault();
+      body.classList.remove('drop-target');
+      if (dragged) toast(`已移动到「${body.closest('.section').querySelector('.section-head span').textContent}」`);
+    });
+  });
+
+  // 复制
+  $$('[data-copy]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const kind = button.dataset.copy;
+      const rows = $$('table tbody tr').map((tr) => $$('td', tr).map((td) => td.textContent.trim()));
+      const text = kind === 'csv'
+        ? ['Product,Next launch,Clash with Friday', ...rows.map((r) => r.join(','))].join('\n')
+        : ['| Product | Next launch | Clash with Friday |', '| --- | --- | --- |', ...rows.map((r) => `| ${r.join(' | ')} |`)].join('\n');
+      navigator.clipboard?.writeText(text).catch(() => {});
+      toast(kind === 'csv' ? '已复制 CSV' : '已复制 Markdown');
+    });
+  });
+
+  // 新建队友
+  const dialog = $('#new-dialog');
+  const form = $('#new-form');
+  $('#open-new').addEventListener('click', () => dialog.showModal());
+  form.addEventListener('submit', (event) => {
+    const action = event.submitter?.value ?? 'create';
+    if (action !== 'create') return;
+    event.preventDefault();
+    const name = $('#f-name').value.trim();
+    const title = $('#f-title').value.trim() || '队友';
+    if (!name) return;
+    const [c1, c2] = palette[paletteIndex++ % palette.length];
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.draggable = true;
+    row.dataset.name = name;
+    row.dataset.title = title;
+    row.dataset.color = `${c1},${c2}`;
+    row.dataset.status = 'idle';
+    row.dataset.model = '跟随全局配置';
+    row.innerHTML = `
+      <div class="avatar" style="background:linear-gradient(145deg,${c1},${c2})">${name.charAt(0).toUpperCase()}<span class="status idle"></span></div>
+      <div class="row-main">
+        <div class="row-title"><span class="row-name"></span><span class="role-badge"></span></div>
+        <div class="row-preview">刚刚创建 · 从模板导入的快照</div>
+      </div>
+      <div class="row-meta"><span class="row-time">刚刚</span></div>`;
+    $('.row-name', row).textContent = name;
+    $('.role-badge', row).textContent = title;
+    row.addEventListener('click', () => selectRow(row));
+    row.addEventListener('dragstart', () => { dragged = row; row.classList.add('dragging'); });
+    row.addEventListener('dragend', () => { row.classList.remove('dragging'); dragged = null; });
+    $('#sidebar-scroll .section[data-section="launch"] .section-body').appendChild(row);
+    dialog.close();
+    form.reset();
+    selectRow(row);
+    toast(`已创建队友 ${name}（模板快照）`);
+  });
+
+  // 发送
+  function send() {
+    const input = $('#composer-input');
+    const text = input.value.trim();
+    if (!text) return;
+    const thread = $('.thread');
+    const msg = document.createElement('div');
+    msg.className = 'msg user';
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = text;
+    msg.appendChild(bubble);
+    thread.appendChild(msg);
+    input.value = '';
+    input.style.height = 'auto';
+    const timeline = $('#timeline');
+    timeline.scrollTop = timeline.scrollHeight;
+    toast('已在原型中发送（未接引擎）');
+  }
+  $('#send-btn').addEventListener('click', send);
+  $('#composer-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  });
+  $('#composer-input').addEventListener('input', (event) => {
+    const el = event.target;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  });
+})();
+</script>
+</body>
+</html>

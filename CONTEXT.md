@@ -91,6 +91,34 @@
 | **General Conversation (通用对话)** | Running a work session as no Work Assistant: no persona prompt, no bound Skills. An explicit user choice or fallback outcome, not an error state. |
 | **Routing Hints (路由提示)** | Optional per-assistant disambiguation text fed to the Assistant Router alongside the description. |
 
+## Personal Agent (个人助手团队)
+
+| Term | Definition |
+| --- | --- |
+| **Team (团队)** | The local container that owns a roster of Teammates, Channels and Workflows. One desktop installation has one Team; remote humans and multi-device membership are out of scope. |
+| **Teammate (队友)** | A persistent, named AI collaborator with its own instructions, model, avatar and optional working directories. It can be talked to directly, exchange Mailbox messages, speak in Channels and execute Tickets, and keeps its identity across provider switches and restarts. _Avoid_: agent, bot, worker. |
+| **Engine Teammate (引擎队友)** | A runtime sub-agent an engine spawns inside one chat session — the existing Agent Team mechanism with a team context, teammate transcripts and a team status bar. It has no persisted identity or workspace of its own. Not a **Teammate**. _Avoid_: teammate, sub-agent. |
+| **Teammate Template (队友模板)** | An existing persona a Teammate can be created from: a Chat Agent file or a Work Assistant. A template is a starting point, not the Teammate's identity. |
+| **Direct Conversation (直接对话)** | The persistent conversation between the user and one Teammate. Never a Ticket: the user is present, so authorization is implicit. _Avoid_: DM thread, private chat. |
+| **Mailbox (邮箱)** | The delivery mechanism for messages between Teammates. A message carries content and an expectation of reply, never authorization. The Router receives a copy. _Avoid_: agent bus, queue. |
+| **Channel (频道)** | A shared conversation with several participants, human or Teammate. A Teammate speaks only when mentioned or assigned a task. _Avoid_: group chat, room. |
+| **Channel Participant (频道成员)** | A member of a Channel, either the local human or a Teammate. Its kind is recorded so remote humans can be added later without reshaping the model. |
+| **Workflow (工作流)** | A reusable, ordered definition of Steps that combines Teammates, models and Approval Steps. Each Step's output feeds the next. Distinct from an **Orchestration Graph**, where edges only trigger and no data flows. _Avoid_: routine, pipeline, flow. |
+| **Workflow Run (工作流运行)** | One execution of a Workflow. Maps to exactly one Ticket; each Step becomes an Assignment under it. |
+| **Step (步骤)** | One unit inside a Workflow: a named Teammate, an optional model override and an instruction. |
+| **Approval Step (审批步骤)** | A Step that waits for the user's decision before the Workflow continues. |
+
+## Super Agent (超级代理)
+
+| Term | Definition |
+| --- | --- |
+| **Router (协调者)** | The fixed first Teammate and project manager: coordinates across Teammates, creates Tickets and summarizes. Visible and talkable like any Teammate, but never executes work itself. _Avoid_: dispatcher, orchestrator. |
+| **Mandate (授权)** | The immutable authorization behind a Ticket: policy version, scope, strength and basis. Expanding scope requires a new Ticket. |
+| **Ticket (工单)** | One authorized unit of unattended work. Owns its Mandate, inputs, Assignments and ending state; its life is independent of any engine process. |
+| **Assignment (执行)** | The binding between a Ticket and one Teammate's execution, identified by a teammate and a working directory. A Workflow Step is one Assignment. |
+| **Attention (待处理)** | A concrete question or permission request that waits for the user; it persists until answered and stays auditable afterwards. |
+| **Worker (执行角色)** | The role a Teammate plays during one Assignment. Not a separate entity. _Avoid_: worker agent, sub-agent. |
+
 ## Operations
 
 | Term | Definition |
