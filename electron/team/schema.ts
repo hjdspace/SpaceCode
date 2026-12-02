@@ -1,0 +1,139 @@
+/**
+ * 团队域 SQLite schema 与向前迁移。
+ *
+ * 版本单调递增，迁移只前进不降级；每个迁移在同一个事务里执行并更新
+ * `schema_version` 单行表。业务表按 ticket 地图分期加入：
+ *  - v1（PA-01）：只建 `schema_version` 与最小 `teams`；
+ *  - v2（PA-02）：旧 Super Agent 数据导入目标表与导入台账 / quarantine。
+ *
+ * 迁移 SQL 一律 `IF NOT EXISTS`，重复执行安全；真正的「只迁移一次」由
+ * schema_version 水位保证。
+ */
+import type { Database as DatabaseType } from 'better-sqlite3'
+
+export interface TeamMigration {
+  version: number
+  up: (db: DatabaseType) => void
+}
+
+const MIGRATION_V1 = `
+CREATE TABLE IF NOT EXISTS schema_version (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  version INTEGER NOT NULL,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS teams (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`
+
+/**
+ * PA-02 导入目标表：保留旧领域记录的完整快照（payload_json），同时把
+ * 后续查询需要的字段平铺出来。旧 Worker 没有持久队友身份，全部归默认团队，
+ * 不伪造历史队友（ADR 0021 §21）。
+ */
+const MIGRATION_V2 = `
+CREATE TABLE IF NOT EXISTS legacy_imports (
+  source_key TEXT PRIMARY KEY,
+  project_key TEXT NOT NULL,
+  team_id TEXT NOT NULL,
+  state_seq INTEGER NOT NULL,
+  ticket_count INTEGER NOT NULL DEFAULT 0,
+  assignment_count INTEGER NOT NULL DEFAULT 0,
+  input_count INTEGER NOT NULL DEFAULT 0,
+  report_count INTEGER NOT NULL DEFAULT 0,
+  attention_count INTEGER NOT NULL DEFAULT 0,
+  backup_path TEXT,
+  imported_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS import_quarantine (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  project_key TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  raw TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tickets (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  project_key TEXT NOT NULL,
+  legacy_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  state TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_project ON tickets(project_key);
+
+CREATE TABLE IF NOT EXISTS assignments (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  project_key TEXT NOT NULL,
+  ticket_id TEXT NOT NULL,
+  legacy_id TEXT NOT NULL,
+  state TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assignments_ticket ON assignments(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_assignments_project ON assignments(project_key);
+
+CREATE TABLE IF NOT EXISTS inputs (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  project_key TEXT NOT NULL,
+  ticket_id TEXT NOT NULL,
+  legacy_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inputs_ticket ON inputs(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_inputs_project ON inputs(project_key);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  project_key TEXT NOT NULL,
+  ticket_id TEXT NOT NULL,
+  legacy_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reports_ticket ON reports(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_reports_project ON reports(project_key);
+
+CREATE TABLE IF NOT EXISTS attentions (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  project_key TEXT NOT NULL,
+  ticket_id TEXT NOT NULL,
+  legacy_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  asked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attentions_ticket ON attentions(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_attentions_project ON attentions(project_key);
+`
+
+export const TEAM_MIGRATIONS: TeamMigration[] = [
+  {
+    version: 1,
+    up: (db) => db.exec(MIGRATION_V1),
+  },
+  {
+    version: 2,
+    up: (db) => db.exec(MIGRATION_V2),
+  },
+]
+
+export const TEAM_SCHEMA_VERSION = TEAM_MIGRATIONS[TEAM_MIGRATIONS.length - 1].version

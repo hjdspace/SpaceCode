@@ -10,7 +10,7 @@
  * All window creation, tray, menu, and IPC handler logic lives in
  * dedicated modules under electron/windows/ and electron/ipc/.
  */
-import { app, globalShortcut, BrowserWindow, ipcMain, session } from 'electron'
+import { app, globalShortcut, BrowserWindow, ipcMain, session, dialog } from 'electron'
 import { resolve } from 'path'
 import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { config } from 'dotenv'
@@ -80,6 +80,8 @@ import {
 } from './superAgent/superAgentIpc'
 import type { SuperAgentService } from './superAgent/service'
 import { defaultSuperAgentEngineBridge } from './superAgent/engineBridge'
+import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize'
+import { TeamDatabaseError } from './team/database'
 import { registerVoiceShortcut, unregisterVoiceShortcut } from './voice/voiceShortcut'
 
 // claudeCode handler channel 名从表派生 — main.ts 侧仅 engineSourceChanged 一个 handler
@@ -256,6 +258,8 @@ let genuiSandboxDevServer: SandboxStaticServer | null = null
 const terminalManager = new TerminalManager()
 // T11 #81：Super Agent 服务实例 —— before-quit 显式 shutdown 有界收尾用
 let superAgentService: SuperAgentService | null = null
+// PA-01/PA-02：团队域 SQLite 连接与旧数据导入结果（主进程单写者）
+let teamStorage: TeamStorageHandle | null = null
 
 // ============================================================
 // App Lifecycle
@@ -275,6 +279,30 @@ app.whenReady().then(async () => {
   // 回放早期日志
   for (const earlyMsg of earlyLogs) {
     debug('Startup', earlyMsg)
+  }
+
+  // PA-01/PA-02：团队库是全量数据迁移的落点。打开或导入失败时拒绝进入新版本：
+  // 旧 super-agent 目录保持原样，不让应用带着半迁移状态继续跑。
+  try {
+    teamStorage = initializeTeamStorage({ userDataDir: app.getPath('userData') })
+    const { totals, projects } = teamStorage.legacyImport
+    info(
+      'Startup',
+      `Team storage ready | schema=${teamStorage.db.schemaVersion} | importedProjects=${projects.length} | tickets=${totals.tickets}`,
+    )
+    if (teamStorage.db.lastBackupPath) {
+      info('Startup', `Team schema backup | ${teamStorage.db.lastBackupPath}`)
+    }
+  } catch (err) {
+    const code = err instanceof TeamDatabaseError ? err.code : 'unknown'
+    const reason = err instanceof Error ? err.message : String(err)
+    error('Startup', `Team storage initialization failed | code=${code} | ${reason}`, err)
+    dialog.showErrorBox(
+      'SpaceCode 启动失败',
+      `团队数据库初始化失败（${code}）。\n旧数据目录已保留，可升级或回退后再试。\n\n${reason}`,
+    )
+    app.quit()
+    return
   }
 
   // Splash + main window
@@ -645,6 +673,11 @@ app.on('before-quit', async () => {
     if (!superAgentService) return
     await superAgentService.shutdownAll()
     superAgentService = null
+  })
+  await runQuitStep('teamStorageClose', async () => {
+    if (!teamStorage) return
+    teamStorage.close()
+    teamStorage = null
   })
   await runQuitStep('hideDockIcon', hideDockIcon)
   await runQuitStep('installUpdateOnQuit', installUpdateOnQuit)
