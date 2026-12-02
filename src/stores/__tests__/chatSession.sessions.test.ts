@@ -137,6 +137,30 @@ describe('chatSession createSession', () => {
     expect(store.normalSessions.map(s => s.id)).toEqual(['chat-1'])
     expect(store.sessions.map(s => s.id)).toContain('router-1')
   })
+
+  it('keeps an unsent placeholder draft out of the list until the first message names it', async () => {
+    const store = await loadStore()
+
+    const draft = store.createSession('新对话', 'D:/repo')
+
+    // 草稿仍在 sessions 里（ChatPanel 靠它渲染空会话），但不进侧栏列表：
+    // 用户可以在此期间切换项目目录，等首条消息落地后再按目录生成正式条目。
+    expect(store.sessions.map(s => s.id)).toContain(draft.id)
+    expect(store.normalSessions.map(s => s.id)).not.toContain(draft.id)
+
+    store.addMessage({ role: 'user', content: '重构目录结构' }, draft.id)
+
+    expect(store.normalSessions.map(s => s.id)).toContain(draft.id)
+    expect(draft.title).toBe('重构目录结构')
+  })
+
+  it('keeps sessions with an explicit title in the list even before the first message', async () => {
+    const store = await loadStore()
+
+    const named = store.createSession('代码评审', 'D:/repo')
+
+    expect(store.normalSessions.map(s => s.id)).toContain(named.id)
+  })
 })
 
 describe('chatSession deleteSession', () => {

@@ -49,6 +49,19 @@ const PLACEHOLDER_SESSION_TITLES = new Set<string>(
 )
 PLACEHOLDER_SESSION_TITLES.add('New Chat')
 
+/**
+ * 空草稿会话：刚「新建对话」建出来、还没发过任何消息、标题仍是占位文案。
+ *
+ * 这种会话不进侧栏列表 —— 用户常常先新建、再切换项目目录，最后才发消息。
+ * 首条消息落地时 addMessage 会把标题换成消息摘要，条目这才按当时的项目目录出现。
+ * ephemeral / observedSession 有自己的展示通道，不算草稿。
+ */
+function isDraftSession(session: Session): boolean {
+  if (session.ephemeral || session.observedSession) return false
+  if ((session.messages?.length ?? 0) > 0) return false
+  return PLACEHOLDER_SESSION_TITLES.has(session.title)
+}
+
 // AI 标题请求的 in-flight 互斥：结果返回前同一会话不重复发起，避免重发消息反复烧 token。
 const aiTitlePendingSessions = new Set<string>()
 
@@ -225,12 +238,17 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     sessions.value.find(s => s.id === currentSessionId.value) || null
   )
 
-  /** 普通聊天会话（不含 Super Agent Router、不含已归档、不含已归档工作区）：侧边栏与模式切换只消费这份列表。 */
+  /**
+   * 普通聊天会话（不含 Super Agent Router、不含已归档、不含已归档工作区、不含空草稿）：
+   * 侧边栏与模式切换只消费这份列表。空草稿见 isDraftSession —— 它要等首条消息落地后
+   * 才以正式条目出现。
+   */
   const normalSessions = computed(() =>
     sessions.value.filter(s =>
       (s.sessionType ?? 'chat') === 'chat'
       && !s.archived
-      && !isWorkspaceArchived(s.workingDirectory),
+      && !isWorkspaceArchived(s.workingDirectory)
+      && !isDraftSession(s),
     )
   )
 
