@@ -39,6 +39,8 @@ export default {
   externalBadge: '其他会话已改',
   stageSessionFiles: '暂存本会话',
   stageSessionFilesHint: '只暂存本会话写过的文件，不带上其他会话的未提交改动',
+  expandAllDiffs: '全部展开',
+  collapseAllDiffs: '全部折叠',
   currentTurn: '本轮',
   earlierTurns: '更早 ({count})',
   branch: '分支',

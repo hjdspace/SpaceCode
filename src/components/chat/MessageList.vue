@@ -30,14 +30,18 @@
           class="window-item"
           :class="{ 'is-windowed': windowEnabled }"
         >
-          <!-- 用户消息：始终用 MessageItem（bubble 渲染） -->
+          <!-- 用户消息：始终用 MessageItem（bubble 渲染）。
+               历史恢复等路径可能产生连续用户消息，必须逐条渲染 —— 只取 messages[0]
+               会把后面的真实消息静默吞掉（如模型切换面包屑后紧跟的用户 prompt）。 -->
           <div v-if="item.type === 'user-group'" :data-minimap-id="item.group!.messages[0].id" class="minimap-anchor">
             <MessageItem
-              :message="item.group!.messages[0]"
+              v-for="userMsg in item.group!.messages"
+              :key="userMsg.id"
+              :message="userMsg"
               :session-id="props.sessionId"
               :readonly="props.readonly"
               :presentation="props.presentation"
-              :can-rewind="!props.readonly && mode !== 'design' && item.group!.messages[0].id !== props.messages[props.messages.length - 1]?.id"
+              :can-rewind="!props.readonly && mode !== 'design' && userMsg.id !== props.messages[props.messages.length - 1]?.id"
               @tool-submit="(mId, tId, ans) => emit('toolSubmit', mId, tId, ans)"
               @tool-skip="(mId, tId) => emit('toolSkip', mId, tId)"
               @rewind="(msg) => emit('rewind', msg)"

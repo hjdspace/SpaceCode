@@ -184,4 +184,36 @@ describe('chatSession hydrate race protection', () => {
     // 不再伪装成"刚刚发送"——保留引擎写入的原始时间戳
     expect(msgs[0].timestamp).toBe(Date.parse('2026-08-20T11:33:53.117Z'))
   })
+
+  it('keeps user images after JSONL hydration replaces the message list', async () => {
+    mocks.getFullSession.mockResolvedValue({
+      messages: [
+        {
+          type: 'user',
+          uuid: 'u-img',
+          timestamp: '2026-08-20T11:33:53.117Z',
+          message: {
+            role: 'user',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'zzz' } },
+              { type: 'text', text: '@image:"cc799865-eb33-43d5-95f7-29a52e16f629" 如截图' },
+            ],
+          },
+        },
+      ],
+    })
+
+    seedSession('img-session')
+    const store = useChatSessionStore()
+
+    await store.selectSession('img-session')
+    await flushMicrotasks()
+
+    const msg = store.sessions.find(s => s.id === 'img-session')!.messages[0]
+    expect(msg.imageAttachments).toHaveLength(1)
+    expect(msg.imageAttachments![0]).toMatchObject({
+      id: 'cc799865-eb33-43d5-95f7-29a52e16f629',
+      previewUrl: 'data:image/png;base64,zzz',
+    })
+  })
 })

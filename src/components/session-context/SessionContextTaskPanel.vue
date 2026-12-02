@@ -90,6 +90,15 @@
         </div>
         <div class="sc-review-actions">
           <button
+            class="sc-icon-btn"
+            :disabled="reviewFilePaths.length === 0"
+            :title="allDiffsExpanded ? t('sessionContext.collapseAllDiffs') : t('sessionContext.expandAllDiffs')"
+            @click="toggleAllDiffs"
+          >
+            <ChevronsDownUp v-if="allDiffsExpanded" :size="14" />
+            <ChevronsUpDown v-else :size="14" />
+          </button>
+          <button
             class="sc-action-btn"
             :disabled="stageablePaths.length === 0 || stagingInProgress"
             :title="t('sessionContext.stageSessionFilesHint')"
@@ -165,7 +174,7 @@ import { useI18n } from 'vue-i18n'
 import {
   ClipboardList, FileDiff, X, ChevronRight,
   CheckCircle2, Loader2, Circle, Lock,
-  Maximize2, Minimize2
+  Maximize2, Minimize2, ChevronsUpDown, ChevronsDownUp
 } from 'lucide-vue-next'
 import { useSessionContext } from '@/stores/sessionContext'
 import { useSessionFileChangesStore, type SessionChangeRow } from '@/stores/sessionFileChanges'
@@ -259,6 +268,30 @@ const progressPercent = computed(() => {
   const { completed, total } = taskProgress.value
   return total > 0 ? (completed / total) * 100 : 0
 })
+
+const reviewFilePaths = computed(() => reviewSections.value.flatMap(section => section.files.map(file => file.path)))
+const allDiffsExpanded = computed(() =>
+  reviewFilePaths.value.length > 0 && reviewFilePaths.value.every(path => sessionContext.isReviewFileExpanded(path)),
+)
+
+/** 一键展开/折叠所有文件的 diff；展开时顺带补加载尚未取过的 diff */
+async function toggleAllDiffs() {
+  const paths = reviewFilePaths.value
+  if (paths.length === 0) return
+
+  if (allDiffsExpanded.value) {
+    for (const path of [...sessionContext.expandedReviewFiles]) {
+      sessionContext.toggleReviewFile(path)
+    }
+    return
+  }
+
+  for (const path of paths) {
+    if (!sessionContext.isReviewFileExpanded(path)) sessionContext.toggleReviewFile(path)
+  }
+  const pending = paths.filter(path => !diffData[path] && !loadingDiffs.value.has(path))
+  await Promise.all(pending.map(path => loadFileDiff(path)))
+}
 
 const scmStore = useScmStore()
 const stagingInProgress = ref(false)
@@ -610,6 +643,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   flex-shrink: 0;
 
   &:hover { background: var(--bg-hover); color: var(--text-primary); }
+  &:disabled { opacity: 0.45; cursor: not-allowed; background: transparent; color: var(--text-secondary); }
 }
 
 // Tasks view

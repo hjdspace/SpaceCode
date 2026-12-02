@@ -230,4 +230,32 @@ describe('SessionContextTaskPanel diff 来源', () => {
     expect(diffCalls.getReviewDiff).toHaveBeenLastCalledWith(ROOT, outside)
     expect(wrapper.find('.sc-diff-block').text()).toContain('whole file body')
   })
+
+  it('一键展开所有文件的 diff，再点一次全部折叠', async () => {
+    diffCalls.getReviewDiff.mockResolvedValue({ hunks: gitHunks })
+
+    const wrapper = mountPanel(
+      [assistant([
+        { tool: 'Write', path: `${ROOT}/src/a.ts` },
+        { tool: 'Edit', path: `${ROOT}/src/b.ts` },
+      ])],
+      {
+        'src/a.ts': { additions: 1, deletions: 0 },
+        'src/b.ts': { additions: 1, deletions: 0 },
+      },
+    )
+
+    const toggle = () => wrapper.find('.sc-review-actions .sc-icon-btn')
+    expect(toggle().attributes('title')).toBe('全部展开')
+
+    await toggle().trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.sc-diff-block')).toHaveLength(2)
+    expect(diffCalls.getReviewDiff).toHaveBeenCalledTimes(2)
+    expect(toggle().attributes('title')).toBe('全部折叠')
+
+    await toggle().trigger('click')
+    expect(wrapper.findAll('.sc-diff-block')).toHaveLength(0)
+  })
 })

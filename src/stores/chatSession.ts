@@ -146,10 +146,10 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     // 这些消息不在后续读取的 JSONL 快照里，回写时必须保留（见 hydrateSessionsFromJsonl）。
     const messageIdsAtStart = new Set(session.messages.map(m => m.id))
     try {
-      await Promise.all([
-        hydrateImageAttachments([session]),
-        hydrateSessionsFromJsonl([session], messageIdsAtStart),
-      ])
+      // JSONL 重建会整体替换 session.messages，图片附件必须等它落地后再从
+      // chat-images 回填，否则回填结果会被覆盖（表现为重开会话后截图消失）。
+      await hydrateSessionsFromJsonl([session], messageIdsAtStart)
+      await hydrateImageAttachments([session])
     } catch (err) {
       console.error('[ChatStore] hydrateSingleSession failed:', err)
     }

@@ -39,6 +39,8 @@ export default {
   externalBadge: 'edited elsewhere',
   stageSessionFiles: 'Stage session',
   stageSessionFilesHint: 'Stage only the files this session wrote, leaving other sessions\u2019 changes unstaged',
+  expandAllDiffs: 'Expand all',
+  collapseAllDiffs: 'Collapse all',
   currentTurn: 'This turn',
   earlierTurns: 'Earlier ({count})',
   branch: 'Branch',

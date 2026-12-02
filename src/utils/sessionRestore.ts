@@ -187,6 +187,49 @@ export function buildMessagesFromHistory(
     return String(content)
   }
 
+  // ── 本地命令脚手架识别 ──
+  // UI 切换模型走 set_model control_request，引擎会向转录写入一组只给模型看的记录：
+  //   <command-name>/model</command-name>… + <local-command-stdout>Set model to …</local-command-stdout>
+  // 运行时前端从不把它们渲染成用户气泡（切换模型只发控制请求，不建消息）。
+  // 若恢复时把命令记录当用户消息，它会和紧随其后的真实 prompt 变成连续 user 消息，
+  // 再被 MessageList 的分组（只渲染首条）吞掉 —— 表现为「用户消息变成了 /model sonnet」。
+  //
+  // 判定：命令记录没有 turnOrigin（不是用户经 SDK 发出的真实命令），且下一条非 meta
+  // 用户记录就是本地命令输出。真实调用的技能/命令带 turnOrigin: 'sdk'，不受影响。
+  const userRecordText = (record: JsonlRecord): string => {
+    const content = record.message?.content
+    if (typeof content === 'string') return content
+    if (!Array.isArray(content)) return ''
+    return content
+      .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text as string)
+      .join('')
+  }
+
+  const localCommandScaffolding = new Set<JsonlRecord>()
+  const rawRecordList = rawMessages as JsonlRecord[]
+  for (let i = 0; i < rawRecordList.length; i++) {
+    const record = rawRecordList[i]
+    if (!record || record.type !== 'user') continue
+    if (record.isMeta === true || record.isVisibleInTranscriptOnly === true) continue
+    const text = userRecordText(record)
+    if (!text.includes('<command-name>') && !text.includes('<command-message>')) continue
+    if (record.turnOrigin) continue
+    for (let j = i + 1; j < rawRecordList.length; j++) {
+      const next = rawRecordList[j]
+      if (!next || next.type !== 'user') continue
+      if (next.isMeta === true || next.isVisibleInTranscriptOnly === true) continue
+      const nextText = userRecordText(next)
+      if (
+        nextText.includes('<local-command-stdout>') ||
+        nextText.includes('<local-command-stderr>')
+      ) {
+        localCommandScaffolding.add(record)
+      }
+      break
+    }
+  }
+
   // JSONL 由引擎原样落盘、字段随版本演进：统一按宽松记录形状消费，未知字段走索引签名
   for (const raw of rawMessages as JsonlRecord[]) {
     if (!raw || typeof raw !== 'object') continue
@@ -218,6 +261,7 @@ export function buildMessagesFromHistory(
     if (raw.type === 'user' && (subagentMode || !raw.isSidechain) && raw.message?.content !== undefined) {
       const content = raw.message.content
       const textParts: string[] = []
+      const imageBlocks: Array<{ mimeType: string; dataUrl: string }> = []
       const toolResults: Array<{ tool_use_id: string; output: string; isError: boolean }> = []
 
       if (typeof content === 'string') {
@@ -234,7 +278,19 @@ export function buildMessagesFromHistory(
               isError: !!block.is_error,
             })
           } else if (block.type === 'image') {
-            textParts.push('[image]')
+            // 引擎把用户发的图片以 base64 content block 落进 JSONL。这里必须还原成
+            // imageAttachments：正文里的 @image:"<id>" marker 只有配合同 id 的附件
+            // 才会渲染成缩略图 chip，否则重开会话后只剩裸 marker 文本（截图看不见）。
+            const source = (block as { source?: { type?: string; media_type?: string; data?: string; url?: string } }).source
+            if (source?.type === 'base64' && typeof source.data === 'string' && source.data) {
+              const mimeType = source.media_type || 'image/png'
+              imageBlocks.push({ mimeType, dataUrl: `data:${mimeType};base64,${source.data}` })
+            } else if (source?.type === 'url' && typeof source.url === 'string' && source.url) {
+              imageBlocks.push({ mimeType: 'image/png', dataUrl: source.url })
+            } else {
+              // 无法识别的图片块（如 file source）保留占位，避免消息整体消失
+              textParts.push('[image]')
+            }
           }
         }
       }
@@ -253,6 +309,18 @@ export function buildMessagesFromHistory(
       const parsedPrompt = parseEngineUserPrompt(textParts.join(''))
       const userText = parsedPrompt.text
       const promptAttachments = buildPromptFileAttachments(parsedPrompt.fileRefs)
+
+      // 正文里的 @image:"<id>" marker 与 image content block 按出现顺序一一对应。
+      // 图片字节直接取 JSONL 里的 base64，不依赖 chat-images 目录是否还留着。
+      const imageMarkerIds = [...userText.matchAll(/@image:"([0-9a-f-]+)"/g)].map(m => m[1])
+      const imageAttachments: ImageAttachment[] = imageBlocks.map((block, index) => ({
+        id: imageMarkerIds[index] ?? crypto.randomUUID(),
+        name: 'image',
+        type: 'image',
+        mimeType: block.mimeType,
+        previewUrl: block.dataUrl,
+        data: block.dataUrl,
+      }))
 
       // 过滤引擎合成的占位/中断消息，与引擎 isNotEmptyMessage 行为一致：
       // 这些文本对模型可见，但不应渲染成用户气泡。否则历史重建后主时间线会多出
@@ -297,6 +365,9 @@ export function buildMessagesFromHistory(
         const isSkillFormat = strippedText.includes('<skill-format>true</skill-format>')
 
         if (cmdMessageMatch || cmdNameMatch) {
+          // 本地命令脚手架（模型切换 / CLI 本地命令）不是用户真实输入，恢复时丢弃。
+          if (localCommandScaffolding.has(raw)) continue
+
           // 提取命令名（优先从 command-name 标签，它包含 / 前缀）
           const commandName = cmdNameMatch
             ? cmdNameMatch[1].trim()
@@ -332,8 +403,8 @@ export function buildMessagesFromHistory(
       }
 
       if (!userText && toolResults.length > 0) continue
-      // 纯附件消息（只挂了文件、没打字）也要保留，否则重开后卡片消失
-      if (!userText && promptAttachments.length === 0) continue
+      // 纯附件消息（只挂了文件/图片、没打字）也要保留，否则重开后卡片/缩略图消失
+      if (!userText && promptAttachments.length === 0 && imageAttachments.length === 0) continue
 
       // ── 自动重试去重 ──
       // 跳过由 resendForRetry 产生的重复用户消息。判定条件：
@@ -352,7 +423,6 @@ export function buildMessagesFromHistory(
 
       // 提取附件（引擎正文里的文件引用 / 旧版 raw.attachments / 图片）
       const attachments: Attachment[] = [...promptAttachments]
-      const imageAttachments: ImageAttachment[] = []
       if (Array.isArray(raw.attachments)) {
         for (const att of raw.attachments) {
           if (!att) continue

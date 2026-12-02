@@ -776,13 +776,53 @@ describe('buildMessagesFromHistory — user attachments', () => {
     expect(messages[0].attachments![1]).toEqual({ name: 'dir', path: '', isFolder: true })
   })
 
-  it('renders an image-only user message as [image]', () => {
+  it('restores image content blocks as imageAttachments instead of a [image] placeholder', () => {
     const messages = buildMessagesFromHistory([
-      { type: 'user', uuid: 'u1', message: { role: 'user', content: [{ type: 'image', data: 'data:image/png;base64,zzz' }] } },
+      {
+        type: 'user',
+        uuid: 'u1',
+        message: {
+          role: 'user',
+          content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'zzz' } }],
+        },
+      },
     ])
 
     expect(messages).toHaveLength(1)
-    expect(messages[0].content).toBe('[image]')
+    expect(messages[0].content).toBe('')
+    expect(messages[0].imageAttachments).toHaveLength(1)
+    expect(messages[0].imageAttachments![0]).toMatchObject({
+      type: 'image',
+      mimeType: 'image/png',
+      previewUrl: 'data:image/png;base64,zzz',
+      data: 'data:image/png;base64,zzz',
+    })
+  })
+
+  it('pairs @image markers with content blocks so the chip renders after reload', () => {
+    const messages = buildMessagesFromHistory([
+      {
+        type: 'user',
+        uuid: 'u1',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'aaa' } },
+            { type: 'text', text: '@image:"cc799865-eb33-43d5-95f7-29a52e16f629" 如截图\n\nAttachments: [File: image.png]\n\nImages: [Image: image.png]' },
+          ],
+        },
+      },
+    ])
+
+    expect(messages).toHaveLength(1)
+    expect(messages[0].content).toContain('@image:"cc799865-eb33-43d5-95f7-29a52e16f629"')
+    expect(messages[0].imageAttachments).toHaveLength(1)
+    expect(messages[0].imageAttachments![0]).toMatchObject({
+      id: 'cc799865-eb33-43d5-95f7-29a52e16f629',
+      mimeType: 'image/jpeg',
+      previewUrl: 'data:image/jpeg;base64,aaa',
+      data: 'data:image/jpeg;base64,aaa',
+    })
   })
 })
 
@@ -979,6 +1019,85 @@ describe('buildMessagesFromHistory — skill command reconstruction', () => {
 
     expect(messages[0].content).toBe('/docs how do I test')
     expect(messages[1].content).toBe('normal hello')
+  })
+})
+
+describe('buildMessagesFromHistory — 本地命令脚手架', () => {
+  it('skips SDK model-switch breadcrumbs so the following prompt stays visible', () => {
+    const messages = buildMessagesFromHistory([
+      {
+        type: 'user',
+        uuid: 'c1',
+        isMeta: true,
+        message: {
+          role: 'user',
+          content: '<local-command-caveat>Caveat: local command scaffolding</local-command-caveat>',
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'c2',
+        promptId: 'p1',
+        message: {
+          role: 'user',
+          content: `<command-name>/model</command-name>
+<command-message>model</command-message>
+<command-args>sonnet</command-args>`,
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'c3',
+        promptId: 'p1',
+        message: {
+          role: 'user',
+          content: '<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>',
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'c4',
+        promptId: 'p1',
+        turnOrigin: 'sdk',
+        turnPosition: { promptIndex: 0, turnIndex: 1 },
+        message: { role: 'user', content: '提交' },
+      },
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        message: { role: 'assistant', content: [{ type: 'text', text: '已提交' }] },
+      },
+    ])
+
+    expect(messages).toHaveLength(2)
+    expect(messages[0].role).toBe('user')
+    expect(messages[0].content).toBe('提交')
+    expect(messages[1].role).toBe('assistant')
+  })
+
+  it('keeps a user-invoked slash command that carries turnOrigin', () => {
+    const messages = buildMessagesFromHistory([
+      {
+        type: 'user',
+        uuid: 'u1',
+        turnOrigin: 'sdk',
+        turnPosition: { promptIndex: 0, turnIndex: 1 },
+        message: {
+          role: 'user',
+          content: `<command-message>impeccable</command-message>
+<command-name>/impeccable</command-name>`,
+        },
+      },
+      {
+        type: 'user',
+        uuid: 'u2',
+        turnOrigin: 'sdk',
+        turnPosition: { promptIndex: 0, turnIndex: 2 },
+        message: { role: 'user', content: '继续' },
+      },
+    ])
+
+    expect(messages.map((message) => message.content)).toEqual(['/impeccable', '继续'])
   })
 })
 
