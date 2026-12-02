@@ -29,10 +29,11 @@ import {
   teamBackupDir,
   type TeamDatabase,
 } from './database'
+import { DEFAULT_TEAM_ID, DEFAULT_TEAM_NAME } from './constants'
+
+export { DEFAULT_TEAM_ID, DEFAULT_TEAM_NAME }
 
 export const LEGACY_SUPER_AGENT_DIR = 'super-agent/projects'
-export const DEFAULT_TEAM_ID = 'team-default'
-export const DEFAULT_TEAM_NAME = 'Personal Team'
 export const LEGACY_IMPORT_SOURCE_PREFIX = 'super-agent:'
 
 const QUARANTINE_RAW_LIMIT = 4000

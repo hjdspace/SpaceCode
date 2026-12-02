@@ -12,12 +12,46 @@
  * （TeamContext / teammateTranscripts）无关，两者类型与列表不得合并。
  */
 import { defineNamespace, type DeriveEventApi, type DeriveRendererApi } from '@/shared/channelMap'
+import type { EffortLevel } from '@/shared/effort'
+import type { PermissionMode } from '@/shared/channels/claudeCode'
+import type { TeammateAvatarHue } from '@/shared/teammateAvatar'
 import type { TeamErrorPayload } from '@electron/team/errors'
 
 export const TEAM_PREFIX = 'team:'
 
 /** teamId 的最大长度；超出视为越界参数。 */
 export const TEAM_ID_MAX_LENGTH = 128
+
+/** Teammate 持久实体的状态；状态优先级（等待/工作/未读/空闲）在 PA-12 投影。 */
+export const TEAMMATE_STATUSES = [
+  'idle',
+  'working',
+  'waiting',
+  'failed',
+  'responded',
+  'asleep',
+] as const
+export type TeammateStatus = (typeof TEAMMATE_STATUSES)[number]
+
+export const TEAMMATE_NAME_MAX_LENGTH = 80
+export const TEAMMATE_TITLE_MAX_LENGTH = 80
+export const TEAMMATE_PROVIDER_MAX_LENGTH = 40
+export const TEAMMATE_MODEL_MAX_LENGTH = 160
+export const TEAMMATE_INSTRUCTIONS_MAX_LENGTH = 200_000
+export const TEAMMATE_DIRECTORY_MAX_ITEMS = 32
+export const TEAMMATE_DIRECTORY_MAX_LENGTH = 1024
+export const TEAMMATE_LIST_MAX_ITEMS = 64
+export const TEAMMATE_LIST_ITEM_MAX_LENGTH = 128
+export const TEAMMATE_ID_MAX_LENGTH = 128
+export const TEAMMATE_AVATAR_URL_MAX_LENGTH = 2048
+
+/** 队友权限档位沿用会话级 PermissionMode，避免两套口径。 */
+export const TEAMMATE_PERMISSION_PROFILES: readonly PermissionMode[] = [
+  'default',
+  'plan',
+  'acceptEdits',
+  'bypassPermissions',
+]
 
 /** 团队行投影（PA-04 起由持久实体填充）。 */
 export interface TeamSummary {
@@ -27,11 +61,67 @@ export interface TeamSummary {
   updatedAt: string
 }
 
+/**
+ * 队友实体投影。导入模板时复制这些字段，之后队友独立演化；
+ * 模板本身不在库里保留引用。
+ */
+export interface TeammateSummary {
+  id: string
+  teamId: string
+  name: string
+  title: string
+  instructions: string
+  provider: string
+  model: string
+  reasoningEffort: EffortLevel
+  avatarSeed: string
+  avatarHue: TeammateAvatarHue | null
+  avatarColor: string | null
+  avatarUrl: string | null
+  directoryBindings: string[]
+  skills: string[]
+  mcpServers: string[]
+  permissionProfile: PermissionMode
+  status: TeammateStatus
+  archivedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** 创建空白队友的最小输入；缺省字段由服务端补默认值。 */
+export interface TeammateDraft {
+  name: string
+  title?: string
+  instructions?: string
+  provider?: string
+  model: string
+  reasoningEffort?: EffortLevel
+  avatarSeed?: string
+  avatarHue?: TeammateAvatarHue | null
+  avatarColor?: string | null
+  avatarUrl?: string | null
+  directoryBindings?: string[]
+  skills?: string[]
+  mcpServers?: string[]
+  permissionProfile?: PermissionMode
+}
+
+/** 编辑队友：所有字段可选，缺省表示保持原值。 */
+export type TeammatePatch = Partial<TeammateDraft>
+
+/** 模板来源：Chat Agent 文件或 Work Assistant。 */
+export const TEAMMATE_TEMPLATE_SOURCES = ['chat-agent', 'work-assistant'] as const
+export type TeammateTemplateSource = (typeof TEAMMATE_TEMPLATE_SOURCES)[number]
+
+/** 模板导入是快照：服务端复制字段，不保留对模板的引用。 */
+export type TeammateTemplateDraft = TeammateDraft & { source: TeammateTemplateSource }
+
 /** 团队状态投影。seq 是领域事件水位，Renderer 断档时据此重新拉取。 */
 export interface TeamState {
   seq: number
   asOf: number
   teams: TeamSummary[]
+  teammates: TeammateSummary[]
 }
 
 export type TeamProjectionReason = 'snapshot' | 'changed'
@@ -66,10 +156,45 @@ export interface TeamHealthCommand {
   type: 'team.health'
 }
 
-/** 后续域命令在此追加；门面是唯一分发入口。 */
-export type TeamCommand = TeamStateCommand | TeamHealthCommand
+/** 创建空白队友。teamId 缺省时落到默认团队（不存在则自动创建）。 */
+export interface TeamTeammateCreateCommand {
+  type: 'team.teammate.create'
+  teamId?: string
+  teammate: TeammateDraft
+}
 
-export type TeamCommandValue = TeamState | TeamHealthReport
+/** 编辑队友；archived 队友拒绝编辑。 */
+export interface TeamTeammateUpdateCommand {
+  type: 'team.teammate.update'
+  teamId?: string
+  teammateId: string
+  patch: TeammatePatch
+}
+
+/** 归档队友（PA-07 在此基础上加工单交接）。 */
+export interface TeamTeammateArchiveCommand {
+  type: 'team.teammate.archive'
+  teamId?: string
+  teammateId: string
+}
+
+/** 从 Chat Agent / Work Assistant 模板导入一份快照。 */
+export interface TeamTeammateImportCommand {
+  type: 'team.teammate.import'
+  teamId?: string
+  template: TeammateTemplateDraft
+}
+
+/** 后续域命令在此追加；门面是唯一分发入口。 */
+export type TeamCommand =
+  | TeamStateCommand
+  | TeamHealthCommand
+  | TeamTeammateCreateCommand
+  | TeamTeammateUpdateCommand
+  | TeamTeammateArchiveCommand
+  | TeamTeammateImportCommand
+
+export type TeamCommandValue = TeamState | TeamHealthReport | TeammateSummary
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

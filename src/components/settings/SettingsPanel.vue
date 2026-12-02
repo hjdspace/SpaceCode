@@ -64,6 +64,9 @@
             <ProfileCards
               v-else-if="activeTab === 'model'"
             />
+            <TeamSettings
+              v-else-if="activeTab === 'team'"
+            />
             <ToolsSettings
               v-else-if="activeTab === 'tools'"
               @change="onSettingsChange"
@@ -129,7 +132,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent, type AsyncComponentLoader } from 'vue'
 import {
   ArrowLeft,
-  Settings, Palette, Wrench, Keyboard, Bot, BarChart3, Zap, Monitor, Globe, Info, Smartphone, MessageCircle, Cat, BookOpenText, Mic, Archive, Image as ImageIcon, Route
+  Settings, Palette, Wrench, Keyboard, Bot, BarChart3, Zap, Monitor, Globe, Info, Smartphone, MessageCircle, Cat, BookOpenText, Mic, Archive, Image as ImageIcon, Route, Users
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -165,6 +168,7 @@ const MemorySettings = asyncSetting(() => import('./MemorySettings.vue'))
 const ArchiveSettings = asyncSetting(() => import('./ArchiveSettings.vue'))
 const ImageGenSettings = asyncSetting(() => import('./ImageGenSettings.vue'))
 const AssistantRoutingSettings = asyncSetting(() => import('./AssistantRoutingSettings.vue'))
+const TeamSettings = asyncSetting(() => import('../team/TeamSettings.vue'))
 
 const appStore = useAppStore()
 const settingsStore = useSettingsStore()
@@ -173,6 +177,7 @@ const { t } = useI18n()
 const settingMenuItems = computed(() => [
   { id: 'general', label: t('settings.general'), icon: Settings },
   { id: 'model', label: t('settings.modelSettings'), icon: Bot },
+  { id: 'team', label: t('team.navTitle'), icon: Users },
   { id: 'tools', label: t('settings.tools'), icon: Wrench },
   { id: 'voice-input', label: t('settings.voiceInput'), icon: Mic },
   { id: 'image-gen', label: t('settings.imageGen'), icon: ImageIcon },

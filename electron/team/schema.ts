@@ -4,7 +4,8 @@
  * 版本单调递增，迁移只前进不降级；每个迁移在同一个事务里执行并更新
  * `schema_version` 单行表。业务表按 ticket 地图分期加入：
  *  - v1（PA-01）：只建 `schema_version` 与最小 `teams`；
- *  - v2（PA-02）：旧 Super Agent 数据导入目标表与导入台账 / quarantine。
+ *  - v2（PA-02）：旧 Super Agent 数据导入目标表与导入台账 / quarantine；
+ *  - v3（PA-04）：持久 Teammate 实体；模板导入只复制字段，不保留引用。
  *
  * 迁移 SQL 一律 `IF NOT EXISTS`，重复执行安全；真正的「只迁移一次」由
  * schema_version 水位保证。
@@ -125,6 +126,36 @@ CREATE INDEX IF NOT EXISTS idx_attentions_ticket ON attentions(ticket_id);
 CREATE INDEX IF NOT EXISTS idx_attentions_project ON attentions(project_key);
 `
 
+/**
+ * PA-04 持久 Teammate。列表字段（目录绑定 / 技能 / MCP）以 JSON 文本落库，
+ * 读回时恢复成数组；模板导入只写入复制后的值，库里不保留模板引用。
+ */
+const MIGRATION_V3 = `
+CREATE TABLE IF NOT EXISTS teammates (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT 'anthropic',
+  model TEXT NOT NULL,
+  reasoning_effort TEXT NOT NULL DEFAULT 'high',
+  avatar_seed TEXT NOT NULL,
+  avatar_hue INTEGER,
+  avatar_color TEXT,
+  avatar_url TEXT,
+  directory_bindings_json TEXT NOT NULL DEFAULT '[]',
+  skills_json TEXT NOT NULL DEFAULT '[]',
+  mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+  permission_profile TEXT NOT NULL DEFAULT 'default',
+  status TEXT NOT NULL DEFAULT 'idle',
+  archived_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_teammates_team ON teammates(team_id, created_at);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -133,6 +164,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 2,
     up: (db) => db.exec(MIGRATION_V2),
+  },
+  {
+    version: 3,
+    up: (db) => db.exec(MIGRATION_V3),
   },
 ]
 

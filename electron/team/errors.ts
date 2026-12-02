@@ -10,10 +10,23 @@ export type TeamErrorCategory = 'missing' | 'refused' | 'conflict' | 'unavailabl
 export type TeamErrorCode =
   // missing：teamId 合法但库里没有
   | 'teamNotFound'
+  // missing：teammateId 合法但库里没有
+  | 'teammateNotFound'
   // refused：teamId 形态非法 / 命令形态非法 / 未注册的命令类型
   | 'invalidTeamId'
   | 'invalidCommand'
   | 'unknownCommand'
+  // refused：Teammate 字段校验
+  | 'invalidTeammateId'
+  | 'invalidTeammateName'
+  | 'invalidTeammateTitle'
+  | 'invalidTeammateProvider'
+  | 'invalidTeammateModel'
+  | 'invalidTeammateInput'
+  | 'invalidDirectoryBinding'
+  | 'invalidAvatar'
+  // refused：模板导入
+  | 'invalidTeammateTemplate'
   // refused：spec 预留的领域状态错误（PA-04 起由队友/频道/工作流命令产生）
   | 'teammateArchived'
   | 'channelArchived'
@@ -34,9 +47,19 @@ export type TeamErrorParams = Record<string, string | number>
 
 const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   teamNotFound: 'missing',
+  teammateNotFound: 'missing',
   invalidTeamId: 'refused',
   invalidCommand: 'refused',
   unknownCommand: 'refused',
+  invalidTeammateId: 'refused',
+  invalidTeammateName: 'refused',
+  invalidTeammateTitle: 'refused',
+  invalidTeammateProvider: 'refused',
+  invalidTeammateModel: 'refused',
+  invalidTeammateInput: 'refused',
+  invalidDirectoryBinding: 'refused',
+  invalidAvatar: 'refused',
+  invalidTeammateTemplate: 'refused',
   teammateArchived: 'refused',
   channelArchived: 'refused',
   notChannelMember: 'refused',

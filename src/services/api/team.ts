@@ -14,7 +14,7 @@ const invokeApi = createRendererApi(
   {
     state: () => ({
       ok: true as const,
-      value: { seq: 0, asOf: Date.now(), teams: [] },
+      value: { seq: 0, asOf: Date.now(), teams: [], teammates: [] },
     }),
     health: () => ({
       // 非桌面环境没有团队库：如实报告不可用，而不是假装健康。
