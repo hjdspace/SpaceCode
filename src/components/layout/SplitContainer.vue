@@ -22,7 +22,7 @@
  *    保持全局 LLM/CLI 状态一致。
  */
 import { watch } from 'vue'
-import { useSplitLayoutStore } from '@/stores/splitLayout'
+import { useSplitLayoutStore, contentForTab } from '@/stores/splitLayout'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useAppStore } from '@/stores/app'
 import PaneNodeView from './PaneNodeView.vue'
@@ -48,7 +48,9 @@ function syncActivePaneToGlobal() {
   if (!leaf) return
   const c = leaf.content
   if (c.kind === 'session' && c.tabId) {
-    const sid = c.tabId.startsWith('session-') ? c.tabId.slice('session-'.length) : c.tabId
+    // 只有 session-<id> 才是会话；'super-agent' / 'orchestration-*' / 'factory-*'
+    // 等功能 tab 复用 session kind 承载中置页身份，绝不能当成会话 id 去 selectSession。
+    const sid = c.tabId.startsWith('session-') ? c.tabId.slice('session-'.length) : ''
     if (sid && sessionStore.currentSessionId !== sid) {
       sessionStore.selectSession(sid)
     }
@@ -76,30 +78,27 @@ watch(
 )
 
 /**
- * 单 leaf 模式下，全局 activeCenterTab 变化时反向同步到 pane content。
+ * 全局 activeCenterTab 变化时反向同步到 pane content。
  *
- * 问题场景：leaf kind 为 'session'（例如从分屏关闭后残留）时，
- * 点击侧边栏切换会话更新了 sessionStore.currentSessionId 和 appStore.activeCenterTab，
- * 但 pane content 的 tabId 未更新，导致 ChatPanel 仍通过 props.sessionId 显示旧会话。
+ * 问题场景：leaf 已绑定具体内容（'session' —— 例如从分屏关闭后残留、或通知直达
+ * 绑定过会话；'terminal' —— 终端 pane）时，侧边栏切换只改全局 tab，pane content
+ * 不动。ChatPanel 在有 paneTabId 时只看 pane 绑定，于是 Super Agent / 终端 /
+ * 编排 / Factory 入口出现「按钮高亮变蓝，但中置页不切换，再点也无反应」——
+ * 因为 activeCenterTab 已经是目标值，重复点击不会再触发任何变化。
  *
- * 'main' kind 的 leaf 跟随全局 currentSessionId，无需处理；
- * 多 leaf 模式下各 pane 独立，也不处理。
+ * 'main' kind 跟随全局，无需处理。会话 tab 在多 leaf 下仍由 Sidebar 显式改绑
+ * 当前 pane（各 pane 独立）；功能 tab 是全局单例视图，总是落到当前 pane。
  */
 watch(
   () => appStore.activeCenterTab,
   (tabId) => {
-    if (!splitLayout.isSingleLeaf) return
     const leaf = splitLayout.activePane
     if (!leaf) return
-    // 仅修正 'session' kind 的 leaf：当全局切到某个 session tab 时，
-    // 确保 pane content 的 tabId 同步更新（'main' kind 跟随全局，无需处理）
-    if (
-      tabId.startsWith('session-') &&
-      leaf.content.kind === 'session' &&
-      leaf.content.tabId !== tabId
-    ) {
-      splitLayout.setPaneContent(leaf.id, { kind: 'session', tabId })
-    }
+    if (leaf.content.kind === 'main') return
+    if (leaf.content.tabId === tabId) return
+    // 多 leaf 下会话切换由 Sidebar 处理；这里只补功能 tab 的缺口
+    if (tabId.startsWith('session-') && !splitLayout.isSingleLeaf) return
+    splitLayout.setPaneContent(leaf.id, contentForTab(tabId, sessionStore.currentSessionId || ''))
   },
 )
 </script>

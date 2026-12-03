@@ -91,7 +91,10 @@ const resolvedSessionId = computed(() => {
   const c = props.node.content
   if (c.kind === 'session') {
     const tid = c.tabId || ''
-    return tid.startsWith('session-') ? tid.slice('session-'.length) : (tid === 'chat' ? (sessionStore.currentSessionId || '') : tid)
+    if (tid.startsWith('session-')) return tid.slice('session-'.length)
+    if (tid === 'chat') return sessionStore.currentSessionId || ''
+    // 功能 tab（'super-agent' / 'orchestration-*' / 'factory-*'）不是会话 id
+    return ''
   }
   if (c.kind === 'main') {
     const t = appStore.activeCenterTab || ''
@@ -117,6 +120,15 @@ const title = computed(() => {
   if (tid) {
     const tab = appStore.centerTabs.find(t => t.id === tid)
     return tab?.label || 'Terminal'
+  }
+  // 功能 tab（Super Agent / 编排 / Factory）复用 centerTabs 的标签，
+  // 否则这类 pane 会显示成「新对话」。
+  const boundTabId = props.node.content.kind === 'main'
+    ? (appStore.activeCenterTab || '')
+    : (props.node.content.tabId || '')
+  if (boundTabId && !boundTabId.startsWith('session-') && boundTabId !== 'chat') {
+    const tab = appStore.centerTabs.find(t => t.id === boundTabId)
+    if (tab) return tab.label
   }
   const sid = resolvedSessionId.value
   if (sid) {

@@ -83,7 +83,9 @@ const resolvedSessionId = computed(() => {
   const tabId = props.node.content.tabId || ''
   if (tabId.startsWith('session-')) return tabId.slice('session-'.length)
   if (tabId === 'chat') return ''
-  return tabId
+  // 'super-agent' / 'orchestration-*' / 'factory-*' 是功能 tab，不是会话 id；
+  // 交给 ChatPanel 的 paneTabId 判断该渲染哪个视图。
+  return ''
 })
 
 function onActivate() {
