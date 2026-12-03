@@ -88,3 +88,6 @@ resources/cua-driver/CuaDriver.app/
 .spacecode/factory/logs/
 .spacecode/factory/cache/
 .spacecode/factory/corrupt/
+
+# bloub 头像预染色素材（scripts/generate-bloub-assets.mjs 生成，predev/prebuild 自动重建）
+public/bloub/

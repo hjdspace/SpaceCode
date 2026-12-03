@@ -411,6 +411,9 @@ function handleBack() {
     width: 18px;
     height: 18px;
     flex-shrink: 0;
+    // lucide 图形在其 18px 视框内有 ~2px 内缩，负外边距让图形左缘与
+    // 无图标的分组标题（设置/外观）及上方 logo 图标落在同一竖向基准线上
+    margin-left: -2px;
   }
 }
 

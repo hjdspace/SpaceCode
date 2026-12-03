@@ -1,9 +1,14 @@
 /**
- * 队友头像规则（PA-04 #133，参考 OpenBot 的 avatarSeed / avatarHue / avatarColor）。
+ * 队友头像规则（PA-04 #133，直接沿用 OpenBot 的 bloub 头像数据语义）。
  *
- * OpenBot 用 seed 稳定派生形状与表情，用 hue 或显式 color 覆盖头色；这里保留同一套
- * 数据语义，但不引入 bloub/plush 动画依赖 —— 形状与表情由 TeammateAvatar.vue 用
- * 纯 SVG 渲染，便于跟随主题与做无障碍标注。
+ * 形状与表情 id 与 `@norbert_bodziony/bloub` 的目录一一对应（cercle/galet/…
+ * 与 neutre/attentif/…），渲染由 `TeammateAvatar.vue` 调用该库的 PlushBot 完成。
+ * 头色按 OpenBot 的 HUE_COLORS 固定成 10 色盘：PlushBot 的 webp 素材在
+ * file:// 下无法走运行时 canvas 染色，`scripts/generate-bloub-assets.mjs`
+ * 会按这 10 个颜色预染色素材到 `public/bloub/<hex>/`，因此显式 color 只接受
+ * 这组色值，其余退回 hue/自动色。
+ *
+ * 本模块保持纯数据（不 import bloub）：electron 主进程的校验与单元测试都依赖它。
  */
 
 /** 固定色相盘，与 OpenBot 的 AVATAR_HUES 一致。 */
@@ -11,51 +16,69 @@ export const TEAMMATE_AVATAR_HUES = [0, 30, 55, 100, 150, 185, 215, 245, 280, 32
 export type TeammateAvatarHue = (typeof TEAMMATE_AVATAR_HUES)[number]
 
 export const TEAMMATE_AVATAR_HUE_COLORS: Readonly<Record<TeammateAvatarHue, string>> = {
-  0: '#e5544b',
-  30: '#f08a3c',
-  55: '#e8b93f',
+  0: '#e8483f',
+  30: '#f08a24',
+  55: '#f0b429',
   100: '#8ece34',
-  150: '#3fae6a',
-  185: '#35b6b0',
-  215: '#3b82f6',
+  150: '#3ecf8e',
+  185: '#2fbfa0',
+  215: '#3b93f0',
   245: '#5d67ee',
   280: '#8b5cf6',
-  320: '#ec6aa6',
+  320: '#e152b0',
 }
 
-/** seed 未指定 hue/color 时，从这组颜色里稳定挑一个。 */
+/** 预染色素材已覆盖的颜色；显式 color 超出此集合时渲染会退回 hue/自动色。 */
+export const TEAMMATE_AVATAR_PRETINTED_COLORS: readonly string[] = Object.values(TEAMMATE_AVATAR_HUE_COLORS)
+
+/** seed 未指定 hue/color 时，从这组颜色里稳定挑一个（OpenBot 的 AUTOMATIC_COLORS）。 */
 export const TEAMMATE_AVATAR_AUTOMATIC_COLORS = [
-  '#e5544b',
-  '#f08a3c',
-  '#e8b93f',
-  '#3fae6a',
-  '#35b6b0',
-  '#3b82f6',
+  '#e8483f',
+  '#f08a24',
+  '#f0b429',
+  '#3ecf8e',
+  '#2fbfa0',
+  '#3b93f0',
   '#8b5cf6',
-  '#ec6aa6',
+  '#e152b0',
 ] as const
 
+/** 与 bloub 的 PlushShapeId 对应（不含没有毛毡素材的 goutte）。 */
 export const TEAMMATE_AVATAR_SHAPES = [
-  'circle',
-  'pebble',
+  'cercle',
+  'galet',
   'squircle',
   'capsule',
   'triangle',
-  'hexagon',
-  'cloud',
-  'square',
-  'diamond',
-  'pentagon',
+  'hexagone',
+  'nuage',
+  'carre',
+  'losange',
+  'pentagone',
+  'fantome',
+  'meduse',
+  'poulpe',
 ] as const
 export type TeammateAvatarShape = (typeof TEAMMATE_AVATAR_SHAPES)[number]
 
+/** 与 bloub 的 ExpressionId 对应。 */
 export const TEAMMATE_AVATAR_FACES = [
-  'smile',
-  'grin',
-  'neutral',
-  'surprised',
-  'wink',
-  'calm',
+  'neutre',
+  'attentif',
+  'surpris',
+  'excite',
+  'heureux',
+  'hilare',
+  'colere',
+  'triste',
+  'effraye',
+  'mefiant',
+  'confus',
+  'curieux',
+  'fier',
+  'timide',
+  'blase',
+  'somnolent',
 ] as const
 export type TeammateAvatarFace = (typeof TEAMMATE_AVATAR_FACES)[number]
 
@@ -91,7 +114,7 @@ export function teammateAvatarShape(seed: string): TeammateAvatarShape {
 }
 
 export function teammateAvatarFace(seed: string): TeammateAvatarFace {
-  return TEAMMATE_AVATAR_FACES[stableTeammateAvatarIndex(`${seed}:face`, TEAMMATE_AVATAR_FACES.length)]
+  return TEAMMATE_AVATAR_FACES[stableTeammateAvatarIndex(`${seed}:expression`, TEAMMATE_AVATAR_FACES.length)]
 }
 
 export function teammateAvatarAutomaticColor(seed: string): string {
@@ -102,7 +125,7 @@ export function teammateAvatarAutomaticColor(seed: string): string {
 
 /**
  * 头色优先级与 OpenBot 一致：显式 color > hue 色盘 > seed 自动色。
- * 传入非法 hue 时退回自动色，避免坏数据渲染成透明头像。
+ * 传入非法 hue/color 时退回自动色，避免坏数据渲染成无法染色素材的头像。
  */
 export function teammateAvatarHeadColor(
   seed: string,
@@ -114,13 +137,21 @@ export function teammateAvatarHeadColor(
   return teammateAvatarAutomaticColor(seed)
 }
 
-/** 按头色亮度选深/浅脸部色，保证眼睛与嘴巴在任意色盘上可读。 */
-export function teammateAvatarFaceColor(headColor: string): string {
-  if (!isTeammateAvatarColor(headColor)) return '#ffffff'
-  const channels = [1, 3, 5].map((offset) => {
-    const value = Number.parseInt(headColor.slice(offset, offset + 2), 16) / 255
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  })
-  const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
-  return luminance > 0.45 ? '#1f2329' : '#ffffff'
+export interface TeammateAvatarProfile {
+  shape: TeammateAvatarShape
+  expression: TeammateAvatarFace
+  color: string
+}
+
+/** seed → 形状/表情/头色的完整派生，供渲染层直接喂给 PlushBot。 */
+export function teammateAvatarProfile(
+  seed: string,
+  hue: TeammateAvatarHue | null,
+  color: string | null = null,
+): TeammateAvatarProfile {
+  return {
+    shape: teammateAvatarShape(seed),
+    expression: teammateAvatarFace(seed),
+    color: teammateAvatarHeadColor(seed, hue, color),
+  }
 }

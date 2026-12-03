@@ -34,7 +34,8 @@ export const TEAMMATE_STATUSES = [
 export type TeammateStatus = (typeof TEAMMATE_STATUSES)[number]
 
 export const TEAMMATE_NAME_MAX_LENGTH = 80
-export const TEAMMATE_TITLE_MAX_LENGTH = 80
+// 角色标签允许完整描述句（从模板导入时按首句截取），UI 层负责展示截断
+export const TEAMMATE_TITLE_MAX_LENGTH = 200
 export const TEAMMATE_PROVIDER_MAX_LENGTH = 40
 export const TEAMMATE_MODEL_MAX_LENGTH = 160
 export const TEAMMATE_INSTRUCTIONS_MAX_LENGTH = 200_000

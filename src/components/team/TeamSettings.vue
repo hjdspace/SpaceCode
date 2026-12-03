@@ -84,23 +84,27 @@
         </div>
 
         <div class="avatar-block">
-          <TeammateAvatar
-            :seed="previewSeed"
-            :hue="form.avatarHue"
-            :color="form.avatarColor"
-            :url="form.avatarUrl || null"
-            :size="64"
-            :label="form.name || t('team.avatar')"
-          />
+          <div class="avatar-preview">
+            <TeammateAvatar
+              :seed="previewSeed"
+              :hue="form.avatarHue"
+              :color="form.avatarColor"
+              :url="form.avatarUrl || null"
+              :size="72"
+              :label="form.name || t('team.avatar')"
+            />
+          </div>
           <div class="avatar-controls">
-            <label class="field">
-              <span class="field-label">{{ t('team.avatarSeed') }}</span>
-              <input v-model="form.avatarSeed" class="field-input" spellcheck="false" />
-            </label>
-            <label class="field">
-              <span class="field-label">{{ t('team.avatarUrl') }}</span>
-              <input v-model="form.avatarUrl" class="field-input" spellcheck="false" />
-            </label>
+            <div class="avatar-fields">
+              <label class="field">
+                <span class="field-label">{{ t('team.avatarSeed') }}</span>
+                <input v-model="form.avatarSeed" class="field-input" spellcheck="false" />
+              </label>
+              <label class="field">
+                <span class="field-label">{{ t('team.avatarUrl') }}</span>
+                <input v-model="form.avatarUrl" class="field-input" spellcheck="false" />
+              </label>
+            </div>
             <div class="swatches">
               <button
                 type="button"
@@ -118,16 +122,10 @@
                 class="swatch"
                 :class="{ active: form.avatarHue === hue && !form.avatarColor }"
                 :style="{ background: TEAMMATE_AVATAR_HUE_COLORS[hue] }"
-                :title="String(hue)"
+                :title="t(`team.avatarHueNames.${hue}`)"
+                :aria-label="t(`team.avatarHueNames.${hue}`)"
                 @click="pickHue(hue)"
               />
-              <label class="swatch custom-swatch" :title="t('team.avatarColor')">
-                <input
-                  type="color"
-                  :value="form.avatarColor || '#3b82f6'"
-                  @input="pickCustomColor(($event.target as HTMLInputElement).value)"
-                />
-              </label>
             </div>
           </div>
         </div>
@@ -227,6 +225,7 @@ import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import {
   TEAMMATE_PERMISSION_PROFILES,
+  TEAMMATE_TITLE_MAX_LENGTH,
   type TeamCommand,
   type TeamErrorPayload,
   type TeamState,
@@ -396,10 +395,6 @@ function pickHue(hue: TeammateAvatarHue): void {
   form.avatarColor = null
 }
 
-function pickCustomColor(color: string): void {
-  form.avatarColor = color
-}
-
 async function addDirectory(): Promise<void> {
   const result = await api.selectFolder()
   if (result.canceled || result.filePaths.length === 0) return
@@ -513,7 +508,7 @@ function permissionForAgent(agent: AgentDef): PermissionMode {
 function templateTitle(agent: AgentDef): string {
   const text = agent.descriptionZh || agent.description || ''
   const firstLine = text.split(/[\n。.]/)[0]?.trim() || agent.category || ''
-  return firstLine.slice(0, 80)
+  return firstLine.slice(0, TEAMMATE_TITLE_MAX_LENGTH)
 }
 
 async function importSelected(): Promise<void> {
@@ -698,9 +693,21 @@ async function importSelected(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 12px;
+  padding: 14px;
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);
+}
+
+.avatar-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
 }
 
 .avatar-controls {
@@ -708,13 +715,19 @@ async function importSelected(): Promise<void> {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.avatar-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .swatches {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
@@ -725,6 +738,11 @@ async function importSelected(): Promise<void> {
   border-radius: 50%;
   border: 2px solid transparent;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  transition: transform var(--transition-fast);
+
+  &:hover {
+    transform: scale(1.12);
+  }
 
   &.active {
     border-color: var(--text-primary);
@@ -739,18 +757,14 @@ async function importSelected(): Promise<void> {
   color: var(--text-secondary);
   font-size: 11px;
   border: 1px solid var(--border-subtle);
-}
 
-.custom-swatch {
-  position: relative;
-  overflow: hidden;
-  background: conic-gradient(#e5544b, #e8b93f, #3fae6a, #3b82f6, #8b5cf6, #e5544b);
+  &:hover {
+    transform: none;
+  }
 
-  input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    cursor: pointer;
+  &.active {
+    border-color: var(--text-primary);
+    color: var(--text-primary);
   }
 }
 

@@ -7,17 +7,15 @@
         :hue="teammate.avatarHue"
         :color="teammate.avatarColor"
         :url="teammate.avatarUrl"
-        :size="64"
+        :size="96"
         :label="teammate.name"
       />
       <div class="placeholder-identity">
         <div class="placeholder-name" dir="auto">{{ teammate?.name ?? t('team.navTitle') }}</div>
-        <div v-if="teammate" class="placeholder-sub">
-          <span v-if="teammate.title" class="role-chip" dir="auto">{{ teammate.title }}</span>
-          <span class="model-chip">
-            <span class="dot" aria-hidden="true"></span>
-            {{ teammate.model }}
-          </span>
+        <p v-if="teammate?.title" class="placeholder-role" dir="auto">{{ teammate.title }}</p>
+        <div v-if="teammate" class="model-chip">
+          <span class="dot" aria-hidden="true"></span>
+          {{ teammate.model }}
         </div>
       </div>
       <div class="placeholder-copy">
@@ -63,8 +61,12 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  max-width: 420px;
+  gap: 16px;
+  max-width: 460px;
+  padding: 32px 24px;
+  border-radius: var(--radius-lg, var(--radius-md));
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
   text-align: center;
 }
 
@@ -72,29 +74,26 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .placeholder-name {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 650;
   color: var(--text-primary);
 }
 
-.placeholder-sub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.role-chip {
-  font-size: 11px;
-  font-weight: 500;
+.placeholder-role {
+  margin: 0;
+  max-width: 340px;
+  font-size: 13px;
+  line-height: 1.55;
   color: var(--text-secondary);
-  background: var(--surface-glass);
-  border: 1px solid var(--surface-border);
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .model-chip {
@@ -117,7 +116,10 @@ onMounted(() => {
 }
 
 .placeholder-copy {
-  margin-top: 8px;
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+  max-width: 360px;
 
   h3 {
     font-size: 14px;

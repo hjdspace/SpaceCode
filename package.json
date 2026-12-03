@@ -16,7 +16,8 @@
     "patch:dev-electron": "node scripts/patch-dev-electron-icon.cjs",
     "copy-bun": "node scripts/copy-bun.cjs",
     "download:officecli": "node scripts/download-officecli.mjs",
-    "predev": "npm run patch:dev-electron",
+    "predev": "npm run patch:dev-electron && node scripts/generate-bloub-assets.mjs",
+    "prebuild": "node scripts/generate-bloub-assets.mjs",
     "dev": "vite",
     "clean:electron": "node scripts/clean-dist-electron.cjs",
     "build": "vue-tsc --noEmit && vite build && npm run build:genui-sandbox && npm run build:genui-skill",
@@ -52,9 +53,12 @@
     "postversion": "git push && git push --tags"
   },
   "dependencies": {
+    "@norbert_bodziony/bloub": "0.7.0",
+    "@solidjs/web": "2.0.3",
     "better-sqlite3": "^13.0.3",
     "node-pty": "^1.1.0",
     "sherpa-onnx-node": "2.0.0",
+    "solid-js": "2.0.3",
     "undici": "^7.27.2"
   },
   "devDependencies": {
