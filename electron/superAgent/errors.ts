@@ -51,6 +51,8 @@ export type SuperAgentErrorCode =
   | 'workerActionInvalid'
   // refused：attach 落在中继轮 —— 本轮没有人的原话可带给工单
   | 'attachWithoutSource'
+  // refused：retry 落在中继轮 —— 工单事件不是重跑授权
+  | 'retryWithoutSource'
   // refused：Router 对话入参非法（T21）
   | 'invalidRouterMessage'
   | 'workerDecides'
@@ -151,6 +153,7 @@ const ERROR_CATEGORIES: Record<SuperAgentErrorCode, SuperAgentErrorCategory> = {
   workerActionUnparsable: 'refused',
   workerActionInvalid: 'refused',
   attachWithoutSource: 'refused',
+  retryWithoutSource: 'refused',
   invalidRouterMessage: 'refused',
   workerDecides: 'refused',
   handedBack: 'refused',

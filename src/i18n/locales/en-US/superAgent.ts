@@ -46,6 +46,7 @@ export default {
     workerActionUnparsable: 'A worker instruction block is not valid JSON',
     workerActionInvalid: 'A worker instruction block has invalid fields',
     attachWithoutSource: 'This attach had no human message to carry to the ticket, so it was refused',
+    retryWithoutSource: 'Retry can only be requested on a turn with explicit human words; a ticket event is not authorization',
     invalidRouterMessage: 'The message sent to the router is empty',
     workerDecides: 'Only the worker can make that decision',
     handedBack: 'The message was handed back to the router',

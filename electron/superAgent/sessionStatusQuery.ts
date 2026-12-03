@@ -16,6 +16,7 @@ import type {
   SuperAgentTicketCardState,
   SuperAgentTicketProgress,
 } from '@/shared/channels/superAgent'
+import type { SuperAgentBackgroundJobsSnapshot } from './backgroundJobs'
 import type { SuperAgentDomain } from './domain'
 import type { SuperAgentReport, SuperAgentReportKind } from './model'
 import { superAgentTicketWorkerSessionId } from './sessionId'
@@ -31,6 +32,19 @@ const WAITING_FOR_HUMAN: SuperAgentTicketCardState[] = [
 
 /** 已结束的卡片状态：不再算"活跃工单"。 */
 const ENDED_STATES: SuperAgentTicketCardState[] = ['completed', 'stopped', 'dropped']
+
+/** 宿主登记过的后台作业（#104）：只给运行中的，完成/中止的留在注册表审计里。 */
+export interface SuperAgentStatusBackgroundJob {
+  jobId: string
+  kind: 'shell' | 'subagent'
+  startedAt: number
+  outputPath: string | null
+}
+
+export interface SuperAgentStatusBackgroundJobs {
+  running: { shell: number; subagent: number }
+  jobs: SuperAgentStatusBackgroundJob[]
+}
 
 export interface SuperAgentStatusEntry {
   ticketId: string
@@ -50,6 +64,11 @@ export interface SuperAgentStatusEntry {
    * 结论性事实（ready/blocked/failed/waiting）才是能向人交代的东西。
    */
   latestReport: { kind: SuperAgentReportKind; summary: string; at: string } | null
+  /**
+   * 宿主已登记的后台作业（#104）。null = 没有观察到任何作业（引擎没有枚举能力），
+   * 不能写成"没有后台作业"。
+   */
+  backgroundJobs: SuperAgentStatusBackgroundJobs | null
 }
 
 export interface SuperAgentStatusSnapshot {
@@ -58,8 +77,10 @@ export interface SuperAgentStatusSnapshot {
   /** 领域事件水位；调用方据此判断快照是否已被后续变化超过。 */
   seq: number
   slots: { maxWorkers: number; running: number; queued: number }
-  /** 引擎侧后台作业不在领域事实里，无法获知时按 §8.3 报 unknown，不能写成 0。 */
-  backgroundJobs: 'unknown'
+  /** 引擎侧后台作业不在领域事实里；宿主没有观察到作业时按 §8.3 报 unknown。 */
+  backgroundJobs:
+    | { availability: 'unknown' }
+    | { availability: 'known'; running: { shell: number; subagent: number } }
   /** 未回答的 Attention 数（按工单去重，与入口徽章同源）。 */
   pendingAttention: number
   /** 活跃（未结束）工单，按创建时间升序。 */
@@ -77,6 +98,11 @@ export interface SuperAgentSessionStatusQueryOptions {
   queue: () => SuperAgentQueueSnapshot
   /** 单工单轻量进度（progressProjector.peekProgress）；无进度返回 null。 */
   progress: (ticketId: string) => SuperAgentTicketProgress | null
+  /**
+   * 单工单后台作业快照（#104 注册表）。缺省视为 unknown —— 未接入注册表的环境
+   * 不能假装知道"没有作业"。
+   */
+  backgroundJobs?: (ticketId: string) => SuperAgentBackgroundJobsSnapshot
   nowMs?: () => number
 }
 
@@ -94,10 +120,35 @@ function latestConclusiveReport(
   return { kind: report.kind, summary: report.summary, at: report.at }
 }
 
+function statusBackgroundJobs(
+  snapshot: SuperAgentBackgroundJobsSnapshot,
+): SuperAgentStatusBackgroundJobs | null {
+  if (snapshot.availability === 'unknown') return null
+  return {
+    running: { ...snapshot.running },
+    jobs: snapshot.jobs
+      .filter((job) => job.state === 'running')
+      .map((job) => ({
+        jobId: job.jobId,
+        kind: job.kind,
+        startedAt: job.startedAt,
+        outputPath: job.outputPath,
+      })),
+  }
+}
+
 export function createSuperAgentSessionStatusQuery(
   options: SuperAgentSessionStatusQueryOptions,
 ): SuperAgentSessionStatusQuery {
-  const { repoRoot, domain, cards, queue, progress, nowMs = () => Date.now() } = options
+  const {
+    repoRoot,
+    domain,
+    cards,
+    queue,
+    progress,
+    backgroundJobs = () => ({ availability: 'unknown' }),
+    nowMs = () => Date.now(),
+  } = options
 
   function statusQuery(): SuperAgentStatusSnapshot {
     const snapshot = queue()
@@ -121,6 +172,7 @@ export function createSuperAgentSessionStatusQuery(
         lastActivityAt: light?.lastActivityAt ?? card.updatedAt,
         waitingForHuman: WAITING_FOR_HUMAN.includes(card.state),
         latestReport: latestConclusiveReport(domain, card.assignmentId),
+        backgroundJobs: statusBackgroundJobs(backgroundJobs(card.ticketId)),
       }
     })
     const tickets = entries.filter((entry) => !ENDED_STATES.includes(entry.state))
@@ -129,6 +181,21 @@ export function createSuperAgentSessionStatusQuery(
     const pendingAttention = Object.values(domain.state.attentions).filter(
       (attention) => attention.status === 'open',
     ).length
+
+    // 至少观察到过一个作业才敢说 known；否则维持 unknown（不是 0）。
+    const observed = entries
+      .map((entry) => entry.backgroundJobs)
+      .filter((jobs): jobs is SuperAgentStatusBackgroundJobs => jobs !== null)
+    const backgroundJobsSnapshot: SuperAgentStatusSnapshot['backgroundJobs'] =
+      observed.length === 0
+        ? { availability: 'unknown' }
+        : {
+            availability: 'known',
+            running: {
+              shell: observed.reduce((total, jobs) => total + jobs.running.shell, 0),
+              subagent: observed.reduce((total, jobs) => total + jobs.running.subagent, 0),
+            },
+          }
 
     return {
       repoRoot,
@@ -139,7 +206,7 @@ export function createSuperAgentSessionStatusQuery(
         running: snapshot.running.length,
         queued: snapshot.queued.length,
       },
-      backgroundJobs: 'unknown',
+      backgroundJobs: backgroundJobsSnapshot,
       pendingAttention,
       tickets,
       endedTickets,

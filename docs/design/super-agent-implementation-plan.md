@@ -396,7 +396,7 @@ MVP Worker 不得在最终 Report 前遗留不可见的写入型后台任务；�
 
 - MVP Report 使用唯一 JSON 块，必填 `assignmentId/reportId/kind/summary`，可选 `details/artifacts/question`。`assignmentId` 必须等于当前执行，重复 `assignmentId+reportId` 只确认原结果。
 - 多个冲突块、缺字段、非法 kind 或无法解析都按协议失败处理，保留原文并生成 `failed + Attention`；不能猜成 `ready`。当前 turn 内 Report 的 `assignmentId` 与当前执行不符也属于协议失败；Executor 已识别为上一代迟到的 Report 则只审计、幂等确认或丢弃，不污染新 Assignment。
-- 成功 turn 结束时必须有一个 `waiting/ready/blocked/failed/dropped` 最终 Report；没有 Report 或只有 `progress` 都属于协议失败。普通正文可以展示，但不能替代结构化事实。
+- 成功 turn 结束时必须有一个 `waiting/ready/blocked/failed/dropped` 最终 Report；没有 Report 或只有 `progress` 都属于协议失败。普通正文可以展示，但不能替代结构化事实。**#104 例外**：turn 结束时宿主仍登记着运行中的后台作业（shell/subagent），且没有最终 Report，视为 Worker 在等待后台完成 —— 宿主落一份 `waiting` Report、保留槽位并起算 30 分钟上限，作业完成作为新 Input 唤醒 Worker；不记协议失败，也不触发 Router 重跑。
 - `progress` 只更新进展；`waiting` 进入 idle；`ready` 等待验收；`blocked/failed` 进入各自人工阶段；`dropped` 安静结束。只有 Report 携带 `question` 或发生协议失败时才创建 Attention，同一问题只创建一次。Attention 的清除、替换与回答授权见 §5.4。
 - **复审新增：Report 交叉校验要成为协议的一部分。** `ready` 或 `answers` 与 `question` 互斥；`askedBy/answers` 必须指向到达本 Ticket 的人消息；`assignmentId` 不在当前执行即拒绝。失败一律返回稳定错误码（§11.3），不能只给一句失败文案。原型对应 `questionWithResult/askerWithoutQuestion/notAsker/notAnswerable`（`src/core/errors.ts`；`src/core/assignments.ts` 的 `report`）。
 - **复审新增：人工重试只对三种阶段开放。** 只有 open 且阶段为 `person/delivery`、`person/blocked`、`person/failed` 时才提供重试；人工消息已到达 blocked/failed 后不再提供，因为消息已交给执行方；`person/review`、`working`、`idle` 不允许重试。原型用 `canRetry` 单独约束，方案此前写成“人工重试”没有限定（`src/core/stage.ts`）。

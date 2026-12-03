@@ -15,6 +15,7 @@ import type {
   SuperAgentTicketProgress,
 } from '@/shared/channels/superAgent'
 import { createSuperAgentDomain } from '../domain'
+import type { SuperAgentBackgroundJobsSnapshot } from '../backgroundJobs'
 import { createSuperAgentProgressProjector } from '../progressProjector'
 import { renderSuperAgentRouterStatusContext } from '../prompts'
 import { createSuperAgentSessionStatusQuery } from '../sessionStatusQuery'
@@ -26,7 +27,7 @@ function emptyQueue(maxWorkers = 1): SuperAgentQueueSnapshot {
   return { repoRoot: REPO, maxWorkers, running: [], queued: [] }
 }
 
-function harness() {
+function harness(backgroundJobs?: (ticketId: string) => SuperAgentBackgroundJobsSnapshot) {
   let counter = 0
   const nextId = (prefix: string) => `${prefix}-${(counter += 1)}`
   const domain = createSuperAgentDomain({ newId: () => nextId('id') })
@@ -45,6 +46,7 @@ function harness() {
     cards: () => projector.cards(),
     queue: () => queue,
     progress: (ticketId) => progressById.get(ticketId) ?? null,
+    ...(backgroundJobs ? { backgroundJobs } : {}),
     nowMs: () => Date.parse('2026-11-05T05:00:00.000Z'),
   })
 
@@ -222,9 +224,47 @@ describe('createSuperAgentSessionStatusQuery', () => {
 
     const snapshot = h.query.statusQuery()
 
-    expect(snapshot.backgroundJobs).toBe('unknown')
+    expect(snapshot.backgroundJobs).toEqual({ availability: 'unknown' })
+    expect(snapshot.tickets[0]?.backgroundJobs).toBeNull()
     expect(snapshot.pendingAttention).toBe(1)
     expect(snapshot.tickets[0]).toMatchObject({ state: 'answer', waitingForHuman: true })
+  })
+
+  it('surfaces known background jobs instead of reporting unknown', () => {
+    const h = harness((ticketId) => ({
+      availability: 'known',
+      running: { shell: 1, subagent: 0 },
+      jobs: [{
+        jobId: 'bf3ktp3k8',
+        ticketId,
+        assignmentId: 'assignment-1',
+        sessionId: 'session-1',
+        kind: 'shell',
+        state: 'running',
+        startedAt: 0,
+        endedAt: null,
+        turnEndedAt: null,
+        handoffKind: null,
+        outputPath: '/tmp/bf3ktp3k8.output',
+        outputTail: null,
+        detail: null,
+      }],
+    }))
+    const { ticketId } = h.dispatchTicket('等构建完成')
+    h.projector.sync()
+
+    const snapshot = h.query.statusQuery()
+
+    expect(snapshot.backgroundJobs).toEqual({
+      availability: 'known',
+      running: { shell: 1, subagent: 0 },
+    })
+    expect(snapshot.tickets[0]?.ticketId).toBe(ticketId)
+    expect(snapshot.tickets[0]?.backgroundJobs).toMatchObject({
+      running: { shell: 1, subagent: 0 },
+      jobs: [{ jobId: 'bf3ktp3k8', kind: 'shell' }],
+    })
+    expect(renderSuperAgentRouterStatusContext(snapshot)).toContain('后台作业 shell bf3ktp3k8 在跑')
   })
 
   it('marks the snapshot with the domain sequence it was read at', () => {
@@ -246,7 +286,7 @@ describe('renderSuperAgentRouterStatusContext', () => {
       asOf: '2026-11-05T05:00:00.000Z',
       seq: 0,
       slots: { maxWorkers: 1, running: 0, queued: 0 },
-      backgroundJobs: 'unknown',
+      backgroundJobs: { availability: 'unknown' },
       pendingAttention: 0,
       tickets: [],
       endedTickets: [],
@@ -262,7 +302,7 @@ describe('renderSuperAgentRouterStatusContext', () => {
       asOf: '2026-11-05T05:00:00.000Z',
       seq: 7,
       slots: { maxWorkers: 1, running: 1, queued: 1 },
-      backgroundJobs: 'unknown',
+      backgroundJobs: { availability: 'unknown' },
       pendingAttention: 0,
       endedTickets: [],
       tickets: [
@@ -279,6 +319,10 @@ describe('renderSuperAgentRouterStatusContext', () => {
           lastActivityAt: '2026-11-05T04:59:00.000Z',
           waitingForHuman: false,
           latestReport: null,
+          backgroundJobs: {
+            running: { shell: 1, subagent: 0 },
+            jobs: [{ jobId: 'bash_1', kind: 'shell', startedAt: 0, outputPath: null }],
+          },
         },
         {
           ticketId: 'ticket-2',
@@ -293,6 +337,7 @@ describe('renderSuperAgentRouterStatusContext', () => {
           lastActivityAt: '2026-11-05T04:50:00.000Z',
           waitingForHuman: false,
           latestReport: { kind: 'failed', summary: '缺依赖', at: '2026-11-05T04:50:00.000Z' },
+          backgroundJobs: null,
         },
       ],
     })

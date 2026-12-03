@@ -80,6 +80,12 @@ export interface SuperAgentExecutorHooks {
     event: SuperAgentBackgroundJobEvent
   }): void
   /**
+   * #104：turn 结束但没有最终 Report，且宿主仍登记着占槽后台作业 ——
+   * 这是 Worker 在等作业完成，不是汇报协议失败。实现方落一份 waiting Report
+   * 并保留槽位；作业完成会作为新输入唤醒 Worker。
+   */
+  onBackgroundWait?(context: SuperAgentExecutorTurnContext): void
+  /**
    * #104：turn 结束时是否仍有占槽后台工作。为 true 时这一轮的 launch promise
    * 不落定（槽位不释放），等注册表通知 `releaseBackgroundHold` 再收尾。
    */
@@ -221,11 +227,22 @@ export function createSuperAgentExecutor(options: SuperAgentExecutorOptions): Su
   }
 
   function handleTurnEnd(run: SuperAgentWorkerRun, text: string): void {
+    /** #104：turn 已结束但后台作业还占槽 —— 保留活动状态，等作业收尾再落定。 */
+    const holdForBackground = (): void => {
+      run.awaitingBackground = true
+      hooks.onBackgroundWait?.({ ticketId: run.ticketId, assignmentId: run.assignmentId, text })
+    }
     let ingestResult: SuperAgentExecutorIngestResult
     try {
       ingestResult = hooks.ingest(text)
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
+      // 完全没有报告块、但宿主仍登记着运行中的后台作业：Worker 是在等作业完成，
+      // 不是汇报协议失败（作业完成会作为新 Input 唤醒它）。
+      if (code === 'reportMissing' && hooks.hasBackgroundWork?.(run.ticketId) === true) {
+        holdForBackground()
+        return
+      }
       const inputIds = options.humanInputIds?.(run.ticketId) ?? []
       if ((code === 'askerWithoutQuestion' || code === 'notAsker') && inputIds.length && !repairedQuestions.has(run)) {
         repairedQuestions.add(run)
@@ -265,7 +282,14 @@ export function createSuperAgentExecutor(options: SuperAgentExecutorOptions): Su
       finish(run)
       return
     }
-    // 只有 progress（或没有 Report）：这一轮已经结束，槽位不能白占。
+    // 只有 progress（或没有 Report）：这一轮已经结束。
+    // #104：宿主仍登记着运行中的后台作业时，这是「等作业完成」而不是协议失败 ——
+    // 槽位保留，作业完成作为新 Input 唤醒 Worker；30 分钟上限由注册表收口。
+    if (hooks.hasBackgroundWork?.(run.ticketId) === true) {
+      holdForBackground()
+      return
+    }
+    // 没有后台作业在跑：这一轮确实没有交代，槽位不能白占。
     run.awaitingBackground = false
     hooks.onProtocolFailure({ ticketId: run.ticketId, assignmentId: run.assignmentId, text, code: 'reportMissing' })
     finish(run)

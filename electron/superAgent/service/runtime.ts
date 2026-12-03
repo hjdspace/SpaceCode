@@ -4,6 +4,7 @@
  * 公共命令方法在 ./commands/* 中，通过本模块返回的运行时对象访问这些辅助。
  */
 import { createWorkerRuntime } from './workers'
+import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SuperAgentHealthCategory, SuperAgentSnapshot, SuperAgentSourceCandidate, SuperAgentWorkerMirror } from '@/shared/channels/superAgent'
@@ -576,12 +577,61 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
             })
             project.projector.sync()
             project.attentionProjector.sync()
+            // 失败事件本身不是重跑授权：仍有后台作业时把这条事实一并给 Router，
+            // 否则它会按「执行故障」自行 retry，把正在跑的作业连根拔掉。
+            const runningJobs = project.backgroundJobs
+              .jobsOf(context.ticketId)
+              .filter((job) => job.state === 'running')
             project.routerRunner?.relay(renderSuperAgentRouterEvent({
               ticketId: context.ticketId,
               title: project.domain.state.tickets[context.ticketId]?.title ?? context.ticketId,
               kind: 'failed',
               summary: '本轮结束没有有效的最终 Report（汇报协议失败），请打开 Worker 查看详情。',
+              ...(runningJobs.length > 0
+                ? {
+                    hostFacts: [
+                      `该工单仍有运行中的后台作业（${runningJobs.map((job) => job.jobId).join('、')}）；` +
+                        '不要直接重跑，作业完成后宿主会唤醒 Worker',
+                    ],
+                  }
+                : {}),
             }))
+          },
+          // #104：turn 结束但没有最终 Report，且仍有占槽后台作业 —— 这是等待作业完成，
+          // 不是协议失败。落一份 waiting Report 让卡片/快照有交代，槽位保留到作业收尾。
+          onBackgroundWait: (context) => {
+            const jobs = project.backgroundJobs
+              .jobsOf(context.ticketId)
+              .filter((job) => job.state === 'running')
+            const summary = jobs.length
+              ? `正在等待后台作业完成：${jobs
+                  .map((job) => `${job.kind === 'shell' ? 'shell' : 'subagent'} ${job.jobId}`)
+                  .join('、')}`
+              : '正在等待后台作业完成'
+            try {
+              project.domain.report({
+                ticketId: context.ticketId,
+                assignmentId: context.assignmentId,
+                reportId: `background-wait:${context.assignmentId}:${randomUUID()}`,
+                kind: 'waiting',
+                summary,
+              })
+            } catch {
+              // 执行已结束等非法迁移：不伪造事实；作业完成/超时仍走既有收口。
+            }
+            // 等待期间同样受 30 分钟上限约束（与 Worker 自己报 waiting 的口径一致）。
+            project.backgroundJobs.markTurnEnded(context.ticketId, 'waiting')
+            project.projector.sync()
+            project.attentionProjector.sync()
+            project.routerRunner?.relay(
+              renderSuperAgentRouterEvent({
+                ticketId: context.ticketId,
+                title: project.domain.state.tickets[context.ticketId]?.title ?? context.ticketId,
+                kind: 'waiting',
+                summary,
+                hostFacts: ['后台作业完成后宿主会自动唤醒 Worker 继续，不需要重跑'],
+              }),
+            )
           },
           onInterrupted: (context) => {
             project.health.recordFailure('effect:launch', {
@@ -646,6 +696,8 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
       cards: () => project.projector.cards(),
       queue: () => project.scheduler.queue(),
       progress: (ticketId) => project.projector.peekProgress(ticketId),
+      // #104：后台作业注册表是宿主侧真源；没有观察到作业时查询如实报 unknown。
+      backgroundJobs: (ticketId) => project.backgroundJobs.snapshot(ticketId),
     })
 
     const routerRunner = createSuperAgentRouterRunner({

@@ -39,7 +39,7 @@ describe('super agent host context anchors', () => {
       asOf: '2026-11-06T00:00:00.000Z',
       seq: 1,
       slots: { maxWorkers: 1, running: 0, queued: 0 },
-      backgroundJobs: 'unknown' as const,
+      backgroundJobs: { availability: 'unknown' as const },
       pendingAttention: 0,
       endedTickets: [],
       tickets: [],

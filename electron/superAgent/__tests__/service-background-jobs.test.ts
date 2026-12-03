@@ -105,6 +105,75 @@ describe('super agent background jobs (#104)', () => {
     expect(service.queue(repoRoot).running).toHaveLength(0)
   })
 
+  it('waits instead of failing when a turn ends with only prose while a monitor shell runs', async () => {
+    const fake = createFakeBridge()
+    const service = createSuperAgentService({ bridge: fake.bridge })
+    const repoRoot = '/repo/background-wait-no-report'
+    const dispatched = service.dispatch(repoRoot, {
+      requestId: 'req-1',
+      title: '等构建完成',
+      text: '等构建完成',
+    })
+    await flush()
+    const workerSession = superAgentWorkerEngineSessionId(dispatched.ticketId)
+    const routerSession = superAgentRouterEngineSessionId(repoRoot)
+
+    // Monitor / Bash run_in_background：引擎先发 task_started，工具本身立刻返回。
+    fake.emit(workerSession, 'system', {
+      subtype: 'task_started',
+      task_id: 'bf3ktp3k8',
+      tool_use_id: 'toolu_monitor',
+      task_type: 'local_bash',
+    })
+    fake.emit(workerSession, 'result', {
+      result: '正在等待构建完成——一旦完成，我将验证 chunk graph。',
+    })
+    await flush()
+
+    // 不是协议失败：落 waiting 事实、保留槽位，等作业完成再唤醒。
+    expect(service.tickets(repoRoot).tickets[0]?.state).toBe('idle')
+    expect(service.queue(repoRoot).running.map((entry) => entry.ticketId)).toEqual([
+      dispatched.ticketId,
+    ])
+    expect(service.workerBind(repoRoot, dispatched.ticketId).running).toBe(true)
+
+    await waitFor(() =>
+      fake.sent.some(
+        (call) =>
+          call.sessionId === routerSession &&
+          (call.content?.includes('等待后台作业') ?? false),
+      ),
+    )
+    const relay = fake.sent.find(
+      (call) =>
+        call.sessionId === routerSession && (call.content?.includes('等待后台作业') ?? false),
+    )
+    expect(relay?.content).toContain('shell bf3ktp3k8')
+    expect(relay?.content).toContain('不需要重跑')
+    expect(relay?.content).not.toContain('汇报协议失败')
+
+    // 作业完成 → 新 Input 唤醒同一轮，槽位不提前释放。
+    fake.emit(workerSession, 'system', { subtype: 'task_notification', task_id: 'bf3ktp3k8', output: 'build ok' })
+    await waitFor(() =>
+      fake.sent.some(
+        (call) =>
+          call.sessionId === workerSession && (call.content?.includes('[后台作业完成]') ?? false),
+      ),
+    )
+    expect(service.queue(repoRoot).running).toHaveLength(1)
+
+    fake.emit(workerSession, 'result', {
+      result: reportFence({
+        assignmentId: dispatched.assignmentId,
+        reportId: 'r-final',
+        kind: 'ready',
+        summary: '构建通过',
+      }),
+    })
+    await flush()
+    expect(service.tickets(repoRoot).tickets[0]?.state).toBe('review')
+  })
+
   it('kills overdue shell jobs, reports waiting, and releases the slot', async () => {
     const fake = createFakeBridge()
     const service = createSuperAgentService({

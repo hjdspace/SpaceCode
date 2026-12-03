@@ -279,6 +279,22 @@ describe('createSuperAgentRouterRunner route protocol', () => {
     expect(failures).toEqual(['attachWithoutSource'])
   })
 
+  it('refuses a retry that arrives on a relayed turn with no human request', async () => {
+    const { runner, fake, retried, failures, rejections } = makeRunner()
+    runner.relay('[工单事件] ticket-1 failed')
+    await flush()
+    fake.emit(SESSION, 'result', { result: routeFence([{ kind: 'retry', ticketId: 'ticket-1' }]) })
+
+    // 工单事件不是重跑授权：重跑会结束旧执行并中止后台作业，只能在人的轮次发起。
+    expect(retried).toHaveLength(0)
+    expect(failures).toEqual(['retryWithoutSource'])
+    expect(rejections[0]).toMatchObject({
+      kind: 'retry',
+      ticketId: 'ticket-1',
+      humanTurn: false,
+    })
+  })
+
   it('deduplicates a repeated result of the same turn via the idempotency key', async () => {
     const { runner, fake, dispatched } = makeRunner()
     await runner.message({ text: '建单' })

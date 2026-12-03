@@ -295,6 +295,9 @@ export function createSuperAgentRouterRunner(
             ...(route.triggerId !== undefined ? { triggerId: route.triggerId } : {}),
           })
         } else if (route.kind === 'retry') {
+          // 中继轮没有人的原话：工单事件本身不是重跑授权。重跑会结束旧执行并
+          // 中止它的后台作业，只能在人明确要求的轮次发生（设计 §7.4）。
+          if (sourceText === null) throw superAgentError('retryWithoutSource', { ticketId: route.ticketId })
           hooks.retry({ requestId, ticketId: route.ticketId })
         } else if (route.kind === 'stop') {
           hooks.stop({ requestId, ticketId: route.ticketId, note: route.note })

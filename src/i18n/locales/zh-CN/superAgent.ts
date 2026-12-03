@@ -46,6 +46,7 @@ export default {
     workerActionUnparsable: 'Worker 指令块不是合法 JSON',
     workerActionInvalid: 'Worker 指令块字段不合法',
     attachWithoutSource: '这条挂接没有可带给人工单的原文，已拒绝',
+    retryWithoutSource: '重跑只能在人明确要求的轮次里发起，工单事件本身不是授权',
     invalidRouterMessage: '发送给 Router 的消息为空',
     workerDecides: '该决定只能由执行方给出',
     handedBack: '消息已交回路由',

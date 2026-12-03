@@ -388,6 +388,9 @@ describe('super agent runtime wiring', () => {
 
     // 人说"重新执行"：Router 现在有 retry 这个动词，不再只能用 attach 假装重跑
     await service.routerMessage(REPO, { requestId: 'req-2', text: '重新执行' })
+    // 失败事件先触发了一条中继轮，它还在飞：先收尾，人的请求才会真正开新 turn。
+    fake.emit(routerSession, 'result', { result: '已如实汇报失败。' })
+    await flush()
     fake.emit(routerSession, 'result', { result: routeFence([{ kind: 'retry', ticketId: first.ticketId }]) })
     await flush()
 

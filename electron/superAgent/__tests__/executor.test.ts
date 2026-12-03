@@ -432,6 +432,38 @@ describe('createSuperAgentExecutor background work (#104)', () => {
     expect(executor.releaseBackgroundHold('ticket-1')).toBe(false)
   })
 
+  it('treats a turn that ends without a final report as waiting while background work is live', async () => {
+    const waits: Parameters<NonNullable<SuperAgentExecutorHooks['onBackgroundWait']>>[0][] = []
+    const failures: Parameters<SuperAgentExecutorHooks['onProtocolFailure']>[0][] = []
+    const { executor, fake } = makeExecutor({
+      hasBackgroundWork: () => true,
+      onBackgroundWait: (context) => waits.push(context),
+      onProtocolFailure: (context) => failures.push(context),
+    })
+    const launched = executor.launch(launchRequest())
+    await flush()
+    const sessionId = fake.started[0]!.sessionId
+
+    fake.emit(sessionId, 'system', {
+      subtype: 'task_started',
+      task_id: 'bf3ktp3k8',
+      tool_use_id: 'toolu_monitor',
+      task_type: 'local_bash',
+    })
+    fake.emit(sessionId, 'result', { result: '正在等待构建完成——一旦完成，我将验证 chunk graph。' })
+    await flush()
+
+    // 没有最终 Report，但后台作业仍登记在册：保留槽位等作业收尾，不算协议失败。
+    expect(waits).toHaveLength(1)
+    expect(waits[0]).toMatchObject({ ticketId: 'ticket-1', assignmentId: 'assignment-1' })
+    expect(failures).toHaveLength(0)
+    expect(executor.isRunning('ticket-1')).toBe(true)
+
+    expect(executor.releaseBackgroundHold('ticket-1')).toBe(true)
+    await launched
+    expect(executor.isRunning('ticket-1')).toBe(false)
+  })
+
   it('forwards background job events from the engine before turn-end handling', async () => {
     const jobs: Parameters<NonNullable<SuperAgentExecutorHooks['onBackgroundJob']>>[0][] = []
     const { executor, fake } = makeExecutor({ onBackgroundJob: (context) => jobs.push(context) })
