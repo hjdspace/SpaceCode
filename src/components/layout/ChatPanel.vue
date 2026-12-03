@@ -20,8 +20,13 @@
       <SuperAgentView />
     </div>
 
+    <!-- Teammate DM placeholder（PA-05：DM 消息收发由 PA-08 接入） -->
+    <div v-if="teammateDmMounted" v-show="isTeammateTab" class="teammate-dm-wrapper">
+      <TeammateDmPlaceholder v-if="activeTeammateId" :teammate-id="activeTeammateId" />
+    </div>
+
     <!-- Chat Content -->
-    <div v-show="!isTerminalTab && !isOrchestrationTab && !isFactoryTab && !isSuperAgentTab" class="chat-content-wrapper">
+    <div v-show="!isTerminalTab && !isOrchestrationTab && !isFactoryTab && !isSuperAgentTab && !isTeammateTab" class="chat-content-wrapper">
       <ChatPanelHeader
         v-if="!compact"
         :title="currentSession?.title || t('common.newConversation')"
@@ -304,6 +309,7 @@ const TerminalPanel = defineAsyncComponent(() => import('../terminal/TerminalPan
 const OrchestrationCanvas = defineAsyncComponent(() => import('../orchestration/OrchestrationCanvas.vue'))
 const FactoryView = defineAsyncComponent(() => import('../factory/FactoryView.vue'))
 const SuperAgentView = defineAsyncComponent(() => import('../superAgent/SuperAgentView.vue'))
+const TeammateDmPlaceholder = defineAsyncComponent(() => import('../team/TeammateDmPlaceholder.vue'))
 const RewindDialog = defineAsyncComponent(() => import('../chat/RewindDialog.vue'))
 const CodeRewindConfirmDialog = defineAsyncComponent(() => import('../chat/CodeRewindConfirmDialog.vue'))
 const MessageSelector = defineAsyncComponent(() => import('../chat/MessageSelector.vue'))
@@ -781,6 +787,26 @@ const isFactoryTab = computed(() => {
   return appStore.activeCenterTab.startsWith('factory-')
 })
 
+// 队友 DM 占位 tab（teammate-<id>）。分屏模式下用 paneTabId 判断，避免全局标签串扰。
+const isTeammateTab = computed(() => {
+  if (props.compact) return false
+  if (props.paneTabId) {
+    return props.paneTabId.startsWith('teammate-')
+  }
+  return appStore.activeCenterTab.startsWith('teammate-')
+})
+
+const teammateDmMounted = ref(isTeammateTab.value)
+watch(isTeammateTab, (active) => {
+  if (active) teammateDmMounted.value = true
+})
+
+/** 当前 tab 指向的队友 id（无则 null）；UUID 含连字符，只按前缀截取。 */
+const activeTeammateId = computed(() => {
+  const tab = props.paneTabId || appStore.activeCenterTab
+  return tab.startsWith('teammate-') ? tab.slice('teammate-'.length) : null
+})
+
 // Defer xterm and PTY UI until the first terminal visit, then keep it mounted.
 const terminalPanelMounted = ref(isTerminalTab.value)
 watch(isTerminalTab, (active) => {
@@ -822,6 +848,7 @@ const showNoProjectWelcome = computed(() => {
   if (isOrchestrationTab.value) return false
   if (isFactoryTab.value) return false
   if (isSuperAgentTab.value) return false
+  if (isTeammateTab.value) return false
   // H5 模式下不显示“无项目”欢迎页 — 手机端通过镜像会话访问，
   // 即使桌面端没有打开项目，也应该显示聊天界面让用户能看到消息
   if (isH5Mode()) return false
@@ -1597,6 +1624,13 @@ async function handleToolSkip(messageId: string, toolId: string) {
 }
 
 .super-agent-wrapper {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.teammate-dm-wrapper {
   flex: 1;
   overflow: hidden;
   display: flex;

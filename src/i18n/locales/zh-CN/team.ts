@@ -1,5 +1,18 @@
 export default {
   navTitle: '个人助手团队',
+  sidebarSection: '团队',
+  sidebarEmpty: '还没有队友，可在设置中创建。',
+  sidebarSummaryEmpty: '对话尚未开始',
+  status: {
+    idle: '空闲',
+    working: '工作中',
+    waiting: '等你回答',
+    failed: '失败',
+    responded: '已回复',
+    asleep: '休眠',
+  },
+  dmPlaceholderTitle: '直接对话即将上线',
+  dmPlaceholderDesc: '与 {name} 的直接对话还在搭建中；团队名单与设置已可用。',
   settingsTitle: '个人助手团队',
   settingsSubtitle: '队友是持久实体：名字、指令、模型与目录绑定会保存到本地 SQLite。',
   listTitle: '队友',

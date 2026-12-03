@@ -1,5 +1,18 @@
 export default {
   navTitle: 'Personal Agent Team',
+  sidebarSection: 'Team',
+  sidebarEmpty: 'No teammates yet. Create one in settings.',
+  sidebarSummaryEmpty: 'No conversation yet',
+  status: {
+    idle: 'Idle',
+    working: 'Working',
+    waiting: 'Waiting for you',
+    failed: 'Failed',
+    responded: 'Responded',
+    asleep: 'Asleep',
+  },
+  dmPlaceholderTitle: 'Direct messages coming soon',
+  dmPlaceholderDesc: 'Direct conversations with {name} are still being built; the team roster and settings already work.',
   settingsTitle: 'Personal Agent Team',
   settingsSubtitle:
     'Teammates are persistent: name, instructions, model and directory bindings are stored in local SQLite.',

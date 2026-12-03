@@ -251,6 +251,9 @@
           <!-- Separator -->
           <div class="section-separator"></div>
 
+          <!-- Team roster（PA-05 #134）：持久 Teammate 分区，会话分区保持不变 -->
+          <TeamSidebarSection />
+
           <!-- Section Title + Add Project Button -->
           <div class="section-header">
             <span class="section-title">{{ t('sidebar.threads') }}</span>
@@ -420,6 +423,7 @@ import {
 // Enhanced Components
 import ModeTabs from './ModeTabs.vue'
 import SessionList from '../explorer/SessionList.vue'
+import TeamSidebarSection from '../team/TeamSidebarSection.vue'
 // import McpManager from '../mcp/McpManagerModal.vue' // 已迁移到 App.vue 全屏模式
 import { api } from '@/services/electronAPI'
 import { isH5Mode, h5ApiClient } from '@/services/h5ApiClient'

@@ -938,6 +938,38 @@ export const useAppStore = defineStore('app', () => {
     activeCenterTab.value = 'super-agent'
   }
 
+  /**
+   * 打开队友直接对话（DM）中置 tab（PA-05 #134 先落占位，PA-08 接消息收发）。
+   * 每个队友一个 tab：重复点击只激活；队友改名后重开，标签随最新名字更新。
+   */
+  function openTeammateTab(teammateId: string, label: string) {
+    // 关闭所有可能阻塞中央面板的全屏视图
+    showSettings.value = false
+    showSkillsManager.value = false
+    showOldSkills.value = false
+    showAgentManager.value = false
+    showMCPManager.value = false
+    showCronManager.value = false
+    showTodoManager.value = false
+    showTraceViewer.value = false
+
+    const tabId = `teammate-${teammateId}`
+    const existing = centerTabs.value.find(t => t.id === tabId)
+    if (existing) {
+      existing.label = label
+      activeCenterTab.value = tabId
+      return
+    }
+
+    centerTabs.value.push({
+      id: tabId,
+      label,
+      icon: markRaw(MessagesSquare),
+      closable: true
+    })
+    activeCenterTab.value = tabId
+  }
+
   function closeCenterTab(tabId: string) {
     const index = centerTabs.value.findIndex(t => t.id === tabId)
     if (index > -1 && centerTabs.value[index].closable) {
@@ -1323,6 +1355,7 @@ export const useAppStore = defineStore('app', () => {
     openOrchestrationTab,
     openFactoryTab,
     openSuperAgentTab,
+    openTeammateTab,
     closeCenterTab,
     setProjectRoot,
     closeProject,
