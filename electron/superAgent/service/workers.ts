@@ -18,6 +18,7 @@ import { isSuperAgentHandoffReport } from '../executor'
 import { superAgentTicketWorkerSessionId } from '../sessionId'
 import type { ProjectState, SuperAgentServiceOptions, SuperAgentWorkerDeliverer, SuperAgentWorkerReportResult } from './types'
 import { renderSuperAgentDesktopResultReply, renderSuperAgentResultReply } from './replies'
+import { renderSuperAgentRouterNotify, renderSuperAgentStatusRequest } from '../prompts'
 
 export interface WorkerRuntimeDeps {
   options: SuperAgentServiceOptions
@@ -243,6 +244,115 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
     })
     project.pendingBackgroundWake.delete(command.ticketId)
     project.scheduler.retry({ ticketId: command.ticketId })
+  }
+
+  /**
+   * Router 的 status：让一张收尾缺 Report 的空闲工单补一份状态报告。
+   *
+   * 与 retry 的区别是「不换代、不杀后台作业」：只往同一 Assignment 投一条只读状态
+   * 请求，Worker 醒来后仍用 Report 交代现状。只允许在 latest Report 是 waiting 或
+   * protocol-failure 时使用；有活动执行（含 #104 后台等槽）时拒绝，避免打断正在跑的 turn。
+   */
+  function applyRouterStatusRequest(
+    repoRoot: string,
+    project: ProjectState,
+    command: { ticketId: string; requestId: string },
+  ): void {
+    assertCommandsAllowed(project, repoRoot)
+    const ticket = project.domain.state.tickets[command.ticketId]
+    if (!ticket) throw superAgentError('ticketNotFound', { ticketId: command.ticketId })
+    if (ticket.state !== 'open') throw superAgentError('ticketEnded', { ticketId: command.ticketId })
+    const latest = latestAssignmentOf(
+      ticket.assignmentIds
+        .map((assignmentId) => project.domain.state.assignments[assignmentId])
+        .filter((assignment) => assignment !== undefined),
+    )
+    if (!latest || latest.state === 'ended' || latest.state === 'interrupted') {
+      throw superAgentError('assignmentEnded', { ticketId: command.ticketId })
+    }
+    if (project.executor?.isRunning(command.ticketId) === true) {
+      throw superAgentError('statusNotIdle', { ticketId: command.ticketId })
+    }
+    const report = latest.report
+    const recoverable = report?.kind === 'waiting' || report?.reportId.startsWith('protocol-failure:') === true
+    if (!recoverable) throw superAgentError('statusNotIdle', { ticketId: command.ticketId })
+
+    const added = project.domain.addInput({
+      ticketId: command.ticketId,
+      requestId: command.requestId,
+      kind: 'note',
+      human: false,
+      // protocol-failure 会让阶段进入 person/failed；这条是宿主修复输入，不是人的新授权，
+      // 需要穿过人闸把状态请求送到同一个 Worker 会话。
+      wake: true,
+      text: renderSuperAgentStatusRequest({ assignmentId: latest.assignmentId }),
+    })
+    project.projector.sync()
+    project.attentionProjector.sync()
+    void settleWorkerInputDelivery(
+      repoRoot,
+      project,
+      { ...command, text: added.input.text ?? '' },
+      added,
+    ).catch(() => {
+      project.health.recordFailure('effect:delivery', {
+        code: 'deliveryUnknown',
+        ticketId: command.ticketId,
+        subjectId: added.input.inputId,
+      })
+    })
+  }
+
+  /**
+   * Router 的 notify：把一条已核实的事实交给工单 Worker，只作上下文，不构成授权。
+   * blocked/failed 的工单在等人处理，宿主注记不打断那个闸门。
+   */
+  function applyRouterNotify(
+    repoRoot: string,
+    project: ProjectState,
+    command: { ticketId: string; requestId: string; text: string },
+  ): void {
+    assertCommandsAllowed(project, repoRoot)
+    const ticket = project.domain.state.tickets[command.ticketId]
+    if (!ticket) throw superAgentError('ticketNotFound', { ticketId: command.ticketId })
+    if (ticket.state !== 'open') throw superAgentError('ticketEnded', { ticketId: command.ticketId })
+    const latest = latestAssignmentOf(
+      ticket.assignmentIds
+        .map((assignmentId) => project.domain.state.assignments[assignmentId])
+        .filter((assignment) => assignment !== undefined),
+    )
+    if (!latest || latest.state === 'ended' || latest.state === 'interrupted') {
+      throw superAgentError('assignmentEnded', { ticketId: command.ticketId })
+    }
+    const stage = project.domain.stageOf(command.ticketId)
+    // 只给正在执行或已暂停等输入的执行传事实：排队/准备中的工单不跳过队列，
+    // 所有 person/* 都是等人闸门，宿主注记不能替人开门，也不落成死信。
+    if (stage !== 'working' && stage !== 'idle') {
+      throw superAgentError('notifyGated', { ticketId: command.ticketId })
+    }
+
+    const added = project.domain.addInput({
+      ticketId: command.ticketId,
+      requestId: command.requestId,
+      kind: 'note',
+      human: false,
+      text: renderSuperAgentRouterNotify(command.text),
+    })
+    if (added.gated) throw superAgentError('notifyGated', { ticketId: command.ticketId })
+    project.projector.sync()
+    project.attentionProjector.sync()
+    void settleWorkerInputDelivery(
+      repoRoot,
+      project,
+      { ...command, text: added.input.text ?? command.text },
+      added,
+    ).catch(() => {
+      project.health.recordFailure('effect:delivery', {
+        code: 'deliveryUnknown',
+        ticketId: command.ticketId,
+        subjectId: added.input.inputId,
+      })
+    })
   }
 
   /**
@@ -534,6 +644,8 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
     applyTicketStop,
     applyRouterAttach,
     applyRouterRetry,
+    applyRouterStatusRequest,
+    applyRouterNotify,
     applyWorkerActions,
     applyWorkerReport,
     answerPermissionAttention,

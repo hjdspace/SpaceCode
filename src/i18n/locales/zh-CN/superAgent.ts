@@ -47,6 +47,8 @@ export default {
     workerActionInvalid: 'Worker 指令块字段不合法',
     attachWithoutSource: '这条挂接没有可带给人工单的原文，已拒绝',
     retryWithoutSource: '重跑只能在人明确要求的轮次里发起，工单事件本身不是授权',
+    statusNotIdle: '这张工单没有可补报告的空闲执行（正在跑、或在等后台作业）',
+    notifyGated: '这张工单在等人处理，宿主注记不会打断那个闸门',
     invalidRouterMessage: '发送给 Router 的消息为空',
     workerDecides: '该决定只能由执行方给出',
     handedBack: '消息已交回路由',

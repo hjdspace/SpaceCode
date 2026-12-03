@@ -73,13 +73,28 @@ export interface SuperAgentRouterRetryInput {
   ticketId: string
 }
 
+/** 让空闲工单补一份 Report：不建新一代、不中止后台作业。 */
+export interface SuperAgentRouterStatusInput {
+  requestId: string
+  ticketId: string
+}
+
+/** 把已核实的事实交给工单 Worker：不构成新需求或授权。 */
+export interface SuperAgentRouterNotifyInput {
+  requestId: string
+  ticketId: string
+  text: string
+}
+
 /** 路由指令被领域拒绝：kind/ticketId/code 够人看清"哪条没执行、为什么"。 */
 export interface SuperAgentRouterRouteRejection {
-  kind: SuperAgentRouteAction['kind']
+  kind: SuperAgentRouteAction['kind'] | 'unknown'
   ticketId: string | null
   code: string
   /** 本轮有没有人的原话可带；中继轮的拒绝不再回灌，避免自我循环。 */
   humanTurn: boolean
+  /** 同块中的第几条（0-based）；根级解析失败时缺省。 */
+  index?: number
 }
 
 export interface SuperAgentRouterRunnerOptions {
@@ -103,6 +118,10 @@ export interface SuperAgentRouterRunnerOptions {
     attach(input: SuperAgentRouterAttachInput): void
     /** 让一张 open 但已失败的工单以新一代重跑：复用同一个 Worker 会话，代次 +1。 */
     retry(input: SuperAgentRouterRetryInput): void
+    /** 让一张收尾缺 Report 的空闲工单补一份状态报告：不建新一代、不杀后台作业。 */
+    requestStatus(input: SuperAgentRouterStatusInput): void
+    /** 把已核实的事实交给工单 Worker：只作上下文，不构成新需求或授权。 */
+    notify(input: SuperAgentRouterNotifyInput): void
     /** 停一张工单：只有人明确要求停止时 Router 才会给出这条指令。 */
     stop(input: SuperAgentRouterStopInput): void
     /** 运行状态变化：service 据此更新快照 router.running 并广播。 */
@@ -247,16 +266,27 @@ export function createSuperAgentRouterRunner(
   }
 
   function settleRoute(text: string): void {
-    let routes: SuperAgentRouteAction[]
+    let parsed: ReturnType<typeof parseSuperAgentRouteText>
     try {
-      routes = parseSuperAgentRouteText(text).routes
+      parsed = parseSuperAgentRouteText(text)
     } catch (err) {
       hooks.onFailure(errorCode(err, 'routeInvalid'))
       return
     }
     const seq = turnSeq
     const sourceText = turnSourceText
-    routes.forEach((route, index) => {
+    // 逐条拒绝不拖垮整块：坏的先回报，再执行同块里合法的指令。
+    for (const rejected of parsed.rejected) {
+      hooks.onFailure(rejected.code)
+      hooks.onRouteRejected?.({
+        kind: rejected.kind,
+        ticketId: null,
+        code: rejected.code,
+        humanTurn: sourceText !== null,
+        index: rejected.index,
+      })
+    }
+    parsed.routes.forEach((route, index) => {
       const requestId = `route:${sessionId}:${epoch}:${seq}:${index}`
       try {
         if (route.kind === 'accept') {
@@ -299,6 +329,11 @@ export function createSuperAgentRouterRunner(
           // 中止它的后台作业，只能在人明确要求的轮次发生（设计 §7.4）。
           if (sourceText === null) throw superAgentError('retryWithoutSource', { ticketId: route.ticketId })
           hooks.retry({ requestId, ticketId: route.ticketId })
+        } else if (route.kind === 'status') {
+          // 补报告是非破坏动作，中继轮也可以用：它不改需求、不换代、不杀后台作业。
+          hooks.requestStatus({ requestId, ticketId: route.ticketId })
+        } else if (route.kind === 'notify') {
+          hooks.notify({ requestId, ticketId: route.ticketId, text: route.text })
         } else if (route.kind === 'stop') {
           hooks.stop({ requestId, ticketId: route.ticketId, note: route.note })
         }
@@ -313,6 +348,7 @@ export function createSuperAgentRouterRunner(
           ticketId: 'ticketId' in route ? route.ticketId : null,
           code,
           humanTurn: sourceText !== null,
+          index,
         })
       }
     })

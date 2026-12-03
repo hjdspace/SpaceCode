@@ -6,6 +6,8 @@
  *     {"kind":"accept","title":"…","note":"路由说明"},
  *     {"kind":"attach","ticketId":"…","note":"路由说明","triggerId":"外部 Source Trigger"},
  *     {"kind":"retry","ticketId":"…"},
+ *     {"kind":"status","ticketId":"…"},
+ *     {"kind":"notify","ticketId":"…","text":"已核实的事实"},
  *     {"kind":"stop","ticketId":"…"},
  *     {"kind":"ignore","reason":"…"}]}
  *
@@ -13,14 +15,18 @@
  * retry 让一张 open 但已经没有活执行的工单起新一代。把「重跑」写成 attach 只会得到
  * 一条投不出去的人消息，所以两个动词必须分开。
  *
+ * status 是唯一允许在「收尾缺 Report」后使用的恢复动作：向同一 Worker 会话补一条
+ * 只读状态请求，不建新一代、不中止后台作业。notify 只传已核实的事实，不构成授权。
+ *
  * 工单目标不在这个协议里：宿主按 sourceRequestId 取原话并保留后续约束（见 routerRunner），
  * `note` 只放路由背景或人明确给出的约束 —— 转述与扩写进不了 Worker 的视野。
  *
  * 严格校验，失败一律抛稳定错误码（refused 类），不猜意图：
  *   routeNotUnique   — 出现多个块（相互矛盾的路由指令不能任选其一执行）
  *   routeUnparsable  — JSON 无法解析
- *   routeInvalid     — 字段缺失/类型不符/越界条数/未知字段
- * 没有块是正常路径（纯闲聊），返回空 routes，不报错。
+ *   routeInvalid     — 根字段缺失/版本不符/越界条数/未知根字段
+ * 单条指令的字段错误不再拖垮整块：坏的那条进 `rejected`，好的照常执行（与原型
+ * per-item refused 同一取向）。没有块是正常路径（纯闲聊），返回空 routes，不报错。
  *
  * 授权边界：解析出来的只是「建议路由」，实际建单仍走 Domain.dispatch ——
  * Decision/Mandate 与幂等键都由领域侧生成，模型拿不到授权（设计 §8.4）。
@@ -37,6 +43,9 @@ export const MAX_ROUTER_ROUTES = 4
  */
 export const MAX_ROUTE_NOTE_CHARS = 30
 
+/** notify 是给 Worker 的事实旁注，上限只容得下结论，容不下任务书。 */
+export const MAX_ROUTE_NOTIFY_CHARS = 200
+
 const ROUTE_BLOCK_PATTERN = new RegExp(
   `(^|\\n)[ \\t]*\`\`\`${SUPER_AGENT_ROUTE_FENCE}[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n?\`\`\``,
   'g',
@@ -50,23 +59,67 @@ const ROUTE_FIELDS: Record<SuperAgentRouteKind, ReadonlySet<string>> = {
   // retry 不带 note：新一代的目标仍是人的原话，路由旁注在这里没有可落的位置，
   // 留个字段只会被当成"写了就会传给 Worker"。
   retry: new Set(['kind', 'ticketId']),
+  status: new Set(['kind', 'ticketId']),
+  notify: new Set(['kind', 'ticketId', 'text']),
   stop: new Set(['kind', 'ticketId', 'note']),
   ignore: new Set(['kind', 'reason']),
 }
 
-export type SuperAgentRouteKind = 'accept' | 'attach' | 'retry' | 'stop' | 'ignore'
+const ROUTE_KINDS = new Set<string>(Object.keys(ROUTE_FIELDS))
+
+export type SuperAgentRouteKind =
+  | 'accept'
+  | 'attach'
+  | 'retry'
+  | 'status'
+  | 'notify'
+  | 'stop'
+  | 'ignore'
 
 export type SuperAgentRouteAction =
   | { kind: 'accept'; title: string; note: string | null; sourceRequestId?: string; resumeTicketId?: string }
   | { kind: 'attach'; ticketId: string; note: string | null; triggerId?: string }
   | { kind: 'retry'; ticketId: string }
+  | { kind: 'status'; ticketId: string }
+  | { kind: 'notify'; ticketId: string; text: string }
   | { kind: 'stop'; ticketId: string; note: string | null }
   | { kind: 'ignore'; reason: string | null }
 
+/** 单条指令的拒绝事实：坏的那条不影响同块其它指令。 */
+export interface SuperAgentRejectedRoute {
+  index: number
+  kind: SuperAgentRouteKind | 'unknown'
+  code: string
+  /** 具体字段（来自错误参数），便于测试与审计。 */
+  field?: string
+}
+
 export interface ParsedSuperAgentRoute {
   routes: SuperAgentRouteAction[]
+  /** 字段级被拒的指令；由 RouterRunner 逐条回报 [路由未执行]。 */
+  rejected: SuperAgentRejectedRoute[]
   /** 命中的原文块（审计用；不进入任何 UI 投影）。 */
   raw: string | null
+}
+
+function errorCode(err: unknown): string {
+  return err && typeof err === 'object' && 'code' in err
+    ? String((err as { code: unknown }).code)
+    : 'routeInvalid'
+}
+
+function rejectedField(err: unknown): string | undefined {
+  if (!err || typeof err !== 'object' || !('params' in err)) return undefined
+  const field = (err as { params?: Record<string, unknown> }).params?.field
+  return typeof field === 'string' ? field : undefined
+}
+
+function rejectedKind(value: unknown): SuperAgentRouteKind | 'unknown' {
+  if (typeof value !== 'object' || value === null) return 'unknown'
+  const kind = (value as Record<string, unknown>).kind
+  if (typeof kind !== 'string') return 'unknown'
+  const trimmed = kind.trim()
+  return ROUTE_KINDS.has(trimmed) ? (trimmed as SuperAgentRouteKind) : 'unknown'
 }
 
 function requireNonEmptyString(value: unknown, field: string): string {
@@ -106,10 +159,11 @@ function toRouteAction(value: unknown, index: number): SuperAgentRouteAction {
   }
   const route = value as Record<string, unknown>
   // kind 是判别式，不是内容：多余的空白来自 JSON 排版，trim 它不算猜意图。
-  const kind = typeof route.kind === 'string' ? route.kind.trim() : route.kind
-  if (kind !== 'accept' && kind !== 'attach' && kind !== 'retry' && kind !== 'stop' && kind !== 'ignore') {
+  const rawKind = typeof route.kind === 'string' ? route.kind.trim() : route.kind
+  if (typeof rawKind !== 'string' || !ROUTE_KINDS.has(rawKind)) {
     throw superAgentError('routeInvalid', { field: `routes[${index}].kind` })
   }
+  const kind = rawKind as SuperAgentRouteKind
   for (const field of Object.keys(route)) {
     if (!ROUTE_FIELDS[kind].has(field)) {
       throw superAgentError('routeInvalid', { field: `routes[${index}].${field}` })
@@ -135,6 +189,16 @@ function toRouteAction(value: unknown, index: number): SuperAgentRouteAction {
   if (kind === 'retry') {
     return { kind, ticketId: requireNonEmptyString(route.ticketId, `routes[${index}].ticketId`) }
   }
+  if (kind === 'status') {
+    return { kind, ticketId: requireNonEmptyString(route.ticketId, `routes[${index}].ticketId`) }
+  }
+  if (kind === 'notify') {
+    const text = requireNonEmptyString(route.text, `routes[${index}].text`)
+    if (text.length > MAX_ROUTE_NOTIFY_CHARS) {
+      throw superAgentError('routeInvalid', { field: `routes[${index}].text.length` })
+    }
+    return { kind, ticketId: requireNonEmptyString(route.ticketId, `routes[${index}].ticketId`), text }
+  }
   // attach 可携带外部 Source Trigger：宿主据此绑定 Trigger 并订阅整条 Thread；
   // 桌面消息没有 triggerId，继续走 ticketMessage。
   const triggerId =
@@ -152,12 +216,12 @@ function toRouteAction(value: unknown, index: number): SuperAgentRouteAction {
 /**
  * 解析整条 Router 回复。
  *
- * 无块 → `{routes: [], raw: null}`（纯对话，正常路径）；
- * 有块 → 严格校验后返回路由指令清单。
+ * 无块 → `{routes: [], rejected: [], raw: null}`（纯对话，正常路径）；
+ * 有块 → 根级严格校验后逐条解析：坏的指令进 rejected，好的照常执行。
  */
 export function parseSuperAgentRouteText(text: string): ParsedSuperAgentRoute {
   const blocks = findSuperAgentRouteBlocks(text)
-  if (blocks.length === 0) return { routes: [], raw: null }
+  if (blocks.length === 0) return { routes: [], rejected: [], raw: null }
   if (blocks.length > 1) throw superAgentError('routeNotUnique')
 
   const raw = blocks[0]
@@ -185,5 +249,22 @@ export function parseSuperAgentRouteText(text: string): ParsedSuperAgentRoute {
     throw superAgentError('routeInvalid', { field: 'routes.length' })
   }
 
-  return { routes: routesRaw.map(toRouteAction), raw }
+  const routes: SuperAgentRouteAction[] = []
+  const rejected: SuperAgentRejectedRoute[] = []
+  routesRaw.forEach((item, index) => {
+    try {
+      routes.push(toRouteAction(item, index))
+    } catch (err) {
+      // 单条字段错误不拖垮整块：其余指令照常执行，坏的那条作为事实回报。
+      const field = rejectedField(err)
+      rejected.push({
+        index,
+        kind: rejectedKind(item),
+        code: errorCode(err),
+        ...(field !== undefined ? { field } : {}),
+      })
+    }
+  })
+
+  return { routes, rejected, raw }
 }

@@ -133,6 +133,11 @@ export interface AddInputCommand {
   kind: SuperAgentInputKind
   human: boolean
   context?: boolean
+  /**
+   * 宿主修复输入专用：允许在 protocol-failure 的 failed 闸门下唤醒同一执行。
+   * 只由 Router.status 使用（补 Report，不是新授权）；不要暴露给人消息路径。
+   */
+  wake?: boolean
   note?: string | null
   text?: string | null
   triggerId?: string | null

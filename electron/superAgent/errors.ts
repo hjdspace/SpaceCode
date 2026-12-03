@@ -53,6 +53,9 @@ export type SuperAgentErrorCode =
   | 'attachWithoutSource'
   // refused：retry 落在中继轮 —— 工单事件不是重跑授权
   | 'retryWithoutSource'
+  // refused：status/notify 的对象不满足宿主门禁
+  | 'statusNotIdle'
+  | 'notifyGated'
   // refused：Router 对话入参非法（T21）
   | 'invalidRouterMessage'
   | 'workerDecides'
@@ -154,6 +157,8 @@ const ERROR_CATEGORIES: Record<SuperAgentErrorCode, SuperAgentErrorCategory> = {
   workerActionInvalid: 'refused',
   attachWithoutSource: 'refused',
   retryWithoutSource: 'refused',
+  statusNotIdle: 'refused',
+  notifyGated: 'refused',
   invalidRouterMessage: 'refused',
   workerDecides: 'refused',
   handedBack: 'refused',

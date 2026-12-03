@@ -39,7 +39,7 @@ import { createSuperAgentExecutor, isSuperAgentHandoffReport } from '../executor
 import { createSuperAgentBackgroundJobs, readBackgroundOutputTail, SuperAgentBackgroundJob, SuperAgentBackgroundTimeout } from '../backgroundJobs'
 import { createSuperAgentRouterRunner } from '../routerRunner'
 import { createSuperAgentEvalDriver } from '../evalDriver'
-import { renderSuperAgentRouterEvent, renderSuperAgentRouterStatusContext, renderSuperAgentRouteRejected } from '../prompts'
+import { renderSuperAgentRouterEvent, renderSuperAgentRouterStatusContext, renderSuperAgentRouteRejected, superAgentStageLabel } from '../prompts'
 import { createSuperAgentSessionStatusQuery } from '../sessionStatusQuery'
 import { superAgentRouterEngineSessionId, superAgentTicketWorkerSessionId } from '../sessionId'
 import type { ProjectState, SuperAgentServiceOptions, SuperAgentShutdownResult, SuperAgentWorkerDeliverer } from './types'
@@ -52,6 +52,24 @@ const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000
 const EVAL_DISPOSAL_WINDOW_MS = 24 * 60 * 60 * 1000
 /** T24 #93：候选登记上限（只读视图，防止长期运行无限增长）。 */
 const MAX_SOURCE_CANDIDATES = 50
+
+/**
+ * 中继事件附带的工单现状：中继轮没有 [工单快照]，Router 只能靠这几项事实判断
+ * 「能不能 attach / 要不要 status」，不该从一句 summary 里倒推。
+ */
+function routerEventHostFacts(
+  project: ProjectState,
+  ticketId: string,
+  extra: string[] = [],
+): string[] {
+  const facts = [...extra]
+  const card = project.projector.cards().find((entry) => entry.ticketId === ticketId)
+  if (card) {
+    facts.push(`工单当前：${superAgentStageLabel(card.state)}`)
+    if (card.generation > 0) facts.push(`第 ${card.generation} 代`)
+  }
+  return facts
+}
 
 /** T18 #88：Outbox 各类投递对应的健康类别（effect:<kind>）。 */
 const OUTBOX_HEALTH_CATEGORY: Record<SuperAgentOutboxKind, SuperAgentHealthCategory> = {
@@ -478,6 +496,8 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
     applyTicketStop,
     applyRouterAttach,
     applyRouterRetry,
+    applyRouterStatusRequest,
+    applyRouterNotify,
     applyWorkerReport,
     answerPermissionAttention,
     settleWorkerInputDelivery,
@@ -582,19 +602,23 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
             const runningJobs = project.backgroundJobs
               .jobsOf(context.ticketId)
               .filter((job) => job.state === 'running')
+            const hostFacts = routerEventHostFacts(project, context.ticketId, [
+              ...(runningJobs.length > 0
+                ? [
+                    `该工单仍有运行中的后台作业（${runningJobs.map((job) => job.jobId).join('、')}）；` +
+                      '不要直接重跑，作业完成后宿主会唤醒 Worker',
+                  ]
+                : []),
+              ...(context.code === 'reportMissing' && runningJobs.length === 0
+                ? ['这是收尾缺 Report，不是执行失败；可先用 status 让 Worker 补一份报告']
+                : []),
+            ])
             project.routerRunner?.relay(renderSuperAgentRouterEvent({
               ticketId: context.ticketId,
               title: project.domain.state.tickets[context.ticketId]?.title ?? context.ticketId,
               kind: 'failed',
               summary: '本轮结束没有有效的最终 Report（汇报协议失败），请打开 Worker 查看详情。',
-              ...(runningJobs.length > 0
-                ? {
-                    hostFacts: [
-                      `该工单仍有运行中的后台作业（${runningJobs.map((job) => job.jobId).join('、')}）；` +
-                        '不要直接重跑，作业完成后宿主会唤醒 Worker',
-                    ],
-                  }
-                : {}),
+              ...(hostFacts.length > 0 ? { hostFacts } : {}),
             }))
           },
           // #104：turn 结束但没有最终 Report，且仍有占槽后台作业 —— 这是等待作业完成，
@@ -629,7 +653,9 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
                 title: project.domain.state.tickets[context.ticketId]?.title ?? context.ticketId,
                 kind: 'waiting',
                 summary,
-                hostFacts: ['后台作业完成后宿主会自动唤醒 Worker 继续，不需要重跑'],
+                hostFacts: routerEventHostFacts(project, context.ticketId, [
+                  '后台作业完成后宿主会自动唤醒 Worker 继续，不需要重跑',
+                ]),
               }),
             )
           },
@@ -647,6 +673,7 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
                 title: ticket?.title ?? info.ticketId,
                 kind: info.kind,
                 summary: info.summary,
+                hostFacts: routerEventHostFacts(project, info.ticketId),
               }),
             )
           },
@@ -717,6 +744,17 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
           }),
         attach: (input) => applyRouterAttach(repoRoot, project, input),
         retry: (input) => applyRouterRetry(repoRoot, project, { ticketId: input.ticketId }),
+        requestStatus: (input) =>
+          applyRouterStatusRequest(repoRoot, project, {
+            ticketId: input.ticketId,
+            requestId: input.requestId,
+          }),
+        notify: (input) =>
+          applyRouterNotify(repoRoot, project, {
+            ticketId: input.ticketId,
+            requestId: input.requestId,
+            text: input.text,
+          }),
         stop: (input) =>
           // reason 用旁注：人在快照上看到的是卡片，被停的原因留在工单事实里。
           applyTicketStop(repoRoot, project, {
@@ -936,6 +974,7 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
         title: ticket.title,
         kind: 'waiting',
         summary,
+        hostFacts: routerEventHostFacts(project, event.ticketId),
       }),
     )
     project.executor?.releaseBackgroundHold(event.ticketId)

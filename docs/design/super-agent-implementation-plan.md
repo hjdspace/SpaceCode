@@ -397,6 +397,7 @@ MVP Worker 不得在最终 Report 前遗留不可见的写入型后台任务；�
 - MVP Report 使用唯一 JSON 块，必填 `assignmentId/reportId/kind/summary`，可选 `details/artifacts/question`。`assignmentId` 必须等于当前执行，重复 `assignmentId+reportId` 只确认原结果。
 - 多个冲突块、缺字段、非法 kind 或无法解析都按协议失败处理，保留原文并生成 `failed + Attention`；不能猜成 `ready`。当前 turn 内 Report 的 `assignmentId` 与当前执行不符也属于协议失败；Executor 已识别为上一代迟到的 Report 则只审计、幂等确认或丢弃，不污染新 Assignment。
 - 成功 turn 结束时必须有一个 `waiting/ready/blocked/failed/dropped` 最终 Report；没有 Report 或只有 `progress` 都属于协议失败。普通正文可以展示，但不能替代结构化事实。**#104 例外**：turn 结束时宿主仍登记着运行中的后台作业（shell/subagent），且没有最终 Report，视为 Worker 在等待后台完成 —— 宿主落一份 `waiting` Report、保留槽位并起算 30 分钟上限，作业完成作为新 Input 唤醒 Worker；不记协议失败，也不触发 Router 重跑。
+- **收尾缺 Report 的恢复**：没有后台作业时仍先落 `failed`，但 Router 可用 `status` 让同一 Worker 补一份 Report；`status` 不建新一代、不中止后台作业，只有存在空闲执行（最新 Report 为 `waiting` 或 `protocol-failure`）时才允许。失败中继会带「这是收尾缺 Report，可先用 status」的宿主事实，避免 Router 直接 `retry`。`notify` 只传已核实的事实，不构成授权，受阻/失败的工单会被门禁拒绝。
 - `progress` 只更新进展；`waiting` 进入 idle；`ready` 等待验收；`blocked/failed` 进入各自人工阶段；`dropped` 安静结束。只有 Report 携带 `question` 或发生协议失败时才创建 Attention，同一问题只创建一次。Attention 的清除、替换与回答授权见 §5.4。
 - **复审新增：Report 交叉校验要成为协议的一部分。** `ready` 或 `answers` 与 `question` 互斥；`askedBy/answers` 必须指向到达本 Ticket 的人消息；`assignmentId` 不在当前执行即拒绝。失败一律返回稳定错误码（§11.3），不能只给一句失败文案。原型对应 `questionWithResult/askerWithoutQuestion/notAsker/notAnswerable`（`src/core/errors.ts`；`src/core/assignments.ts` 的 `report`）。
 - **复审新增：人工重试只对三种阶段开放。** 只有 open 且阶段为 `person/delivery`、`person/blocked`、`person/failed` 时才提供重试；人工消息已到达 blocked/failed 后不再提供，因为消息已交给执行方；`person/review`、`working`、`idle` 不允许重试。原型用 `canRetry` 单独约束，方案此前写成“人工重试”没有限定（`src/core/stage.ts`）。
@@ -449,7 +450,7 @@ Trigger #42 inline
 
 | 角色 | 应有能力 | 明确禁止 |
 | --- | --- | --- |
-| Router | `superagent_read`、会话/队列状态查询；Phase 2 的 `route`（批量 accept/attach/retry/stop/ignore）、`reply`、`note`、`request_status` | Bash、直接改代码、任意 MCP、未经确认的建单/停止/改 Policy |
+| Router | `route` 围栏（批量 accept/attach/retry/status/notify/stop/ignore）、会话/队列/后台作业状态快照；`superagent_read`、`reply` 仍为 Phase 2 未实现 | Bash、直接改代码、任意 MCP、未经确认的建单/停止/改 Policy |
 | Worker | 文件、搜索、shell、web、skill、todo、引擎 subagent、读取自身上下文、`report`、`handback`、`mark_unrelated`、`follow_for_context` | 直接向人提问/发言、启动或消息其他 Super Agent Session、改全局配置、绕槽调度 |
 | Source/Channel adapter | 平台读写、事件规范化、receipts | 把外部文本当授权、自行修改 Mandate、绕过 Outbox |
 

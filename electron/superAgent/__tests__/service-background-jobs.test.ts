@@ -174,6 +174,92 @@ describe('super agent background jobs (#104)', () => {
     expect(service.tickets(repoRoot).tickets[0]?.state).toBe('review')
   })
 
+  it('lets a failed ticket recover by asking for a status report instead of retrying', async () => {
+    const fake = createFakeBridge()
+    const service = createSuperAgentService({ bridge: fake.bridge })
+    const repoRoot = '/repo/router-status-request'
+    const dispatched = service.dispatch(repoRoot, {
+      requestId: 'req-1',
+      title: '补报告',
+      text: '补报告',
+    })
+    await flush()
+    const workerSession = superAgentWorkerEngineSessionId(dispatched.ticketId)
+    const routerSession = superAgentRouterEngineSessionId(repoRoot)
+    const generation = service.tickets(repoRoot).tickets[0]?.generation
+
+    // 收尾缺 Report 且没有后台作业：先落到 failed，等 Router 判断。
+    fake.emit(workerSession, 'result', { result: '我还在做，但忘了写 Report。' })
+    await flush()
+    expect(service.tickets(repoRoot).tickets[0]?.state).toBe('failed')
+
+    await waitFor(() =>
+      fake.sent.some(
+        (call) =>
+          call.sessionId === routerSession &&
+          (call.content?.includes('汇报协议失败') ?? false),
+      ),
+    )
+    fake.emit(routerSession, 'result', {
+      result: routeFence([{ kind: 'status', ticketId: dispatched.ticketId }]),
+    })
+    await waitFor(() =>
+      fake.sent.some(
+        (call) =>
+          call.sessionId === workerSession &&
+          (call.content?.includes('[宿主状态请求]') ?? false),
+      ),
+    )
+
+    // 不换代、不杀后台作业：只是把同一个 Assignment 叫醒补报告。
+    expect(service.tickets(repoRoot).tickets[0]?.generation).toBe(generation)
+    expect(service.workerBind(repoRoot, dispatched.ticketId).running).toBe(true)
+
+    fake.emit(workerSession, 'result', {
+      result: reportFence({
+        assignmentId: dispatched.assignmentId,
+        reportId: 'r-status',
+        kind: 'ready',
+        summary: '其实已经完成',
+      }),
+    })
+    await flush()
+    expect(service.tickets(repoRoot).tickets[0]?.state).toBe('review')
+  })
+
+  it('delivers a router fact note without starting a new generation', async () => {
+    const fake = createFakeBridge()
+    const service = createSuperAgentService({ bridge: fake.bridge })
+    const repoRoot = '/repo/router-notify'
+    const dispatched = service.dispatch(repoRoot, {
+      requestId: 'req-1',
+      title: '共享根因',
+      text: '共享根因',
+    })
+    await flush()
+    const workerSession = superAgentWorkerEngineSessionId(dispatched.ticketId)
+    const routerSession = superAgentRouterEngineSessionId(repoRoot)
+
+    await service.routerMessage(repoRoot, { requestId: 'req-2', text: '把根因告诉它' })
+    await waitFor(() =>
+      fake.sent.some((call) => call.sessionId === routerSession),
+    )
+    fake.emit(routerSession, 'result', {
+      result: routeFence([{ kind: 'notify', ticketId: dispatched.ticketId, text: '根因是共享缓存未失效' }]),
+    })
+    await waitFor(() =>
+      fake.sent.some(
+        (call) =>
+          call.sessionId === workerSession &&
+          (call.content?.includes('[Router 注记]') ?? false),
+      ),
+    )
+
+    // 注记只是上下文：不换代、也不重启执行。
+    expect(service.tickets(repoRoot).tickets[0]?.generation).toBe(1)
+    expect(service.queue(repoRoot).running).toHaveLength(1)
+  })
+
   it('kills overdue shell jobs, reports waiting, and releases the slot', async () => {
     const fake = createFakeBridge()
     const service = createSuperAgentService({

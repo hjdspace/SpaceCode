@@ -47,6 +47,8 @@ export default {
     workerActionInvalid: 'A worker instruction block has invalid fields',
     attachWithoutSource: 'This attach had no human message to carry to the ticket, so it was refused',
     retryWithoutSource: 'Retry can only be requested on a turn with explicit human words; a ticket event is not authorization',
+    statusNotIdle: 'This ticket has no idle execution to ask for a report (it is running or waiting on a background job)',
+    notifyGated: 'This ticket is waiting for a person; a host note will not bypass that gate',
     invalidRouterMessage: 'The message sent to the router is empty',
     workerDecides: 'Only the worker can make that decision',
     handedBack: 'The message was handed back to the router',

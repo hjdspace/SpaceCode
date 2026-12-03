@@ -21,8 +21,10 @@ import {
   createSuperAgentRouterRunner,
   type SuperAgentRouterAttachInput,
   type SuperAgentRouterDispatchInput,
+  type SuperAgentRouterNotifyInput,
   type SuperAgentRouterRetryInput,
   type SuperAgentRouterRouteRejection,
+  type SuperAgentRouterStatusInput,
   type SuperAgentRouterStopInput,
 } from '../routerRunner'
 import { wrapSuperAgentHostContext } from '@/shared/promptEnvelope'
@@ -43,6 +45,8 @@ function makeRunner(statusContext?: () => string, epoch = EPOCH) {
   const dispatched: SuperAgentRouterDispatchInput[] = []
   const attached: SuperAgentRouterAttachInput[] = []
   const retried: SuperAgentRouterRetryInput[] = []
+  const requestedStatuses: SuperAgentRouterStatusInput[] = []
+  const notified: SuperAgentRouterNotifyInput[] = []
   const stopped: SuperAgentRouterStopInput[] = []
   const statuses: boolean[] = []
   const failures: string[] = []
@@ -64,6 +68,12 @@ function makeRunner(statusContext?: () => string, epoch = EPOCH) {
       retry: (input) => {
         retried.push(input)
       },
+      requestStatus: (input) => {
+        requestedStatuses.push(input)
+      },
+      notify: (input) => {
+        notified.push(input)
+      },
       stop: (input) => {
         stopped.push(input)
       },
@@ -74,7 +84,7 @@ function makeRunner(statusContext?: () => string, epoch = EPOCH) {
     },
   })
   return {
-    runner, fake, dispatched, attached, retried, stopped, statuses, failures, rejections,
+    runner, fake, dispatched, attached, retried, requestedStatuses, notified, stopped, statuses, failures, rejections,
   }
 }
 
@@ -239,6 +249,53 @@ describe('createSuperAgentRouterRunner route protocol', () => {
     expect(retried).toEqual([{ requestId: `route:${SESSION}:${EPOCH}:1:0`, ticketId: 'ticket-5' }])
   })
 
+  it('lets a relayed turn ask an idle worker for a status report', async () => {
+    const { runner, fake, requestedStatuses, retried } = makeRunner()
+    runner.relay('[工单事件] ticket-5 failed\n宿主事实：这是收尾缺 Report')
+    await flush()
+    fake.emit(SESSION, 'result', { result: routeFence([{ kind: 'status', ticketId: 'ticket-5' }]) })
+
+    // 补报告不换代、不杀后台作业：中继轮也可以做，且不会走到 retry。
+    expect(requestedStatuses).toEqual([
+      { requestId: `route:${SESSION}:${EPOCH}:1:0`, ticketId: 'ticket-5' },
+    ])
+    expect(retried).toHaveLength(0)
+  })
+
+  it('routes notify as a fact-only delivery to the worker', async () => {
+    const { runner, fake, notified } = makeRunner()
+    await runner.message({ text: '把另一张单查到的根因告诉 ticket-5' })
+    fake.emit(SESSION, 'result', {
+      result: routeFence([{ kind: 'notify', ticketId: 'ticket-5', text: '根因是共享缓存未失效' }]),
+    })
+
+    expect(notified).toEqual([
+      {
+        requestId: `route:${SESSION}:${EPOCH}:1:0`,
+        ticketId: 'ticket-5',
+        text: '根因是共享缓存未失效',
+      },
+    ])
+  })
+
+  it('keeps the valid routes when one item fails field validation', async () => {
+    const { runner, fake, dispatched, failures, rejections } = makeRunner()
+    await runner.message({ text: '建一张单' })
+    fake.emit(SESSION, 'result', {
+      result: routeFence([
+        { kind: 'accept', title: '有效的那张' },
+        { kind: 'accept' },
+      ]),
+    })
+
+    expect(dispatched).toHaveLength(1)
+    expect(dispatched[0]).toMatchObject({ title: '有效的那张' })
+    expect(failures).toEqual(['routeInvalid'])
+    expect(rejections).toEqual([
+      { kind: 'accept', ticketId: null, code: 'routeInvalid', humanTurn: true, index: 1 },
+    ])
+  })
+
   it('gives the first turn after a restart a fresh id instead of colliding with the old one', async () => {
     const before = makeRunner()
     await before.runner.message({ text: '建一张单' })
@@ -393,6 +450,8 @@ describe('createSuperAgentRouterRunner route protocol', () => {
         },
         attach: () => {},
         retry: () => {},
+        requestStatus: () => {},
+        notify: () => {},
         stop: () => {},
         onStatusChanged: () => {},
         onFailure: (code) => failures.push(code),
@@ -420,6 +479,8 @@ describe('createSuperAgentRouterRunner route protocol', () => {
         },
         attach: () => {},
         retry: () => {},
+        requestStatus: () => {},
+        notify: () => {},
         stop: (input) => stopped.push(input.ticketId),
         onStatusChanged: () => {},
         onFailure: (code) => failures.push(code),
@@ -453,6 +514,8 @@ describe('createSuperAgentRouterRunner route protocol', () => {
           throw Object.assign(new Error('no live assignment'), { code: 'assignmentEnded' })
         },
         retry: () => {},
+        requestStatus: () => {},
+        notify: () => {},
         stop: () => {},
         onStatusChanged: () => {},
         onFailure: () => {},
@@ -464,7 +527,7 @@ describe('createSuperAgentRouterRunner route protocol', () => {
 
     // 只累计健康计数的话，人听到的仍是 Router 按承诺编好的那句"已经重跑"
     expect(rejections).toEqual([
-      { kind: 'attach', ticketId: 'ticket-9', code: 'assignmentEnded', humanTurn: true },
+      { kind: 'attach', ticketId: 'ticket-9', code: 'assignmentEnded', humanTurn: true, index: 0 },
     ])
     runner.dispose()
   })
@@ -477,7 +540,7 @@ describe('createSuperAgentRouterRunner route protocol', () => {
 
     // 中继轮本身就没有人的原话；再回灌一条中继只会自我循环
     expect(rejections).toEqual([
-      { kind: 'attach', ticketId: 'ticket-1', code: 'attachWithoutSource', humanTurn: false },
+      { kind: 'attach', ticketId: 'ticket-1', code: 'attachWithoutSource', humanTurn: false, index: 0 },
     ])
   })
 

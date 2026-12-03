@@ -395,7 +395,9 @@ export function createTicketCommands(core: DomainCore) {
     const facts = factsOf(ticket)
     const gateWasClosed = waitsForPerson(facts)
     // 仅上下文输入不投递、不唤醒，也不能替人解除 blocked/failed。
-    const wakesTicket = command.human && !(command.context ?? false)
+    // wake 是宿主修复输入（status 请求）的专用通道：它不改变 human 事实，
+    // 只让补报告请求穿过 protocol-failure 的闸门。
+    const wakesTicket = (command.human || command.wake === true) && !(command.context ?? false)
     const gated = gateWasClosed && !wakesTicket
     const latest = latestAssignmentOf(facts.assignments)
     const canDeliver = latest !== null && (latest.state === 'pending' || latest.state === 'running')

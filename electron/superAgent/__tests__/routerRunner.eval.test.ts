@@ -28,6 +28,8 @@ function makeRunner() {
       },
       attach: () => undefined,
       retry: () => undefined,
+      requestStatus: () => undefined,
+      notify: () => undefined,
       stop: () => undefined,
       onStatusChanged: (running) => statuses.push(running),
       onFailure: (code) => failures.push(code),
