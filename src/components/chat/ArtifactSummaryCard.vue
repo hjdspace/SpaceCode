@@ -1,14 +1,20 @@
 <template>
   <div class="artifact-summary-card">
-    <div class="card-header">
+    <button
+      class="card-header"
+      :aria-expanded="!collapsed"
+      :aria-label="t('artifacts.summaryTitle')"
+      @click="collapsed = !collapsed"
+    >
       <span class="card-icon" aria-hidden="true">
         <PackageCheck :size="14" :stroke-width="2" />
       </span>
       <h3 class="title">{{ t('artifacts.summaryTitle') }}</h3>
       <span class="count">{{ t('artifacts.summaryCount', { count: artifacts.length }) }}</span>
-    </div>
+      <ChevronDown :size="14" :stroke-width="2" class="chevron" :class="{ rotated: collapsed }" />
+    </button>
 
-    <ul class="file-list">
+    <ul v-show="!collapsed" class="file-list">
       <li
         v-for="f in artifacts"
         :key="f.path"
@@ -34,21 +40,26 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PackageCheck, ExternalLink, FolderOpen } from 'lucide-vue-next'
+import { PackageCheck, ExternalLink, FolderOpen, ChevronDown } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useDialog } from '@/composables/useDialog'
 import { api } from '@/services/electronAPI'
 import { iconFor, formatSize, isHtmlPreviewPath, isOfficePreviewPath } from '@/utils/artifactFormat'
 import type { ArtifactSummaryEntry } from '@/types'
 
-defineProps<{
+const props = defineProps<{
   artifacts: ArtifactSummaryEntry[]
 }>()
 
 const { t } = useI18n()
 const appStore = useAppStore()
 const { showAlert } = useDialog()
+
+/** 文件多时默认收起,只留标题行 */
+const DEFAULT_COLLAPSE_COUNT = 8
+const collapsed = ref(props.artifacts.length > DEFAULT_COLLAPSE_COUNT)
 
 /** 行内点击：office/html 走应用内预览，其余交回系统默认程序 */
 function openArtifact(f: ArtifactSummaryEntry) {
@@ -96,8 +107,17 @@ async function reveal(f: ArtifactSummaryEntry) {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 10px 14px;
+  background: none;
+  border: none;
   border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+
+  &:hover { background: var(--surface-glass, rgba(255, 255, 255, 0.04)); }
 
   .card-icon {
     display: inline-flex;
@@ -122,6 +142,14 @@ async function reveal(f: ArtifactSummaryEntry) {
   .count {
     font-size: var(--text-2xs);
     color: var(--text-muted, rgba(255, 255, 255, 0.5));
+  }
+
+  .chevron {
+    margin-left: auto;
+    color: var(--text-muted, rgba(255, 255, 255, 0.5));
+    transition: transform 150ms ease;
+
+    &.rotated { transform: rotate(-90deg); }
   }
 }
 
