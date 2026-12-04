@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mount, config } from '@vue/test-utils'
+import { mount, config, enableAutoUnmount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick, ref } from 'vue'
@@ -18,6 +18,11 @@ const i18n = createI18n({
   fallbackLocale: 'en-US',
   messages: { 'zh-CN': zhCN, 'en-US': enUS },
 })
+
+// 挂载的 timeline 在 loading=true 时会起 1s 计时器刷新耗时；用例结束后不卸载，
+// 计时器会在 jsdom 环境销毁后继续触发渲染，t() 取 window.performance 时抛
+// 「window is not defined」并被报成 unhandled rejection。每个用例结束统一卸载。
+enableAutoUnmount(afterEach)
 
 const STUBS = ['MarkdownRenderer', 'ReasoningCard', 'TurnSummaryBar', 'LoadingState', 'ErrorCard']
 const COMMAND = 'npm run test:coverage'

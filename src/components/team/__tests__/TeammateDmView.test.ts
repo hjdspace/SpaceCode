@@ -179,9 +179,10 @@ describe('TeammateDmView', () => {
     await flushPromises()
 
     await wrapper.findComponent(ChatInput).vm.$emit('send', '整理一下本周信号', { files: [], images: [] }, undefined)
-    await flushPromises()
+    // 会话 id 经 Web Crypto 异步派生（crypto.subtle.digest 走线程池），CI 高负载下
+    // 可能晚于 flushPromises 的 0ms 定时器；等发送真正发生再读调用参数。
+    await vi.waitFor(() => expect(turnMocks.sendMessage).toHaveBeenCalledTimes(1), { timeout: 5000 })
 
-    expect(turnMocks.sendMessage).toHaveBeenCalledTimes(1)
     const [content, , , options] = turnMocks.sendMessage.mock.calls[0]
     expect(content).toBe('整理一下本周信号')
     expect(options.sessionId).toMatch(/^[0-9a-f-]{36}$/)
@@ -215,7 +216,7 @@ describe('TeammateDmView', () => {
 
     // 先发一条消息：引擎已 spawn（进入 sweeper 追踪）
     await wrapper.findComponent(ChatInput).vm.$emit('send', 'hi', { files: [], images: [] }, undefined)
-    await flushPromises()
+    await vi.waitFor(() => expect(turnMocks.sendMessage).toHaveBeenCalledTimes(1), { timeout: 5000 })
     const firstSessionId = turnMocks.sendMessage.mock.calls[0][3].sessionId
 
     await wrapper.setProps({ teammateId: 'tm-2' })

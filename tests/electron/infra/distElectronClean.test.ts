@@ -22,7 +22,9 @@ const packagingScripts = Object.keys(scripts).filter(
 
 describe('dist-electron clean scope', () => {
   it('does not wipe dist-electron as a side effect of the verification build', () => {
-    assert.equal(scripts.prebuild, undefined)
+    // prebuild 可以存在（如生成 bloub 预染色头像素材），但只要碰了 dist-electron 就会
+    // 让正在运行的 dev 窗口静默失去 contextBridge —— 拦的是清空动作，不是钩子本身。
+    assert.doesNotMatch(scripts.prebuild ?? '', /clean-dist-electron/)
     assert.doesNotMatch(scripts.build, /clean-dist-electron/)
     assert.match(scripts['clean:electron'], /scripts\/clean-dist-electron\.cjs/)
   })

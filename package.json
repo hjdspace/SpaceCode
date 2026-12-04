@@ -53,12 +53,9 @@
     "postversion": "git push && git push --tags"
   },
   "dependencies": {
-    "@norbert_bodziony/bloub": "0.7.0",
-    "@solidjs/web": "2.0.3",
     "better-sqlite3": "^13.0.3",
     "node-pty": "^1.1.0",
     "sherpa-onnx-node": "2.0.0",
-    "solid-js": "2.0.3",
     "undici": "^7.27.2"
   },
   "devDependencies": {
@@ -71,9 +68,11 @@
     "@iconify/utils": "^3.1.7",
     "@iconify/vue": "^5.0.3",
     "@narumitw/pi-plan-mode": "^0.59.3",
+    "@norbert_bodziony/bloub": "0.7.0",
     "@opentiny/genui-sdk-core": "1.4.0",
     "@opentiny/genui-sdk-materials-vue-opentiny-vue": "1.4.0",
     "@opentiny/genui-sdk-vue": "1.4.0",
+    "@solidjs/web": "2.0.3",
     "@tintinweb/pi-subagents": "^0.22.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/cors": "^2.8.19",
@@ -113,6 +112,7 @@
     "qrcode": "^1.5.4",
     "sass-embedded": "^1.104.0",
     "sharp": "^0.34.5",
+    "solid-js": "2.0.3",
     "tsx": "^4.23.0",
     "typescript": "^6.0.3",
     "vite": "^8.2.0",

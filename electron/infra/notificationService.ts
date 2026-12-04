@@ -212,6 +212,20 @@ function escapeXmlText(value: string): string {
 }
 
 /**
+ * 本地路径 → file:// URI。
+ * Windows 盘符路径必须自己拼：pathToFileURL 按宿主平台解释路径，在 Linux 上跑
+ * Windows 分支（CI 覆盖 toast XML 构造）会把 `C:\Icons\icon.ico` 当成相对路径，
+ * 拼出 `.../work/SpaceCode/C:%5CIcons%5Cicon.ico` 这种系统解析不到的 URI。
+ */
+function toFileUrl(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/')
+  if (/^[a-zA-Z]:\//.test(normalized)) {
+    return new URL(`file:///${normalized}`).href
+  }
+  return pathToFileURL(filePath).href
+}
+
+/**
  * 构造 Windows toast 的 XML（activationType="protocol"）。
  * 点击 toast 不再走 Electron 通知的进程内 click 事件，而是让系统按协议拉起新实例，
  * launch URL 会出现在新实例的 argv 里（从通知中心点历史通知同样有效）。
@@ -224,7 +238,7 @@ export function buildNotificationToastXml(options: {
   iconPath?: string
 }): string {
   const icon = options.iconPath
-    ? `<image placement="appLogoOverride" src="${escapeXmlText(pathToFileURL(options.iconPath).href)}"/>`
+    ? `<image placement="appLogoOverride" src="${escapeXmlText(toFileUrl(options.iconPath))}"/>`
     : ''
   return (
     `<toast activationType="protocol" launch="${escapeXmlText(buildNotificationLaunchUrl(options.sessionId))}">` +
