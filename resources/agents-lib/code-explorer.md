@@ -1,6 +1,8 @@
 ---
 name: code-explorer
 description: Deeply analyzes existing codebase features by tracing execution paths, mapping architecture layers, and documenting dependencies to inform new development.
+name_zh: 代码探索者
+description_zh: 深入分析现有代码库：追踪执行路径、梳理架构分层、记录依赖关系，为开发提供依据。
 model: sonnet
 tools: [Read, Grep, Glob]
 ---

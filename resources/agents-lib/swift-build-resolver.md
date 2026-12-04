@@ -1,6 +1,8 @@
 ---
 name: swift-build-resolver
 description: Swift/Xcode build, compilation, and dependency error resolution specialist. Fixes swift build errors, Xcode build failures, SPM dependency issues, and code signing problems with minimal changes. Use when Swift builds fail.
+name_zh: Swift 构建修复师
+description_zh: 专注修复 Swift/Xcode 构建、编译与依赖错误，包括 SPM 依赖与代码签名问题。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

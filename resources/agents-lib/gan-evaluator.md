@@ -1,6 +1,8 @@
 ---
 name: gan-evaluator
 description: "GAN Harness — Evaluator agent. Tests the live running application via Playwright, scores against rubric, and provides actionable feedback to the Generator."
+name_zh: GAN 评估员
+description_zh: GAN 框架的评估角色：用 Playwright 测试运行中的应用，依据评分表打分并反馈给生成器。
 tools: ["Read", "Write", "Bash", "Grep", "Glob"]
 model: opus
 color: red

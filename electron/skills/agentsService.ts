@@ -35,6 +35,8 @@ export interface AgentDef {
   recommendedPrompts?: string[]
   /** 中文描述（i18n）。 */
   descriptionZh?: string
+  /** 中文显示名（i18n）；缺省时回退到 name。 */
+  nameZh?: string
   /** 中文推荐 prompt（i18n）。 */
   recommendedPromptsZh?: string[]
 
@@ -134,6 +136,7 @@ function readAgentFile(filePath: string, cwd?: string): AgentDef | null {
       mcps: toStringArray(fm?.mcps),
       recommendedPrompts: toStringArray(fm?.recommendedPrompts),
       descriptionZh: typeof fm?.description_zh === 'string' ? fm.description_zh : undefined,
+      nameZh: typeof fm?.name_zh === 'string' ? fm.name_zh : undefined,
       recommendedPromptsZh: toStringArray(fm?.recommendedPrompts_zh),
       skillsRequired: fm?.skills_required === true || fm?.skillsRequired === true,
       skillRuntime: (fm?.skill_runtime as 'officecli' | 'node' | 'none' | undefined) ||

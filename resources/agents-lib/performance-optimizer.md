@@ -1,6 +1,8 @@
 ---
 name: performance-optimizer
 description: Performance analysis and optimization specialist. Use PROACTIVELY for identifying bottlenecks, optimizing slow code, reducing bundle sizes, and improving runtime performance. Profiling, memory leaks, render optimization, and algorithmic improvements.
+name_zh: 性能优化师
+description_zh: 性能分析与优化专家：定位瓶颈、优化慢代码、减小包体积、改善运行时性能。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

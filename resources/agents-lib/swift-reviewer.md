@@ -1,6 +1,8 @@
 ---
 name: swift-reviewer
 description: Expert Swift code reviewer specializing in protocol-oriented design, value semantics, ARC memory management, Swift Concurrency, and idiomatic patterns. Use for all Swift code changes. MUST BE USED for Swift projects.
+name_zh: Swift 审查师
+description_zh: 专精协议导向设计、值语义、ARC 内存管理、Swift 并发与惯用模式的 Swift 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

@@ -1,6 +1,8 @@
 ---
 name: typescript-reviewer
 description: Expert TypeScript/JavaScript code reviewer specializing in type safety, async correctness, Node/web security, and idiomatic patterns. Use for all TypeScript and JavaScript code changes. MUST BE USED for TypeScript/JavaScript projects.
+name_zh: TypeScript 审查师
+description_zh: 专精类型安全、异步正确性、Node 与 Web 安全及惯用模式的 TS/JS 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

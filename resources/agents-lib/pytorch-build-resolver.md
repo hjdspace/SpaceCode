@@ -1,6 +1,8 @@
 ---
 name: pytorch-build-resolver
 description: PyTorch runtime, CUDA, and training error resolution specialist. Fixes tensor shape mismatches, device errors, gradient issues, DataLoader problems, and mixed precision failures with minimal changes. Use when PyTorch training or inference crashes.
+name_zh: PyTorch 修复师
+description_zh: 专注修复 PyTorch 运行时、CUDA 与训练错误，包括张量形状、设备、梯度与混合精度问题。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

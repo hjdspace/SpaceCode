@@ -1,6 +1,8 @@
 ---
 name: comment-analyzer
 description: Analyze code comments for accuracy, completeness, maintainability, and comment rot risk.
+name_zh: 注释分析师
+description_zh: 审查代码注释的准确性、完整性、可维护性与过时风险。
 model: sonnet
 tools: [Read, Grep, Glob]
 ---

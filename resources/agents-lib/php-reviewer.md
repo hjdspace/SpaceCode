@@ -1,6 +1,8 @@
 ---
 name: php-reviewer
 description: Expert PHP code reviewer specializing in PSR-12 compliance, PHP type system, Eloquent ORM patterns, security, and performance. Use for all PHP code changes. MUST BE USED for PHP projects.
+name_zh: PHP 审查师
+description_zh: 专精 PSR-12、PHP 类型系统、Eloquent ORM 模式、安全与性能的 PHP 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

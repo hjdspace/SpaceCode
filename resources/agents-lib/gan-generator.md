@@ -1,6 +1,8 @@
 ---
 name: gan-generator
 description: "GAN Harness — Generator agent. Implements features according to the spec, reads evaluator feedback, and iterates until quality threshold is met."
+name_zh: GAN 生成员
+description_zh: GAN 框架的生成角色：按规格实现功能，读取评估反馈并迭代直至达标。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: opus
 color: green

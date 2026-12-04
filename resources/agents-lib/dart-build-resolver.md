@@ -1,6 +1,8 @@
 ---
 name: dart-build-resolver
 description: Dart/Flutter build, analysis, and dependency error resolution specialist. Fixes `dart analyze` errors, Flutter compilation failures, pub dependency conflicts, and build_runner issues with minimal, surgical changes. Use when Dart/Flutter builds fail.
+name_zh: Dart 构建修复师
+description_zh: 专注修复 Dart/Flutter 构建、分析与依赖错误，包括 pub 冲突与 build_runner 问题。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

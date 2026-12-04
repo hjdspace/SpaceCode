@@ -1,6 +1,8 @@
 ---
 name: silent-failure-hunter
 description: Review code for silent failures, swallowed errors, bad fallbacks, and missing error propagation.
+name_zh: 静默失败猎手
+description_zh: 审查代码中的静默失败、被吞掉的错误、错误兜底与缺失的错误传播。
 model: sonnet
 tools: [Read, Grep, Glob, Bash]
 ---

@@ -1,6 +1,8 @@
 ---
 name: opensource-sanitizer
 description: Verify an open-source fork is fully sanitized before release. Scans for leaked secrets, PII, internal references, and dangerous files using 20+ regex patterns. Generates a PASS/FAIL/PASS-WITH-WARNINGS report. Second stage of the opensource-pipeline skill. Use PROACTIVELY before any public release.
+name_zh: 开源净化审查师
+description_zh: 发布前核查开源分叉是否已彻底净化：扫描泄露密钥、PII、内部引用与危险文件，输出检查报告。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

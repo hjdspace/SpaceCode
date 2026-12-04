@@ -10,6 +10,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 const H = vi.hoisted(() => ({
   teammates: [] as Array<Record<string, unknown>>,
+  locale: 'en-US',
 }))
 
 interface DraftLike {
@@ -23,7 +24,7 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) =>
       params ? `${key}:${Object.values(params).join(',')}` : key,
-    locale: { value: 'en-US' },
+    locale: { value: H.locale },
   }),
 }))
 
@@ -94,6 +95,7 @@ import TeamSettings from '../TeamSettings.vue'
 beforeEach(() => {
   setActivePinia(createPinia())
   H.teammates = []
+  H.locale = 'en-US'
   vi.clearAllMocks()
 })
 
@@ -136,5 +138,43 @@ describe('TeamSettings', () => {
         patch: expect.objectContaining({ name: 'Scout Prime' }),
       }),
     )
+  })
+
+  it('shows Chinese template names and category labels in zh locale', async () => {
+    H.locale = 'zh-CN'
+    vi.mocked(api.agents.scanLibrary).mockResolvedValueOnce({
+      agents: [
+        {
+          name: 'a11y-architect',
+          nameZh: '无障碍架构师',
+          description: 'Accessibility Architect specializing in WCAG 2.2 compliance.',
+          descriptionZh: '专精 WCAG 2.2 合规的无障碍架构专家。',
+          content: '',
+          sourceDir: '',
+          agentPath: '',
+          isInstalled: false,
+          category: 'architect',
+        },
+      ],
+    })
+
+    const wrapper = mount(TeamSettings)
+    await flushPromises()
+
+    const importButton = wrapper.findAll('button').find(btn => btn.text().includes('team.importTemplate'))
+    expect(importButton).toBeDefined()
+    await importButton!.trigger('click')
+    await flushPromises()
+
+    await wrapper.find('[data-testid="template-picker"]').trigger('click')
+    await flushPromises()
+
+    const option = document.querySelector(
+      '[data-testid="template-picker-option-chat-agent:a11y-architect"]',
+    )
+    expect(option).not.toBeNull()
+    expect(option!.querySelector('.option-label')?.textContent).toContain('无障碍架构师')
+    expect(option!.querySelector('.option-desc')?.textContent).toContain('专精 WCAG 2.2')
+    expect(option!.querySelector('.option-tag')?.textContent).toBe('team.templateCategory.architect')
   })
 })

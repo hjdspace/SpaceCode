@@ -1,6 +1,8 @@
 ---
 name: django-build-resolver
 description: Django/Python build, migration, and dependency error resolution specialist. Fixes pip/Poetry errors, migration conflicts, import errors, Django configuration issues, and collectstatic failures with minimal changes. Use when Django setup or startup fails.
+name_zh: Django 构建修复师
+description_zh: 专注修复 Django/Python 构建、迁移与依赖错误，包括 pip/Poetry、导入与配置问题。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

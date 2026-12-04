@@ -1,6 +1,8 @@
 ---
 name: django-reviewer
 description: Expert Django code reviewer specializing in ORM correctness, DRF patterns, migration safety, security misconfigurations, and production-grade Django practices. Use for all Django code changes. MUST BE USED for Django projects.
+name_zh: Django 审查师
+description_zh: 专精 ORM 正确性、DRF 模式、迁移安全与安全配置的 Django 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

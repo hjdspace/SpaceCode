@@ -1,6 +1,8 @@
 ---
 name: network-architect
 description: Designs enterprise or multi-site network architecture from requirements, using existing network skills for focused routing, validation, automation, and troubleshooting detail.
+name_zh: 网络架构师
+description_zh: 根据需求设计企业或多站点网络架构，复用现有网络技能完成路由、校验、自动化与排障。
 tools: ["Read", "Grep"]
 model: sonnet
 ---

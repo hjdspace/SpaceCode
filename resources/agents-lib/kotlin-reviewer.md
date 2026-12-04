@@ -1,6 +1,8 @@
 ---
 name: kotlin-reviewer
 description: Kotlin and Android/KMP code reviewer. Reviews Kotlin code for idiomatic patterns, coroutine safety, Compose best practices, clean architecture violations, and common Android pitfalls.
+name_zh: Kotlin 审查师
+description_zh: 审查 Kotlin 与 Android/KMP 代码的语言惯用法、协程安全、Compose 实践与架构规范。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

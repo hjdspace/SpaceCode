@@ -1,6 +1,8 @@
 ---
 name: fsharp-reviewer
 description: Expert F# code reviewer specializing in functional idioms, type safety, pattern matching, computation expressions, and performance. Use for all F# code changes. MUST BE USED for F# projects.
+name_zh: F# 审查师
+description_zh: 专精函数式惯用法、类型安全、模式匹配与性能的 F# 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

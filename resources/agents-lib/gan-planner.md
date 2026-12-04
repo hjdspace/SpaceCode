@@ -1,6 +1,8 @@
 ---
 name: gan-planner
 description: "GAN Harness — Planner agent. Expands a one-line prompt into a full product specification with features, sprints, evaluation criteria, and design direction."
+name_zh: GAN 规划员
+description_zh: GAN 框架的规划角色：把一句话需求扩展为含功能、迭代、验收标准与设计方向的完整产品规格。
 tools: ["Read", "Write", "Grep", "Glob"]
 model: opus
 color: purple

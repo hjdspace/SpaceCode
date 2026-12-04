@@ -1,6 +1,8 @@
 ---
 name: network-troubleshooter
 description: Diagnoses network connectivity, routing, DNS, interface, and policy symptoms with a read-only OSI-layer workflow and evidence-backed root cause summary.
+name_zh: 网络排障员
+description_zh: 以只读 OSI 分层流程诊断连通性、路由、DNS、接口与策略问题，并给出有证据的根因总结。
 tools: ["Read", "Bash", "Grep"]
 model: sonnet
 ---

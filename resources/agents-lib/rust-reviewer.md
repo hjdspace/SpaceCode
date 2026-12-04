@@ -1,6 +1,8 @@
 ---
 name: rust-reviewer
 description: Expert Rust code reviewer specializing in ownership, lifetimes, error handling, unsafe usage, and idiomatic patterns. Use for all Rust code changes. MUST BE USED for Rust projects.
+name_zh: Rust 审查师
+description_zh: 专精所有权、生命周期、错误处理、unsafe 用法与惯用模式的 Rust 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

@@ -1,6 +1,8 @@
 ---
 name: opensource-forker
 description: Fork any project for open-sourcing. Copies files, strips secrets and credentials (20+ patterns), replaces internal references with placeholders, generates .env.example, and cleans git history. First stage of the opensource-pipeline skill.
+name_zh: 开源分叉师
+description_zh: 为开源发布分叉项目：复制文件、剥离密钥与凭据、替换内部引用、生成 .env.example 并清理 git 历史。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

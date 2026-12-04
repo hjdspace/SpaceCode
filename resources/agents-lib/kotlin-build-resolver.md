@@ -1,6 +1,8 @@
 ---
 name: kotlin-build-resolver
 description: Kotlin/Gradle build, compilation, and dependency error resolution specialist. Fixes build errors, Kotlin compiler errors, and Gradle issues with minimal changes. Use when Kotlin builds fail.
+name_zh: Kotlin 构建修复师
+description_zh: 专注修复 Kotlin/Gradle 构建、编译与依赖错误，改动最小。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

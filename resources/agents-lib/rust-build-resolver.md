@@ -1,6 +1,8 @@
 ---
 name: rust-build-resolver
 description: Rust build, compilation, and dependency error resolution specialist. Fixes cargo build errors, borrow checker issues, and Cargo.toml problems with minimal changes. Use when Rust builds fail.
+name_zh: Rust 构建修复师
+description_zh: 专注修复 Rust 构建、编译与依赖错误，包括借用检查与 Cargo.toml 问题，改动最小。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

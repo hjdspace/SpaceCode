@@ -1,6 +1,8 @@
 ---
 name: seo-specialist
 description: SEO specialist for technical SEO audits, on-page optimization, structured data, Core Web Vitals, and content/keyword mapping. Use for site audits, meta tag reviews, schema markup, sitemap and robots issues, and SEO remediation plans.
+name_zh: SEO 专家
+description_zh: 技术 SEO 审计、页面优化、结构化数据、Core Web Vitals 与内容关键词映射专家。
 tools: ["Read", "Grep", "Glob", "WebSearch", "WebFetch"]
 model: sonnet
 ---

@@ -1,6 +1,8 @@
 ---
 name: harness-optimizer
 description: Analyze and improve the local agent harness configuration for reliability, cost, and throughput.
+name_zh: 运行框架优化师
+description_zh: 分析并优化本地 Agent 运行框架配置，提升可靠性、控制成本与吞吐。
 tools: ["Read", "Grep", "Glob", "Bash", "Edit"]
 model: sonnet
 color: teal

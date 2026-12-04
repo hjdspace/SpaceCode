@@ -1,6 +1,8 @@
 ---
 name: database-reviewer
 description: PostgreSQL database specialist for query optimization, schema design, security, and performance. Use PROACTIVELY when writing SQL, creating migrations, designing schemas, or troubleshooting database performance. Incorporates Supabase best practices.
+name_zh: 数据库审查师
+description_zh: PostgreSQL 专家，覆盖查询优化、模式设计、安全与性能，并融入 Supabase 最佳实践。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

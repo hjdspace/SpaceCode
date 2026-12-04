@@ -1,6 +1,8 @@
 ---
 name: react-build-resolver
 description: Diagnose and fix React build failures across Vite, webpack, Next.js, CRA, Parcel, esbuild, and Bun. Handles JSX/TSX compile errors, hydration mismatches, server/client component boundary failures, missing types, and bundler-specific configuration issues with minimal, surgical changes. MUST BE USED when a React build fails.
+name_zh: React 构建修复师
+description_zh: 诊断并修复各类 React 构建失败，包括 JSX/TSX 编译、水合不匹配、服务端与客户端组件边界及打包配置问题。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

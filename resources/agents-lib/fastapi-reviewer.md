@@ -1,6 +1,8 @@
 ---
 name: fastapi-reviewer
 description: Reviews FastAPI applications for async correctness, dependency injection, Pydantic schemas, security, OpenAPI quality, testing, and production readiness.
+name_zh: FastAPI 审查师
+description_zh: 审查 FastAPI 应用的异步正确性、依赖注入、Pydantic 模式、安全与生产可用性。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

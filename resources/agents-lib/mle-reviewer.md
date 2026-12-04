@@ -1,6 +1,8 @@
 ---
 name: mle-reviewer
 description: Production machine-learning engineering reviewer for data contracts, feature pipelines, training reproducibility, offline/online evaluation, model serving, monitoring, and rollback. Use when ML, MLOps, model training, inference, feature store, or evaluation code changes.
+name_zh: 机器学习工程审查师
+description_zh: 审查生产级 ML 的数据契约、特征管线、训练可复现性、离线与在线评估、模型服务与监控回滚。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

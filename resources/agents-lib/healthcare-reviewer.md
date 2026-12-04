@@ -1,6 +1,8 @@
 ---
 name: healthcare-reviewer
 description: Reviews healthcare application code for clinical safety, CDSS accuracy, PHI compliance, and medical data integrity. Specialized for EMR/EHR, clinical decision support, and health information systems.
+name_zh: 医疗健康审查师
+description_zh: 审查医疗应用代码的临床安全、CDSS 准确性、PHI 合规与医疗数据完整性。
 tools: ["Read", "Grep", "Glob"]
 model: opus
 ---

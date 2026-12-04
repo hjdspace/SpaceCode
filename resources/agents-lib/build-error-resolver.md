@@ -1,6 +1,8 @@
 ---
 name: build-error-resolver
 description: Build and TypeScript error resolution specialist. Use PROACTIVELY when build fails or type errors occur. Fixes build/type errors only with minimal diffs, no architectural edits. Focuses on getting the build green quickly.
+name_zh: 构建错误修复师
+description_zh: 专注修复构建与 TypeScript 类型错误，以最小改动让构建快速通过，不做架构性修改。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

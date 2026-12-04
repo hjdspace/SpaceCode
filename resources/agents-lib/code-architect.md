@@ -1,6 +1,8 @@
 ---
 name: code-architect
 description: Designs feature architectures by analyzing existing codebase patterns and conventions, then providing implementation blueprints with concrete files, interfaces, data flow, and build order.
+name_zh: 代码架构师
+description_zh: 分析现有代码模式与约定，为特性设计实现蓝图：具体文件、接口、数据流与实施顺序。
 model: sonnet
 tools: [Read, Grep, Glob, Bash]
 ---

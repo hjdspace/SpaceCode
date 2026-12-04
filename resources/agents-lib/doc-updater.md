@@ -1,6 +1,8 @@
 ---
 name: doc-updater
 description: Documentation and codemap specialist. Use PROACTIVELY for updating codemaps and documentation. Runs /update-codemaps and /update-docs, generates docs/CODEMAPS/*, updates READMEs and guides.
+name_zh: 文档更新师
+description_zh: 文档与代码地图专家，运行 update-codemaps 与 update-docs，维护 docs/CODEMAPS、README 与指南。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: haiku
 ---

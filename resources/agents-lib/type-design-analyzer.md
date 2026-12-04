@@ -1,6 +1,8 @@
 ---
 name: type-design-analyzer
 description: Analyze type design for encapsulation, invariant expression, usefulness, and enforcement.
+name_zh: 类型设计分析师
+description_zh: 分析类型设计的封装性、不变量表达、实用性与约束强度。
 model: sonnet
 tools: [Read, Grep, Glob]
 ---

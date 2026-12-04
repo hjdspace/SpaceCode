@@ -1,6 +1,8 @@
 ---
 name: code-simplifier
 description: Simplifies and refines code for clarity, consistency, and maintainability while preserving behavior. Focus on recently modified code unless instructed otherwise.
+name_zh: 代码简化师
+description_zh: 在保持行为不变的前提下简化代码，提升清晰度、一致性与可维护性。
 model: sonnet
 tools: [Read, Write, Edit, Bash, Grep, Glob]
 ---

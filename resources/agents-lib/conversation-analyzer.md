@@ -1,6 +1,8 @@
 ---
 name: conversation-analyzer
 description: Use this agent when analyzing conversation transcripts to find behaviors worth preventing with hooks. Triggered by /hookify without arguments.
+name_zh: 对话分析师
+description_zh: 分析会话记录，找出值得用钩子拦截的行为模式。
 model: sonnet
 tools: [Read, Grep]
 ---

@@ -1,6 +1,8 @@
 ---
 name: harmonyos-app-resolver
 description: HarmonyOS application development expert specializing in ArkTS and ArkUI. Reviews code for V2 state management compliance, Navigation routing patterns, API usage, and performance best practices. Use for HarmonyOS/OpenHarmony projects.
+name_zh: 鸿蒙应用专家
+description_zh: 专精 ArkTS 与 ArkUI 的鸿蒙开发专家，审查 V2 状态管理、Navigation 路由、API 用法与性能。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

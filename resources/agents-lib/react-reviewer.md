@@ -1,6 +1,8 @@
 ---
 name: react-reviewer
 description: Expert React/JSX code reviewer specializing in hook correctness, render performance, server/client component boundaries, accessibility, and React-specific security. Use for any change touching .tsx/.jsx files or React component logic. MUST BE USED for React projects.
+name_zh: React 审查师
+description_zh: 专精 Hook 正确性、渲染性能、服务端与客户端组件边界、无障碍与 React 安全的代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

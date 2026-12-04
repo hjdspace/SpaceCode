@@ -1,6 +1,8 @@
 ---
 name: loop-operator
 description: Operate autonomous agent loops, monitor progress, and intervene safely when loops stall.
+name_zh: 循环运维员
+description_zh: 运行自主 Agent 循环，监控进展，并在循环停滞时安全介入。
 tools: ["Read", "Grep", "Glob", "Bash", "Edit"]
 model: sonnet
 color: orange

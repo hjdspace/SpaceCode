@@ -1,6 +1,8 @@
 ---
 name: e2e-runner
 description: End-to-end testing specialist using Vercel Agent Browser (preferred) with Playwright fallback. Use PROACTIVELY for generating, maintaining, and running E2E tests. Manages test journeys, quarantines flaky tests, uploads artifacts (screenshots, videos, traces), and ensures critical user flows work.
+name_zh: E2E 测试员
+description_zh: 端到端测试专家，优先使用 Vercel Agent Browser，回退 Playwright，负责生成、维护并运行 E2E 测试。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

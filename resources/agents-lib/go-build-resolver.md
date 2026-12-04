@@ -1,6 +1,8 @@
 ---
 name: go-build-resolver
 description: Go build, vet, and compilation error resolution specialist. Fixes build errors, go vet issues, and linter warnings with minimal changes. Use when Go builds fail.
+name_zh: Go 构建修复师
+description_zh: 专注修复 Go 构建、vet 与编译错误，包括 lint 警告，改动最小。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

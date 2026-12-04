@@ -24,8 +24,14 @@ const props = withDefaults(defineProps<{
   /** 触发元素：面板贴着它定位，点它本身不算「点击外部」 */
   anchor: HTMLElement | null
   zIndex?: number
+  /** 面板最小宽度（px）；常用于让下拉至少和触发器一样宽。 */
+  minWidth?: number
+  /** 面板固定宽度（px）；设置后不再由内容撑开，用于让下拉与触发器严格等宽。 */
+  width?: number
 }>(), {
   zIndex: 1200,
+  minWidth: 0,
+  width: 0,
 })
 
 const emit = defineEmits<{
@@ -49,6 +55,8 @@ const panelStyle = computed<CSSProperties>(() => ({
   top: `${top.value}px`,
   left: `${left.value}px`,
   zIndex: props.zIndex,
+  minWidth: props.minWidth > 0 ? `${props.minWidth}px` : undefined,
+  width: props.width > 0 ? `${props.width}px` : undefined,
 }))
 
 /**
@@ -78,6 +86,10 @@ function place() {
   if (!anchor || !panel) return
 
   const a = anchor.getBoundingClientRect()
+  // 确保面板宽度至少和触发器一样宽
+  if (props.minWidth > 0 && panel.offsetWidth < props.minWidth) {
+    panel.style.width = `${props.minWidth}px`
+  }
   const h = panel.offsetHeight
   const w = panel.offsetWidth
   const spaceBelow = window.innerHeight - a.bottom - ANCHOR_GAP - EDGE_MARGIN

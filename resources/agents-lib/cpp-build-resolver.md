@@ -1,6 +1,8 @@
 ---
 name: cpp-build-resolver
 description: C++ build, CMake, and compilation error resolution specialist. Fixes build errors, linker issues, and template errors with minimal changes. Use when C++ builds fail.
+name_zh: C++ 构建修复师
+description_zh: 专注修复 C++ 构建、CMake 与编译错误，包括链接和模板问题，改动最小。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

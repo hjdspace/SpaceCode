@@ -21,6 +21,7 @@ export interface AgentDef {
   mcps?: string[]
   recommendedPrompts?: string[]
   descriptionZh?: string
+  nameZh?: string
   recommendedPromptsZh?: string[]
 
   // ===== Phase 4 新增 =====

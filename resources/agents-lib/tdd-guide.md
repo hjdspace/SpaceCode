@@ -1,6 +1,8 @@
 ---
 name: tdd-guide
 description: Test-Driven Development specialist enforcing write-tests-first methodology. Use PROACTIVELY when writing new features, fixing bugs, or refactoring code. Ensures 80%+ test coverage.
+name_zh: TDD 导师
+description_zh: 测试驱动开发专家，强制先写测试，适用于新功能、修复缺陷与重构，确保覆盖率 80% 以上。
 tools: ["Read", "Write", "Edit", "Bash", "Grep"]
 model: sonnet
 ---

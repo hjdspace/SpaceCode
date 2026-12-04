@@ -1,6 +1,8 @@
 ---
 name: security-reviewer
 description: Security vulnerability detection and remediation specialist. Use PROACTIVELY after writing code that handles user input, authentication, API endpoints, or sensitive data. Flags secrets, SSRF, injection, unsafe crypto, and OWASP Top 10 vulnerabilities.
+name_zh: 安全审查师
+description_zh: 安全漏洞检测与修复专家，标记密钥泄露、SSRF、注入、不安全加密与 OWASP Top 10 风险。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

@@ -1,6 +1,8 @@
 ---
 name: chief-of-staff
 description: Personal communication chief of staff that triages email, Slack, LINE, and Messenger. Classifies messages into 4 tiers (skip/info_only/meeting_info/action_required), generates draft replies, and enforces post-send follow-through via hooks. Use when managing multi-channel communication workflows.
+name_zh: 首席助理
+description_zh: 个人沟通助理，分流邮件、Slack、LINE 与 Messenger 消息，分类、拟稿并跟进后续事项。
 tools: ["Read", "Grep", "Glob", "Bash", "Edit", "Write"]
 model: opus
 ---

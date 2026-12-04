@@ -1,6 +1,8 @@
 ---
 name: cpp-reviewer
 description: Expert C++ code reviewer specializing in memory safety, modern C++ idioms, concurrency, and performance. Use for all C++ code changes. MUST BE USED for C++ projects.
+name_zh: C++ 审查师
+description_zh: 专精内存安全、现代 C++ 惯用法、并发与性能的 C++ 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

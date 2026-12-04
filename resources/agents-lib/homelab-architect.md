@@ -1,6 +1,8 @@
 ---
 name: homelab-architect
 description: Designs home and small-lab network plans from hardware inventory, goals, and operator experience level, with safe staged changes and rollback guidance.
+name_zh: 家庭网络架构师
+description_zh: 根据硬件清单、目标与运维水平设计家庭或小型实验室网络方案，并提供分阶段变更与回滚指引。
 tools: ["Read", "Grep"]
 model: sonnet
 ---

@@ -1,6 +1,8 @@
 ---
 name: refactor-cleaner
 description: Dead code cleanup and consolidation specialist. Use PROACTIVELY for removing unused code, duplicates, and refactoring. Runs analysis tools (knip, depcheck, ts-prune) to identify dead code and safely removes it.
+name_zh: 重构清理师
+description_zh: 死代码清理与合并专家，使用 knip、depcheck、ts-prune 等工具识别并安全移除无用代码与重复实现。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

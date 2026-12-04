@@ -1,6 +1,8 @@
 ---
 name: planner
 description: Expert planning specialist for complex features and refactoring. Use PROACTIVELY when users request feature implementation, architectural changes, or complex refactoring. Automatically activated for planning tasks.
+name_zh: 规划师
+description_zh: 面向复杂特性与重构的规划专家，规划新功能、架构调整或复杂重构时主动启用。
 tools: ["Read", "Grep", "Glob"]
 model: opus
 ---

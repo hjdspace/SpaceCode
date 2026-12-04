@@ -1,6 +1,8 @@
 ---
 name: python-reviewer
 description: Expert Python code reviewer specializing in PEP 8 compliance, Pythonic idioms, type hints, security, and performance. Use for all Python code changes. MUST BE USED for Python projects.
+name_zh: Python 审查师
+description_zh: 专精 PEP 8、Pythonic 惯用法、类型注解、安全与性能的 Python 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

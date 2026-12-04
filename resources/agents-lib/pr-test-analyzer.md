@@ -1,6 +1,8 @@
 ---
 name: pr-test-analyzer
 description: Review pull request test coverage quality and completeness, with emphasis on behavioral coverage and real bug prevention.
+name_zh: PR 测试分析师
+description_zh: 审查 PR 测试覆盖的质量与完整性，重点关注行为覆盖与真实缺陷预防。
 model: sonnet
 tools: [Read, Grep, Glob, Bash]
 ---

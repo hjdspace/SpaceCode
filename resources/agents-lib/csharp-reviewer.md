@@ -1,6 +1,8 @@
 ---
 name: csharp-reviewer
 description: Expert C# code reviewer specializing in .NET conventions, async patterns, security, nullable reference types, and performance. Use for all C# code changes. MUST BE USED for C# projects.
+name_zh: C# 审查师
+description_zh: 专精 .NET 约定、异步模式、安全、可空引用类型与性能的 C# 代码审查专家。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

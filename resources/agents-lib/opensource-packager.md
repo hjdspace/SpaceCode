@@ -1,6 +1,8 @@
 ---
 name: opensource-packager
 description: Generate complete open-source packaging for a sanitized project. Produces CLAUDE.md, setup.sh, README.md, LICENSE, CONTRIBUTING.md, and GitHub issue templates. Makes any repo immediately usable with Claude Code. Third stage of the opensource-pipeline skill.
+name_zh: 开源打包师
+description_zh: 为已净化的项目生成完整开源配套：CLAUDE.md、setup.sh、README、LICENSE、CONTRIBUTING 与 Issue 模板。
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: sonnet
 ---

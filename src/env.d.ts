@@ -39,6 +39,7 @@ interface AgentDef {
   mcps?: string[]
   recommendedPrompts?: string[]
   descriptionZh?: string
+  nameZh?: string
   recommendedPromptsZh?: string[]
 }
 

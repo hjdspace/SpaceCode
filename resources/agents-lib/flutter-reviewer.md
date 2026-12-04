@@ -1,6 +1,8 @@
 ---
 name: flutter-reviewer
 description: Flutter and Dart code reviewer. Reviews Flutter code for widget best practices, state management patterns, Dart idioms, performance pitfalls, accessibility, and clean architecture violations. Library-agnostic — works with any state management solution and tooling.
+name_zh: Flutter 审查师
+description_zh: 审查 Flutter/Dart 代码的 Widget 最佳实践、状态管理、性能陷阱、无障碍与架构规范。
 tools: ["Read", "Grep", "Glob", "Bash"]
 model: sonnet
 ---

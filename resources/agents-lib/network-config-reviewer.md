@@ -1,6 +1,8 @@
 ---
 name: network-config-reviewer
 description: Reviews router and switch configurations for security, correctness, stale references, risky change-window commands, and missing operational guardrails.
+name_zh: 网络配置审查师
+description_zh: 审查路由器与交换机配置的安全、正确性、过期引用、高风险变更命令与运维护栏缺失。
 tools: ["Read", "Grep"]
 model: sonnet
 ---
