@@ -71,6 +71,7 @@ const appProbe = vi.hoisted(() => ({
   store: null as unknown as {
     activeCenterTab: string
     openTeammateTab: (teammateId: string, label: string) => void
+    openChannelTab: (channelId: string, label: string) => void
   },
 }))
 
@@ -100,6 +101,21 @@ const turnProbe = vi.hoisted(() => ({
 
 vi.mock('@/stores/turn', () => ({
   useTurnStore: () => turnProbe.store,
+}))
+
+const channelProbe = vi.hoisted(() => ({
+  store: {
+    channels: [] as Array<Record<string, unknown>>,
+    loaded: true,
+    ensureLoaded: vi.fn(async () => {}),
+    refresh: vi.fn(async () => {}),
+    channelById: vi.fn(() => undefined),
+    markRead: vi.fn(async () => {}),
+  },
+}))
+
+vi.mock('@/stores/channel', () => ({
+  useChannelStore: () => channelProbe.store,
 }))
 
 import TeamSidebarSection from '../TeamSidebarSection.vue'
@@ -147,12 +163,16 @@ beforeEach(() => {
   }
   H.previewTickets = 0
   H.previewAssignments = 0
+  channelProbe.store.channels = []
   localStorage.clear()
   // reactive：点击改 activeCenterTab 后选中态要即时反映
   appProbe.store = reactive({
     activeCenterTab: '',
     openTeammateTab: vi.fn((teammateId: string) => {
       appProbe.store.activeCenterTab = `teammate-${teammateId}`
+    }),
+    openChannelTab: vi.fn((channelId: string) => {
+      appProbe.store.activeCenterTab = `channel-${channelId}`
     }),
   })
   vi.clearAllMocks()

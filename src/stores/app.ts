@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, markRaw, watch } from 'vue'
 import type { LucideIcon } from 'lucide-vue-next'
-import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat, Image as ImageIcon } from 'lucide-vue-next'
+import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat, Image as ImageIcon, Hash } from 'lucide-vue-next'
 import { useChatSessionStore } from './chatSession'
 import { useSuperAgentStore } from './superAgent'
 import { useTerminalStore, type CreateTerminalOptions } from './terminal'
@@ -1019,6 +1019,38 @@ export const useAppStore = defineStore('app', () => {
     activeCenterTab.value = tabId
   }
 
+  /**
+   * 打开频道会话中置 tab（PA-18 #147 先落占位，PA-19 接消息视图）。
+   * 每个频道一个 tab：重复点击只激活。
+   */
+  function openChannelTab(channelId: string, label: string) {
+    // 关闭所有可能阻塞中央面板的全屏视图
+    showSettings.value = false
+    showSkillsManager.value = false
+    showOldSkills.value = false
+    showAgentManager.value = false
+    showMCPManager.value = false
+    showCronManager.value = false
+    showTodoManager.value = false
+    showTraceViewer.value = false
+
+    const tabId = `channel-${channelId}`
+    const existing = centerTabs.value.find(t => t.id === tabId)
+    if (existing) {
+      existing.label = label
+      activeCenterTab.value = tabId
+      return
+    }
+
+    centerTabs.value.push({
+      id: tabId,
+      label,
+      icon: markRaw(Hash),
+      closable: true
+    })
+    activeCenterTab.value = tabId
+  }
+
   function closeCenterTab(tabId: string) {
     const index = centerTabs.value.findIndex(t => t.id === tabId)
     if (index > -1 && centerTabs.value[index].closable) {
@@ -1424,6 +1456,7 @@ export const useAppStore = defineStore('app', () => {
     openSuperAgentTab,
     openRouterTab,
     openTeammateTab,
+    openChannelTab,
     closeCenterTab,
     setProjectRoot,
     closeProject,

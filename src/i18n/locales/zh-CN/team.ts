@@ -23,6 +23,10 @@ export default {
   groupDepthLimitReached: '分组嵌套已达层数上限',
   groupMenuAria: '分组操作菜单',
   groupDragHint: '按住把手拖动队友',
+  channelSection: '频道',
+  channelNoMessages: '暂无消息',
+  channelUnreadBadge: '{count} 条未读',
+  channelMembersRemain: '等 {count} 人',
   status: {
     idle: '空闲',
     working: '工作中',

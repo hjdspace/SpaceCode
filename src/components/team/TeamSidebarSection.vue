@@ -45,6 +45,12 @@
         </li>
       </ul>
       <p v-else-if="rootGroups.length > 0" class="team-empty-inline">{{ t('team.groupUngroupedEmpty') }}</p>
+      <!-- PA-18 #147: 频道行与队友混排 -->
+      <ul v-if="channelItems.length > 0" class="channel-list">
+        <li v-for="item in channelItems" :key="item.channel.id">
+          <ChannelSidebarRow :item="item" />
+        </li>
+      </ul>
     </div>
   </div>
 </template>
@@ -54,6 +60,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
+import { useChannelStore } from '@/stores/channel'
 import { readDraggedTeammateId } from '@/utils/teamSidebarDnd'
 import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
 import type { TeammateSummary } from '@/shared/channels/team'
@@ -61,9 +68,11 @@ import TeamGroupNameEditor from './TeamGroupNameEditor.vue'
 import TeamGroupNode from './TeamGroupNode.vue'
 import TeammateSidebarRow from './TeammateSidebarRow.vue'
 import RouterSidebarRow from './RouterSidebarRow.vue'
+import ChannelSidebarRow from './ChannelSidebarRow.vue'
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
+const channelStore = useChannelStore()
 
 const mode = ref<'idle' | 'create'>('idle')
 const rootDropHover = ref(false)
@@ -92,6 +101,9 @@ const ungroupedTeammates = computed<TeammateSummary[]>(() =>
   ),
 )
 
+/** PA-18 #147: 频道侧边栏投影（活跃频道列表）。 */
+const channelItems = computed(() => channelStore.channels)
+
 async function onCreateGroupSave(name: string): Promise<void> {
   mode.value = 'idle'
   const error = await teamStore.createGroup(name, null)
@@ -109,6 +121,7 @@ function onRootDrop(event: DragEvent): void {
 
 onMounted(() => {
   void teamStore.ensureLoaded()
+  void channelStore.ensureLoaded()
 })
 </script>
 
@@ -186,7 +199,8 @@ onMounted(() => {
 }
 
 .group-list,
-.teammate-list {
+.teammate-list,
+.channel-list {
   list-style: none;
   display: flex;
   flex-direction: column;

@@ -482,6 +482,27 @@ export interface ChannelMarkReadResult {
   unreadCount: number
 }
 
+// ── 频道侧边栏投影（PA-18 #147） ─────────────────────────────────────────
+
+/**
+ * 频道侧边栏行投影：聚合频道基本信息、成员列表、最后消息摘要与当前成员未读数。
+ * Renderer 据此渲染频道行（频道名、成员头像堆叠、最后消息摘要、未读徽标）。
+ */
+export interface ChannelSidebarItem {
+  channel: ChannelSummary
+  members: ChannelMemberSummary[]
+  lastMessage: ChannelMessageSummary | null
+  unreadCount: number
+}
+
+/** 读取频道侧边栏投影（PA-18 #147）。 */
+export interface TeamChannelSidebarProjectionCommand {
+  type: 'team.channel.sidebarProjection'
+  teamId?: string
+  /** 当前用户成员 id（用于查未读数）；缺省 'local-user'。 */
+  memberId?: string
+}
+
 /** 后续域命令在此追加；门面是唯一分发入口。 */
 
 /** DM 消息批量落库（PA-09）。按 (sessionId, messageId) upsert：流式收尾重复写只落一份。 */
@@ -612,6 +633,7 @@ export type TeamCommand =
   | TeamChannelMarkReadCommand
   | TeamChannelListCommand
   | TeamChannelDetailCommand
+  | TeamChannelSidebarProjectionCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -631,6 +653,7 @@ export type TeamCommandValue =
   | ChannelMessagePage
   | ChannelMarkReadResult
   | ChannelReadState
+  | ChannelSidebarItem[]
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

@@ -72,6 +72,9 @@ import {
   requireActiveChannel,
   requireChannelRow,
   sendChannelMessageRow,
+  listChannelMembersRow,
+  getChannelLastMessageRow,
+  getChannelUnreadCountRow,
 } from './channels'
 import {
   ROUTER_TEAMMATE_ID,
@@ -97,6 +100,7 @@ import {
   type ChannelMessagePage,
   type ChannelMessageSummary,
   type ChannelMarkReadResult,
+  type ChannelSidebarItem,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -805,6 +809,27 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     })
   }
 
+  /**
+   * 频道侧边栏投影（PA-18 #147）：列出活跃频道，每个附成员、最后消息、未读数。
+   * memberId 缺省 'local-user'；用于查询当前用户的未读。
+   */
+  function channelSidebarProjection(record: Record<string, unknown>): ChannelSidebarItem[] {
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    const memberId =
+      typeof record.memberId === 'string' && record.memberId.trim().length > 0
+        ? record.memberId
+        : 'local-user'
+    return withDatabase(() => {
+      const channels = listChannelRows(db.connection, teamId, false)
+      return channels.map((channel): ChannelSidebarItem => {
+        const members = listChannelMembersRow(db.connection, channel.id)
+        const lastMessage = getChannelLastMessageRow(db.connection, channel.id) ?? null
+        const unreadCount = getChannelUnreadCountRow(db.connection, channel.id, memberId)
+        return { channel, members, lastMessage, unreadCount }
+      })
+    })
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -861,6 +886,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return listChannels(record)
       case 'team.channel.detail':
         return channelDetail(record)
+      case 'team.channel.sidebarProjection':
+        return channelSidebarProjection(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }

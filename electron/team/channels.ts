@@ -514,4 +514,46 @@ export function getChannelSummary(
   return rowToChannelSummary(row)
 }
 
+// ── 频道侧边栏投影（PA-18 #147） ─────────────────────────────────────────
+
+/** 列出频道的全部成员。 */
+export function listChannelMembersRow(
+  db: DatabaseType,
+  channelId: string,
+): ChannelMemberSummary[] {
+  const rows = db
+    .prepare('SELECT * FROM channel_members WHERE channel_id = ? ORDER BY added_at ASC')
+    .all(channelId) as ChannelMemberRow[]
+  return rows.map(rowToMemberSummary)
+}
+
+/** 频道的最后一条消息（seq 最大）；无消息返回 undefined。 */
+export function getChannelLastMessageRow(
+  db: DatabaseType,
+  channelId: string,
+): ChannelMessageSummary | undefined {
+  const row = db
+    .prepare(
+      'SELECT * FROM channel_messages WHERE channel_id = ? ORDER BY seq DESC LIMIT 1',
+    )
+    .get(channelId) as ChannelMessageRow | undefined
+  return row ? rowToMessageSummary(row) : undefined
+}
+
+/** 查询成员在频道中的未读数（seq > through_sequence 的消息数）。 */
+export function getChannelUnreadCountRow(
+  db: DatabaseType,
+  channelId: string,
+  memberId: string,
+): number {
+  const readRow = db
+    .prepare('SELECT through_sequence FROM channel_reads WHERE channel_id = ? AND member_id = ?')
+    .get(channelId, memberId) as ChannelReadRow | undefined
+  const throughSeq = readRow?.through_sequence ?? 0
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM channel_messages WHERE channel_id = ? AND seq > ?')
+    .get(channelId, throughSeq) as { count: number }
+  return row.count
+}
+
 // 校验函数已在各自定义处 export，service 层直接 import。

@@ -23,6 +23,10 @@ export default {
   groupDepthLimitReached: 'Group nesting has reached the depth limit',
   groupMenuAria: 'Group actions menu',
   groupDragHint: 'Hold the grip to drag a teammate',
+  channelSection: 'Channels',
+  channelNoMessages: 'No messages yet',
+  channelUnreadBadge: '{count} unread',
+  channelMembersRemain: '+{count} more',
   status: {
     idle: 'Idle',
     working: 'Working',
