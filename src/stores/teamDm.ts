@@ -17,12 +17,20 @@
  * 之后由会话级权限选择器接管。
  */
 import { defineStore } from 'pinia'
+import { ref } from 'vue'
 import { api } from '@/services/electronAPI'
 import { createTeammateDmIdleSuspend } from '@/lib/teammateDmIdleSuspend'
 import { teammateDmSessionId } from '@/utils/teammateDmSessionId'
 import { useChatSessionStore } from './chatSession'
 import { useTurnStore, type MessageAttachments } from './turn'
-import type { TeammateSummary } from '@/shared/channels/team'
+import {
+  TEAM_DM_MESSAGE_MAX_BATCH,
+  TEAM_DM_MESSAGE_PAGE_SIZE,
+  type TeamCommand,
+  type TeamDmMessagePage,
+  type TeammateSummary,
+} from '@/shared/channels/team'
+import type { Message } from '@/types'
 import type { Session } from '@/types'
 
 export const useTeamDmStore = defineStore('teamDm', () => {
@@ -31,6 +39,109 @@ export const useTeamDmStore = defineStore('teamDm', () => {
 
   /** ensureDmSession 的 per-teammate single-flight：并发发送共享同一次创建。 */
   const ensureInFlight = new Map<string, Promise<Session>>()
+
+  // ── 历史水合与分页（PA-09 #138）──
+  // SQLite 是 DM 消息的真相：打开 DM 拉最新一页合并（按 id 去重，内存优先），
+  // 翻页用上一页 oldestSeq 作锚点向旧翻。同一会话每次应用运行只水合一次。
+  const hydratedHistorySessions = new Set<string>()
+  // 响应式：视图的「加载更早」按钮可见性跟随翻页游标变化
+  const historyCursors = ref(new Map<string, { hasMore: boolean; oldestSeq: number | null }>())
+
+  /** 团队命令的信封收口：失败与降级（无桥接）一律返回 null，调用方各自降级。 */
+  async function runTeamCommand<T>(command: TeamCommand): Promise<T | null> {
+    const send = api.team?.command
+    if (!send) return null
+    try {
+      const result = await send(command)
+      if (!result?.ok) {
+        console.warn('[teamDm] team command failed:', result?.error?.code)
+        return null
+      }
+      return result.value as T
+    } catch (err) {
+      console.warn('[teamDm] team command threw:', err)
+      return null
+    }
+  }
+
+  /** 把一页（升序）历史合并进会话：内存里已有的 id 不覆盖（在途轮次是活真相）。 */
+  function mergeHistoryPage(session: Session, incoming: Message[]): void {
+    if (incoming.length === 0) return
+    const existing = new Set(session.messages.map(m => m.id))
+    const additions = incoming.filter(m => !existing.has(m.id))
+    if (additions.length === 0) return
+    // DB 页是更早的历史，插到现有消息之前
+    session.messages.unshift(...additions)
+  }
+
+  /** 打开 DM：从 SQLite 拉最新一页历史（幂等，每次应用运行只拉一次）。 */
+  async function hydrateDmHistory(teammateId: string): Promise<void> {
+    const session = dmSessionByTeammate(teammateId)
+    if (!session || hydratedHistorySessions.has(session.id)) return
+    hydratedHistorySessions.add(session.id)
+    const loaded = await runTeamCommand<TeamDmMessagePage>({
+      type: 'team.dm.loadMessages',
+      sessionId: session.id,
+      limit: TEAM_DM_MESSAGE_PAGE_SIZE,
+    })
+    if (loaded === null) {
+      // 命令失败（桥接缺失 / 数据库暂不可用）：不闩上水合标记，下一次打开
+      // 同一 DM 时重试 SQLite 路径；本次仍走下面的旧水合兜底，保证历史可见
+      hydratedHistorySessions.delete(session.id)
+    }
+    if (loaded && loaded.messages.length > 0) {
+      mergeHistoryPage(session, loaded.messages)
+      historyCursors.value.set(session.id, {
+        hasMore: loaded.hasMore,
+        oldestSeq: loaded.oldestSeq,
+      })
+      return
+    }
+    // SQLite 里没有这份会话（PA-09 之前的旧 DM），或命令降级失败：退回旧水合
+    // 路径（引擎 JSONL / localStorage 快照）读一次，并把结果回填进 SQLite ——
+    // 此后 SQLite 是唯一真相，旧快照路径只走这一趟。
+    await sessionStore.refreshSessionHistory(session.id)
+    const legacy = session.messages
+    if (legacy.length > 0 && session.dmTeammateId) {
+      // 回填按单命令上限切块：旧会话可能带 500 条内存上限的历史
+      for (let offset = 0; offset < legacy.length; offset += TEAM_DM_MESSAGE_MAX_BATCH) {
+        const sent = await runTeamCommand({
+          type: 'team.dm.appendMessages',
+          sessionId: session.id,
+          teammateId: session.dmTeammateId,
+          messages: legacy.slice(offset, offset + TEAM_DM_MESSAGE_MAX_BATCH),
+        })
+        if (sent === null) break
+      }
+    }
+  }
+
+  /** 向旧翻一页历史；没有更多或翻完时是安全空操作。 */
+  async function loadOlderDmHistory(teammateId: string): Promise<void> {
+    const session = dmSessionByTeammate(teammateId)
+    if (!session) return
+    const cursor = historyCursors.value.get(session.id)
+    if (!cursor?.hasMore || cursor.oldestSeq == null) return
+    const loaded = await runTeamCommand<TeamDmMessagePage>({
+      type: 'team.dm.loadMessages',
+      sessionId: session.id,
+      limit: TEAM_DM_MESSAGE_PAGE_SIZE,
+      beforeSeq: cursor.oldestSeq,
+    })
+    if (!loaded) return
+    mergeHistoryPage(session, loaded.messages)
+    historyCursors.value.set(session.id, {
+      hasMore: loaded.hasMore,
+      oldestSeq: loaded.oldestSeq ?? cursor.oldestSeq,
+    })
+  }
+
+  /** 该 DM 的历史是否还有更早的一页（「加载更早」按钮的可见性）。 */
+  function dmHistoryHasMore(teammateId: string): boolean {
+    const session = dmSessionByTeammate(teammateId)
+    if (!session) return false
+    return historyCursors.value.get(session.id)?.hasMore ?? false
+  }
 
   function dmSessionByTeammate(teammateId: string): Session | null {
     return (
@@ -126,7 +237,9 @@ export const useTeamDmStore = defineStore('teamDm', () => {
 
   /**
    * 发送 DM 消息：归档队友拒绝（PA-07 遗留验收项：归档后只读）；
-   * 其余走 turn 管线，首条消息触发引擎 spawn。
+   * 其余走 turn 管线，首条消息触发引擎 spawn。turn 收尾后补一次最终
+   * flush —— 管线内的 persist seam 已覆盖常规路径，这里兜住没有触发
+   * persist 的收尾分支（PA-09：最终内容只落一份，重复 flush 是幂等 upsert）。
    */
   async function sendDmMessage(
     teammate: TeammateSummary,
@@ -137,9 +250,13 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     if (teammate.archivedAt !== null) return
     const session = await ensureDmSession(teammate)
     idleSuspend.touch(session.id)
-    await turnStore.sendMessage(content, userMessageContent, attachments, {
-      sessionId: session.id,
-    })
+    try {
+      await turnStore.sendMessage(content, userMessageContent, attachments, {
+        sessionId: session.id,
+      })
+    } finally {
+      await turnStore.flushDmMessages?.(session.id)
+    }
   }
 
   /** 停止该 DM 当前这轮回复（用户主动纠正方向）。 */
@@ -165,5 +282,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     sendDmMessage,
     abortDm,
     suspendDm,
+    hydrateDmHistory,
+    loadOlderDmHistory,
+    dmHistoryHasMore,
   }
 })

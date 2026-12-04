@@ -5,6 +5,7 @@ import { errorHandler } from '@/services/errorHandler'
 import { useChatSessionStore } from '../chatSession'
 import { useAppStore } from '../app'
 import { isHtmlPreviewPath, isImagePreviewPath, isOfficePreviewPath } from '@/utils/artifactFormat'
+import type { TeamCommand, TeamCommandValue, TeamResult } from '@/shared/channels/team'
 import { useSettingsStore } from '../settings'
 import { useContextUsageStore } from '../contextUsage'
 import { useFileWriteLedgerStore } from '../fileWriteLedger'
@@ -35,6 +36,7 @@ import type {
 } from './eventHandlers/types'
 import { createTimelineAssembler } from './timelineAssembler'
 import { createTurnStateMachine } from './turnStateMachine'
+import { createTeamDmMessageSync } from '@/lib/teamDmMessageSync'
 import { createEventHandlers, isSyntheticApiErrorAssistant, type ArtifactsApi } from './eventHandlers'
 import { useGoalStore } from '../goal'
 import { buildContinuationPrompt, parseGoalMarkers, MAX_GOAL_TURNS } from '@/lib/goalPrompts'
@@ -67,6 +69,10 @@ export interface TurnStoreApi {
   claudeCode: ElectronClaudeCodeAPI | null
   artifacts?: ArtifactsApi
   image?: { save?: (id: string, data: string) => Promise<unknown> } | null
+  /** 团队域命令桥（DM 消息落 SQLite，PA-09）；缺省 = 非桌面降级，DM 同步旁路。 */
+  team?: {
+    command?: (command: TeamCommand) => Promise<TeamResult<TeamCommandValue>>
+  } | null
 }
 
 export function useTurnStore(injectedApi?: unknown) {
@@ -82,12 +88,42 @@ export function useTurnStore(injectedApi?: unknown) {
     const settingsStore = useSettingsStore()
 
     // sink：chatSession 实现 SessionSink。生产中直接绑定到 sessionStore 的方法。
+    // DM 会话（PA-09 #138）在 append/patch/persist 三个 seam 上额外同步到团队域
+    // SQLite：append 立即落库、patch 标脏、persist/收尾 upsert 最终内容（只落一份）。
+    // 普通（非 DM）会话在 dmMessageSync 内部完全旁路，行为不变。
+    const dmMessageSync = createTeamDmMessageSync({
+      getDm: (sid) => {
+        const session = sessionStore.sessions.find(
+          s => s.id === sid && s.sessionType === 'teammateDm',
+        )
+        return session?.dmTeammateId
+          ? { sessionId: sid, teammateId: session.dmTeammateId, messages: session.messages }
+          : null
+      },
+      send: (command) => {
+        const sendCommand = resolvedApi.team?.command
+        if (!sendCommand) return Promise.reject(new Error('team bridge unavailable'))
+        return sendCommand(command).then((result) => {
+          if (!result.ok) throw new Error(`team command failed: ${result.error.code}`)
+        })
+      },
+    })
     const sink: SessionSink = {
       get: (sid) => sessionStore.sessions.find(s => s.id === sid),
-      appendMessage: (sid, msg) => sessionStore.addMessage(msg, sid),
-      patchMessage: (sid, mid, patch) => sessionStore.updateMessage(mid, patch, sid),
+      appendMessage: (sid, msg) => {
+        const stored = sessionStore.addMessage(msg, sid)
+        dmMessageSync.onAppend(sid, stored)
+        return stored
+      },
+      patchMessage: (sid, mid, patch) => {
+        sessionStore.updateMessage(mid, patch, sid)
+        dmMessageSync.onPatch(sid, mid)
+      },
       patchToolCall: (sid, mid, tid, status) => sessionStore.updateToolCallForSession(sid, mid, tid, status),
-      persist: (sid) => sessionStore.saveToStorageForSession(sid),
+      persist: (sid) => {
+        sessionStore.saveToStorageForSession(sid)
+        void dmMessageSync.flush(sid)
+      },
       ensureSession: (sid, hint) => sessionStore.ensureSession(sid, hint),
     }
 
@@ -1606,6 +1642,9 @@ export function useTurnStore(injectedApi?: unknown) {
       cancelRetry,
       // turn 结局订阅点（编排引擎等外部模块使用）
       onTurnOutcome,
+      // DM 消息收尾兜底落库（PA-09 #138）：turn 管线内的 persist seam 已覆盖，
+      // 这里供 DM 发送方（teamDm store）在 sendMessage 返回后补一次最终 flush
+      flushDmMessages: (sessionId: string) => dmMessageSync.flush(sessionId),
       // ── 测试用导出：beginTurn/ensureTurn/endTurn 是内部函数，
       // 仅因任务 2 需独立验证状态机而临时暴露；任务 10 删除整个 chatStream.ts
       // 并完成消费方迁移后可移除此导出。 ──

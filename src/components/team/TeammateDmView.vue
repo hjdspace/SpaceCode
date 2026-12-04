@@ -10,6 +10,15 @@
     <TeammateDmPlaceholder v-if="showEmptyState" :teammate-id="teammateId" />
 
     <div v-else class="dm-messages">
+      <!-- 历史分页（PA-09）：SQLite 里还有更早的一页时提供入口 -->
+      <button
+        v-if="hasOlderHistory"
+        class="dm-load-older"
+        data-testid="dm-load-older"
+        @click="handleLoadOlder"
+      >
+        {{ t('team.dmLoadOlder') }}
+      </button>
       <MessageList
         :messages="messages"
         :loading="isLoading"
@@ -113,16 +122,26 @@ onMounted(() => {
   void teamStore.ensureLoaded()
 })
 
-// 重启后打开队友 tab：按稳定会话 id 恢复历史（引擎转录在磁盘上，直接
-// hydrate）。挂载时与投影/会话晚到时都要触发，所以 watch 而不是只在
-// onMounted 里做一次；会话没变过就跳过（idempotent 守卫省一次 IPC）。
-const hydratedSessionIds = new Set<string>()
+/** 历史分页（PA-09）：SQLite 里还有更早的一页时展示「加载更早」。 */
+const hasOlderHistory = computed(
+  () =>
+    !archived.value
+    && messages.value.length > 0
+    && teamDm.dmHistoryHasMore(props.teammateId),
+)
+
+function handleLoadOlder() {
+  void teamDm.loadOlderDmHistory(props.teammateId)
+}
+
+// 重启后打开队友 tab：从 SQLite 拉最新一页历史（分页合并）。SQLite 里还没有
+// 这份会话时（PA-09 之前的旧 DM），store 会退回引擎转录水合并回填。挂载时
+// 与会话晚到时都要触发，所以 watch 而不是只在 onMounted 里做一次。
 watch(
   dmSessionId,
   (sessionId) => {
-    if (!sessionId || hydratedSessionIds.has(sessionId)) return
-    hydratedSessionIds.add(sessionId)
-    void sessionStore.refreshSessionHistory(sessionId)
+    if (!sessionId) return
+    void teamDm.hydrateDmHistory(props.teammateId)
   },
   { immediate: true },
 )
@@ -250,6 +269,23 @@ async function handleToolSkip(messageId: string, toolId: string) {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.dm-load-older {
+  align-self: center;
+  margin: 10px 0 2px;
+  padding: 4px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--surface-glass);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-primary);
+    border-color: var(--border-medium, var(--border-subtle));
+  }
 }
 
 .dm-suspended-hint {

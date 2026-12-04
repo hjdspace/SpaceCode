@@ -63,6 +63,8 @@ export type TeamTable =
   | 'inputs'
   | 'reports'
   | 'attentions'
+  | 'conversations'
+  | 'messages'
 
 export interface TeamDatabaseHealth {
   ok: boolean

@@ -17,6 +17,12 @@ import {
   TeamDomainError,
   type TeamErrorCode,
 } from './errors'
+import {
+  appendDmMessageRows,
+  isDmSessionId,
+  loadDmMessageRows,
+  normalizeDmMessageBatch,
+} from './dmMessages'
 import { DEFAULT_TEAM_ID, DEFAULT_TEAM_NAME } from './constants'
 import {
   normalizeTeamGroupName,
@@ -44,6 +50,8 @@ import {
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
   type TeamCommandValue,
+  type TeamDmAppendResult,
+  type TeamDmMessagePage,
   type TeamHealthReport,
   type TeamProjectionEvent,
   type TeamProjectionReason,
@@ -502,6 +510,48 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return commitLayout(teamId, next)
   }
 
+  /**
+   * DM 消息批量落库（PA-09）：写命令，显式 teamId 必须存在；缺省落默认团队。
+   * 幂等 upsert —— 流式收尾重写同一 message id 只保留最终内容。
+   * 刻意不校验队友存在 / 未归档：Router 到 PA-14 才有实体行；归档队友的
+   * 在途轮次仍要把最终回复落库（消息是既成事实，不是新动作）。
+   */
+  function appendDmMessages(record: Record<string, unknown>): TeamDmAppendResult {
+    const sessionId = record.sessionId
+    if (!isDmSessionId(sessionId)) throw teamError('invalidCommand')
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    const messages = normalizeDmMessageBatch(record.messages)
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    return withDatabase(() =>
+      appendDmMessageRows(db.connection, {
+        sessionId,
+        teamId,
+        teammateId,
+        messages,
+        at: now().toISOString(),
+      }),
+    )
+  }
+
+  /**
+   * DM 历史分页读取（PA-09）：未知会话返回空页（打开新 DM 的常态），
+   * 不把「还没有消息」当错误。teamId 只做形态校验（消息按会话 id 寻址），
+   * beforeSeq / limit 由仓储统一归一化。
+   */
+  function loadDmMessages(record: Record<string, unknown>): TeamDmMessagePage {
+    const sessionId = record.sessionId
+    if (!isDmSessionId(sessionId)) throw teamError('invalidCommand')
+    normalizeTeamId(record.teamId)
+    return withDatabase(() =>
+      loadDmMessageRows(db.connection, {
+        sessionId,
+        beforeSeq: record.beforeSeq,
+        limit: record.limit,
+      }),
+    )
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -530,6 +580,10 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return moveLayoutGroup(record)
       case 'team.layout.moveMember':
         return moveLayoutMember(record)
+      case 'team.dm.appendMessages':
+        return appendDmMessages(record)
+      case 'team.dm.loadMessages':
+        return loadDmMessages(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }

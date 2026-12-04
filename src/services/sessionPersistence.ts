@@ -258,33 +258,35 @@ export function truncateLongMessages(sessions: Session[], maxLength: number = 10
 // 这些 dataURL 通常是几 MB 的字符串；流式回调里每条 chunk 都触发保存时，
 // 重复序列化它们会导致 localStorage 配额溢出 → 触发清理 → 渲染进程卡死 → 黑屏。
 // engine 已经在发送时通过 IPC 收到原始字节，无需再持久化到前端存储。
+export function stripMessageAttachmentData(msg: Message): Message {
+  const hasImages = !!msg.imageAttachments?.length
+  const hasAttImages = Array.isArray(msg.attachments) && msg.attachments.some((a: PersistableAttachment) => a?.type === 'image')
+  if (!hasImages && !hasAttImages) return msg
+  const next: Message = { ...msg }
+  if (hasImages) {
+    next.imageAttachments = msg.imageAttachments!.map((img: ImageAttachmentLike) => ({
+      id: img.id,
+      name: img.name,
+      type: img.type,
+      mimeType: img.mimeType,
+      contentUrl: img.contentUrl,
+      // 丢弃 data / previewUrl（base64），重新加载时显示占位
+    })) as unknown as ImageAttachment[] // type-assertion: 剥离 base64 后的形状与运行时 ImageAttachment 有意不同（无 previewUrl/data，带 contentUrl），重载侧按占位渲染
+  }
+  if (hasAttImages) {
+    next.attachments = (msg.attachments as PersistableAttachment[]).map(att =>
+      att?.type === 'image'
+        ? { id: att.id, name: att.name, type: att.type, mimeType: att.mimeType, contentUrl: att.contentUrl }
+        : att
+    ) as Message['attachments'] // type-assertion: 落盘附件是剥离后的动态形状，与运行时 Attachment/ImageAttachment 有意不同
+  }
+  return next
+}
+
 export function stripLargeAttachmentData(sessions: Session[]): Session[] {
   return sessions.map(session => ({
     ...session,
-    messages: session.messages.map(msg => {
-      const hasImages = !!msg.imageAttachments?.length
-      const hasAttImages = Array.isArray(msg.attachments) && msg.attachments.some((a: PersistableAttachment) => a?.type === 'image')
-      if (!hasImages && !hasAttImages) return msg
-      const next: Message = { ...msg }
-      if (hasImages) {
-        next.imageAttachments = msg.imageAttachments!.map((img: ImageAttachmentLike) => ({
-          id: img.id,
-          name: img.name,
-          type: img.type,
-          mimeType: img.mimeType,
-          contentUrl: img.contentUrl,
-          // 丢弃 data / previewUrl（base64），重新加载时显示占位
-        })) as unknown as ImageAttachment[] // type-assertion: 剥离 base64 后的形状与运行时 ImageAttachment 有意不同（无 previewUrl/data，带 contentUrl），重载侧按占位渲染
-      }
-      if (hasAttImages) {
-        next.attachments = (msg.attachments as PersistableAttachment[]).map(att =>
-          att?.type === 'image'
-            ? { id: att.id, name: att.name, type: att.type, mimeType: att.mimeType, contentUrl: att.contentUrl }
-            : att
-        ) as Message['attachments'] // type-assertion: 落盘附件是剥离后的动态形状，与运行时 Attachment/ImageAttachment 有意不同
-      }
-      return next
-    })
+    messages: session.messages.map(stripMessageAttachmentData),
   }))
 }
 
@@ -324,28 +326,20 @@ export function prepareSessionsForStorage(
     text.length > limit ? text.slice(0, limit) + suffix : text
 
   // 侧边任务会话只在当前应用生命周期内存在，任何情况下都不写入存储
-  const persistable = sessions.filter(s => !s.ephemeral)
+  // DM 会话的消息真相在 SQLite（PA-09）：localStorage 只保留会话索引
+  // （标题/目录/模型快照），历史由 teamDm 的分页水合按需读回。
+  const persistable = sessions
+    .filter(s => !s.ephemeral)
+    .map(s => (s.sessionType === 'teammateDm' && s.messages.length > 0
+      ? { ...s, messages: [] as Message[] }
+      : s))
 
   const prepared = persistable.map(session => ({
     ...session,
     messages: session.messages.map(msg => {
-      const next: Message = { ...msg }
-
-      // ── 剥离大附件 base64（原 stripLargeAttachmentData 逻辑）──
-      const hasImages = !!next.imageAttachments?.length
-      const hasAttImages = Array.isArray(next.attachments) && next.attachments.some((a: PersistableAttachment) => a?.type === 'image')
-      if (hasImages) {
-        next.imageAttachments = next.imageAttachments!.map((img: ImageAttachmentLike) => ({
-          id: img.id, name: img.name, type: img.type, mimeType: img.mimeType, contentUrl: img.contentUrl,
-        })) as unknown as ImageAttachment[] // type-assertion: 剥离 base64 后的形状与运行时 ImageAttachment 有意不同（无 previewUrl/data，带 contentUrl），重载侧按占位渲染
-      }
-      if (hasAttImages) {
-        next.attachments = (next.attachments as PersistableAttachment[]).map(att =>
-          att?.type === 'image'
-            ? { id: att.id, name: att.name, type: att.type, mimeType: att.mimeType, contentUrl: att.contentUrl }
-            : att
-        ) as Message['attachments'] // type-assertion: 落盘附件是剥离后的动态形状，与运行时 Attachment/ImageAttachment 有意不同
-      }
+      // ── 剥离大附件 base64（与 stripLargeAttachmentData 同一实现）──
+      // 展开拷贝保护落盘动作不牵连 store 里的活消息
+      const next: Message = { ...stripMessageAttachmentData(msg) }
 
       // ── 截断 payload（原 stripPersistedPayload 逻辑）──
       if (next.content && next.content.length > maxContent) {

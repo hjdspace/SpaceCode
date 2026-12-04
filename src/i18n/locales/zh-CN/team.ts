@@ -33,6 +33,7 @@ export default {
   dmComposerPlaceholder: '发消息给 {name}',
   dmArchivedBanner: '该队友已归档，对话转为只读；历史记录保留。',
   dmSuspendedHint: '已空闲挂起：发送消息将自动恢复上下文。',
+  dmLoadOlder: '加载更早的消息',
   settingsTitle: '个人助手团队',
   settingsSubtitle: '队友是持久实体：名字、指令、模型与目录绑定会保存到本地 SQLite。',
   listTitle: '队友',

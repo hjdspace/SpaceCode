@@ -33,6 +33,7 @@ export default {
   dmComposerPlaceholder: 'Message {name}',
   dmArchivedBanner: 'This teammate is archived — the conversation is read-only. History is preserved.',
   dmSuspendedHint: 'Suspended after idle — sending a message resumes the conversation with full context.',
+  dmLoadOlder: 'Load earlier messages',
   settingsTitle: 'Personal Agent Team',
   settingsSubtitle:
     'Teammates are persistent: name, instructions, model and directory bindings are stored in local SQLite.',

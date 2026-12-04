@@ -16,6 +16,7 @@ import type { EffortLevel } from '@/shared/effort'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import type { TeammateAvatarFace, TeammateAvatarHue, TeammateAvatarShape } from '@/shared/teammateAvatar'
 import type { TeamErrorPayload } from '@electron/team/errors'
+import type { Message } from '@/types'
 
 export const TEAM_PREFIX = 'team:'
 
@@ -62,6 +63,17 @@ export const TEAMMATE_PERMISSION_PROFILES: readonly PermissionMode[] = [
 /** Router 的保留队友 ID：固定第一位、不可删除的项目经理队友（PA-14 起有实体行）。
  *  PA-07 起作为归档交接的缺省目标：未完成工单归它名下，不伪造历史队友。 */
 export const ROUTER_TEAMMATE_ID = 'router'
+
+/** DM 会话 id（teammateId 派生的稳定 UUID）的最大长度。 */
+export const TEAM_DM_SESSION_ID_MAX_LENGTH = 128
+/** DM 消息 id 的最大长度。 */
+export const TEAM_DM_MESSAGE_ID_MAX_LENGTH = 128
+/** 历史分页的默认页大小（PA-09）。 */
+export const TEAM_DM_MESSAGE_PAGE_SIZE = 50
+/** 历史分页的单页上限：limit 越界拒绝（请求大小校验，PA-09）。 */
+export const TEAM_DM_MESSAGE_PAGE_MAX = 200
+/** 单次 append 命令的最大消息数：请求大小校验（PA-09）。 */
+export const TEAM_DM_MESSAGE_MAX_BATCH = 200
 
 /** 团队行投影（PA-04 起由持久实体填充）。 */
 export interface TeamSummary {
@@ -293,6 +305,38 @@ export interface TeamLayoutMoveMemberCommand {
 }
 
 /** 后续域命令在此追加；门面是唯一分发入口。 */
+
+/** DM 消息批量落库（PA-09）。按 (sessionId, messageId) upsert：流式收尾重复写只落一份。 */
+export interface TeamDmAppendMessagesCommand {
+  type: 'team.dm.appendMessages'
+  teamId?: string
+  /** DM 会话 id（teammateId 派生的稳定 UUID），即 conversations.id。 */
+  sessionId: string
+  teammateId: string
+  messages: Message[]
+}
+
+export interface TeamDmAppendResult {
+  sessionId: string
+  count: number
+}
+
+/** 分页读取 DM 历史（PA-09）。缺省取最新一页；beforeSeq 为上一页的 oldestSeq。 */
+export interface TeamDmLoadMessagesCommand {
+  type: 'team.dm.loadMessages'
+  teamId?: string
+  sessionId: string
+  beforeSeq?: number
+  limit?: number
+}
+
+/** 消息页：messages 按 seq 升序（旧→新）；oldestSeq 是下一页锚点。 */
+export interface TeamDmMessagePage {
+  messages: Message[]
+  hasMore: boolean
+  oldestSeq: number | null
+}
+
 export type TeamCommand =
   | TeamStateCommand
   | TeamHealthCommand
@@ -306,6 +350,8 @@ export type TeamCommand =
   | TeamLayoutDeleteGroupCommand
   | TeamLayoutMoveGroupCommand
   | TeamLayoutMoveMemberCommand
+  | TeamDmAppendMessagesCommand
+  | TeamDmLoadMessagesCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -313,6 +359,8 @@ export type TeamCommandValue =
   | TeammateSummary
   | TeammateArchivePreview
   | TeamSidebarLayout
+  | TeamDmAppendResult
+  | TeamDmMessagePage
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

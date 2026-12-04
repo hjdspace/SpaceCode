@@ -125,6 +125,11 @@ function mountView(teammateId: string) {
     global: {
       stubs: {
         ChatInput: true,
+        // MessageList 桩掉自动滚动（jsdom 无 scrollTo）：测试只读 props，不验布局
+        MessageList: {
+          props: ['messages', 'loading', 'sessionId', 'readonly'],
+          template: '<div class="message-list-stub" />',
+        },
         MessageItem: true,
         AgentTimeline: {
           props: ['messages'],
@@ -245,10 +250,84 @@ describe('TeammateDmView', () => {
     const wrapper = mountView('tm-1')
     await flushPromises()
 
-    // 打开队友 tab 即按稳定会话 id 拉取引擎转录（重启后可继续上次 DM）；
-    // 工作目录在 store 加载时按平台归一化（Windows 下斜杠转反斜杠）
+    // 打开队友 tab：SQLite 里还没有这份会话（PA-09 之前的旧 DM），
+    // 退回引擎转录水合并把结果回填 SQLite（此后 SQLite 是唯一真相）
     expect(mocks.getFullSession).toHaveBeenCalledWith('D:\\repo', sid, undefined)
     expect(wrapper.text()).toContain('Scout')
+  })
+
+  it('hydrates DM history from SQLite and pages older messages on demand', async () => {
+    mocks.teammates = [teammate('tm-1', { name: 'Scout' })]
+    const sid = await teammateDmSessionId('tm-1')
+    localStorage.setItem('chat_sessions_v2', JSON.stringify([{
+      id: sid,
+      title: 'Scout',
+      messages: [],
+      createdAt: 1,
+      updatedAt: 2,
+      workingDirectory: 'D:/repo',
+      processStatus: 'none',
+      isTabOpen: true,
+      lastActivityAt: 2,
+      mode: 'code',
+      sessionType: 'teammateDm',
+      dmTeammateId: 'tm-1',
+      systemPrompt: '指令-tm-1',
+    }]))
+    // SQLite 有历史且还有更早的一页
+    mocks.teamCommand.mockResolvedValue({
+      ok: true,
+      value: {
+        messages: [
+          { id: 'm-1', role: 'assistant', content: '最新回答', timestamp: 2 },
+        ],
+        hasMore: true,
+        oldestSeq: 5,
+      },
+    })
+
+    const wrapper = mountView('tm-1')
+    await flushPromises()
+
+    expect(mocks.teamCommand).toHaveBeenCalledWith({
+      type: 'team.dm.loadMessages',
+      sessionId: sid,
+      limit: 50,
+    })
+    const messageList = wrapper.findComponent(MessageList)
+    expect(messageList.exists()).toBe(true)
+    expect(messageList.props('messages').map((m: { id: string }) => m.id)).toEqual(['m-1'])
+    // 有更早的一页：「加载更早」入口可见
+    expect(wrapper.find('[data-testid="dm-load-older"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="dm-load-older"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.teamCommand).toHaveBeenLastCalledWith({
+      type: 'team.dm.loadMessages',
+      sessionId: sid,
+      limit: 50,
+      beforeSeq: 5,
+    })
+  })
+
+  it('hides the load-older entry when the history fits in one page', async () => {
+    mocks.teammates = [teammate('tm-1', { name: 'Scout' })]
+    mocks.teamCommand.mockResolvedValue({
+      ok: true,
+      value: {
+        messages: [
+          { id: 'm-1', role: 'assistant', content: '回答', timestamp: 2 },
+        ],
+        hasMore: false,
+        oldestSeq: 1,
+      },
+    })
+
+    const wrapper = mountView('tm-1')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="dm-load-older"]').exists()).toBe(false)
   })
 
   it('never creates tickets during DM send flows', async () => {
@@ -259,8 +338,14 @@ describe('TeammateDmView', () => {
     await wrapper.findComponent(ChatInput).vm.$emit('send', '建个工单跑一下', { files: [], images: [] }, undefined)
     await flushPromises()
 
-    // DM 全程不产生 Ticket：建单只能经 superAgent 或 team 写命令，这里都不许碰
+    // DM 全程不产生 Ticket：建单只能经 superAgent 或 team 写命令；
+    // team 命令只允许出现 DM 消息读写（PA-09），不得有任何工单写命令
     expect(mocks.superAgentCommand).not.toHaveBeenCalled()
-    expect(mocks.teamCommand).not.toHaveBeenCalled()
+    const teamCommandTypes = mocks.teamCommand.mock.calls.map(
+      (call: unknown[]) => (call[0] as { type?: string })?.type,
+    )
+    for (const type of teamCommandTypes) {
+      expect(['team.dm.loadMessages', 'team.dm.appendMessages']).toContain(type)
+    }
   })
 })

@@ -198,6 +198,36 @@ CREATE TABLE IF NOT EXISTS assignment_transfers (
 CREATE INDEX IF NOT EXISTS idx_assignment_transfers_assignment ON assignment_transfers(assignment_id);
 `
 
+/**
+ * PA-09 DM 消息。`conversations` 一行 = 一个队友的 DM（会话 id 由 teammateId
+ * 派生，1:1）；`messages` 的 payload_json 是渲染所需的完整 Message 投影
+ * （工具卡 / 权限卡 / 时间线字段都在里面），UNIQUE(conversation_id, message_id)
+ * 把流式收尾的重复写入变成 upsert —— 最终内容只落一份。seq 是单调递增的
+ * 插入序号，作为分页锚点保证「按时间稳定、不重复不丢」。
+ */
+const MIGRATION_V7 = `
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  teammate_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(team_id, teammate_id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(conversation_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, seq);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -222,6 +252,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 6,
     up: (db) => db.exec(MIGRATION_V6),
+  },
+  {
+    version: 7,
+    up: (db) => db.exec(MIGRATION_V7),
   },
 ]
 
