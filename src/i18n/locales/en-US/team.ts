@@ -150,6 +150,12 @@ export default {
     expand: 'Expand handoff messages',
     collapse: 'Collapse handoff messages',
   },
+  notify: {
+    waitingTitle: '{name} is waiting for you',
+    waitingBody: 'Your teammate needs your input to continue.',
+    failedTitle: '{name} failed',
+    failedBody: 'Your teammate ran into a problem and needs your attention.',
+  },
   errors: {
     teamNotFound: 'Team not found',
     teammateNotFound: 'Teammate not found',

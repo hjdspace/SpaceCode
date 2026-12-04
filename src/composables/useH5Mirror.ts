@@ -6,6 +6,7 @@ import { useAppStore } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useFactoryStore } from '@/stores/factory'
 import { useSplitLayoutStore } from '@/stores/splitLayout'
+import { useTeamDmStore } from '@/stores/teamDm'
 import { getCachedDesktopConfig } from '@/services/h5Bootstrap'
 import { h5ApiClient } from '@/services/h5ApiClient'
 import { h5WebSocketClient } from '@/services/h5WebSocketClient'
@@ -28,6 +29,7 @@ export function useH5Mirror() {
   const sessionStore = useChatSessionStore()
   const factoryStore = useFactoryStore()
   const splitLayout = useSplitLayoutStore()
+  const teamDm = useTeamDmStore()
 
   function revealChatSession(detail: H5RemoteUserMessageDetail) {
     const sessionId = detail.sessionId
@@ -73,6 +75,16 @@ export function useH5Mirror() {
   function revealNotificationSession(detail: { sessionId?: string }) {
     const sessionId = detail.sessionId
     if (!sessionId) return
+
+    // PA-13 #142：teammate DM 通知点击 → 打开队友 tab 并清除未读
+    const dmSession = sessionStore.sessions.find(
+      s => s.id === sessionId && s.sessionType === 'teammateDm' && s.dmTeammateId,
+    )
+    if (dmSession?.dmTeammateId) {
+      teamDm.markTeammateRead(dmSession.dmTeammateId)
+      appStore.openTeammateTab(dmSession.dmTeammateId, dmSession.title)
+      return
+    }
 
     const task = factoryStore.tasks.find(task => task.takeover?.sessionId === sessionId)
     if (task) {

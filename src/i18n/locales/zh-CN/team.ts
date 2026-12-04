@@ -149,6 +149,12 @@ export default {
     expand: '展开交接消息',
     collapse: '收起交接消息',
   },
+  notify: {
+    waitingTitle: '{name} 在等你回答',
+    waitingBody: '队友需要你的输入才能继续。',
+    failedTitle: '{name} 执行失败',
+    failedBody: '队友遇到了问题，需要你查看。',
+  },
   errors: {
     teamNotFound: '找不到该团队',
     teammateNotFound: '找不到该队友',

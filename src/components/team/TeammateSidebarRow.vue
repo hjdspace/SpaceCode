@@ -163,9 +163,16 @@ import { formatRelativeTime } from '@/utils/chat-list-utils'
 import { readDraggedTeammateId, teamMemberDndPayload } from '@/utils/teamSidebarDnd'
 import { flattenTeamGroups } from '@/utils/teamSidebarOrder'
 import { projectTeammateSidebarState } from '@/lib/teammateStatusProjection'
-import type { TeammateSummary } from '@/shared/channels/team'
+import { decideTeammateNotification } from '@/lib/teammateNotifyDecision'
+import { api } from '@/services/electronAPI'
+import type { TeammateStatus, TeammateSummary } from '@/shared/channels/team'
 import TeammateArchiveDialog from './TeammateArchiveDialog.vue'
 import TeammateAvatar from './TeammateAvatar.vue'
+
+// PA-13 #142：通知去重集合 — 模块级，同一队友同一类别在窗口内只通知一次。
+// 5 秒后自动过期清理（与 waitNotification.ts 的 NOTIFY_DEDUPE_MS 一致）。
+const TEAMMATE_NOTIFY_DEDUPE_MS = 5_000
+const teammateNotifiedKeys = new Map<string, number>()
 
 const props = defineProps<{
   teammate: TeammateSummary
@@ -252,6 +259,49 @@ watch(isStreaming, (now, was) => {
     teamDm._incrementUnread(props.teammate.id)
   }
 })
+
+// ── PA-13 #142：队友状态变化时触发系统通知 ──
+// 仅当状态转入 waiting 或 failed 时通知；普通回复不通知，只增未读。
+// DM 在前台时抑制通知（用户已看到）。同一类别在去重窗口内不重复。
+watch(
+  () => props.teammate.status,
+  (current: TeammateStatus, prev: TeammateStatus) => {
+    // 清理过期去重条目
+    const now = Date.now()
+    for (const [key, ts] of teammateNotifiedKeys) {
+      if (now - ts > TEAMMATE_NOTIFY_DEDUPE_MS) teammateNotifiedKeys.delete(key)
+    }
+
+    const session = dmSession.value
+    const sessionId = session?.id ?? ''
+    if (!sessionId) return
+
+    // 从去重 Map 构建当前有效的 Set
+    const notifiedKinds = new Set<string>(teammateNotifiedKeys.keys())
+
+    const decision = decideTeammateNotification({
+      teammateId: props.teammate.id,
+      sessionId,
+      prevState: prev,
+      currentState: current,
+      isDmActive: teamDm.isDmActive(props.teammate.id),
+      notifiedKinds,
+      archivedAt: props.teammate.archivedAt,
+    })
+
+    if (decision.action === 'notify') {
+      teammateNotifiedKeys.set(decision.dedupKey, now)
+      const name = props.teammate.name
+      const title = decision.kind === 'waiting'
+        ? String(t('team.notify.waitingTitle', { name }))
+        : String(t('team.notify.failedTitle', { name }))
+      const message = decision.kind === 'waiting'
+        ? String(t('team.notify.waitingBody'))
+        : String(t('team.notify.failedBody'))
+      api.showNotification({ title, message, sessionId: decision.sessionId })
+    }
+  },
+)
 
 function rowTitle(teammate: TeammateSummary): string {
   return teammate.title ? `${teammate.name} · ${teammate.title}` : teammate.name
