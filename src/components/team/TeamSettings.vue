@@ -18,22 +18,15 @@
     </header>
 
     <div v-if="showImport" class="import-panel">
-      <label class="field">
+      <div class="field">
         <span class="field-label">{{ t('team.templatePick') }}</span>
-        <select v-model="templateKey" class="field-input">
-          <option value="">{{ t('team.templatePick') }}</option>
-          <optgroup :label="t('team.templateChatAgent')">
-            <option v-for="option in chatAgentOptions" :key="option.key" :value="option.key">
-              {{ option.agent.name }}
-            </option>
-          </optgroup>
-          <optgroup :label="t('team.templateWorkAssistant')">
-            <option v-for="option in workAssistantOptions" :key="option.key" :value="option.key">
-              {{ option.agent.name }}
-            </option>
-          </optgroup>
-        </select>
-      </label>
+        <TeamSelectField
+          v-model="templateKey"
+          :options="templateSelectOptions"
+          :placeholder="t('team.templatePick')"
+          test-id="template-picker"
+        />
+      </div>
       <p v-if="templateOptions.length === 0 && !loadingTemplates" class="hint">
         {{ t('team.templateEmpty') }}
       </p>
@@ -108,24 +101,22 @@
               </label>
             </div>
             <div class="avatar-fields">
-              <label class="field">
+              <div class="field">
                 <span class="field-label">{{ t('team.avatarShape') }}</span>
-                <select v-model="avatarShapeModel" class="field-input">
-                  <option value="">{{ t('team.avatarShapeAuto') }}</option>
-                  <option v-for="shape in TEAMMATE_AVATAR_SHAPES" :key="shape" :value="shape">
-                    {{ t(`team.avatarShapeNames.${shape}`) }}
-                  </option>
-                </select>
-              </label>
-              <label class="field">
+                <TeamSelectField
+                  v-model="avatarShapeModel"
+                  :options="avatarShapeOptions"
+                  test-id="avatar-shape"
+                />
+              </div>
+              <div class="field">
                 <span class="field-label">{{ t('team.avatarFace') }}</span>
-                <select v-model="avatarFaceModel" class="field-input">
-                  <option value="">{{ t('team.avatarFaceAuto') }}</option>
-                  <option v-for="face in TEAMMATE_AVATAR_FACES" :key="face" :value="face">
-                    {{ t(`team.avatarFaceNames.${face}`) }}
-                  </option>
-                </select>
-              </label>
+                <TeamSelectField
+                  v-model="avatarFaceModel"
+                  :options="avatarFaceOptions"
+                  test-id="avatar-face"
+                />
+              </div>
             </div>
             <div class="swatches">
               <button
@@ -165,29 +156,23 @@
             <span class="field-label">{{ t('team.provider') }}</span>
             <input v-model="form.provider" class="field-input" spellcheck="false" />
           </label>
-          <label class="field">
+          <div class="field">
             <span class="field-label">{{ t('team.model') }}</span>
-            <select v-model="form.model" data-testid="teammate-model" class="field-input">
-              <option v-if="modelOptions.length === 0" value="">{{ t('team.modelEmpty') }}</option>
-              <option v-for="option in modelOptions" :key="option.value" :value="option.value">
-                {{ option.label }}
-              </option>
-            </select>
-          </label>
-          <label class="field">
+            <TeamSelectField
+              v-model="form.model"
+              :options="modelOptions"
+              :placeholder="t('team.modelEmpty')"
+              test-id="teammate-model"
+            />
+          </div>
+          <div class="field">
             <span class="field-label">{{ t('team.reasoningEffort') }}</span>
-            <select v-model="form.reasoningEffort" class="field-input">
-              <option v-for="level in EFFORT_LEVELS" :key="level" :value="level">{{ level }}</option>
-            </select>
-          </label>
-          <label class="field">
+            <TeamSelectField v-model="form.reasoningEffort" :options="effortOptions" test-id="teammate-effort" />
+          </div>
+          <div class="field">
             <span class="field-label">{{ t('team.permissionProfile') }}</span>
-            <select v-model="form.permissionProfile" class="field-input">
-              <option v-for="mode in TEAMMATE_PERMISSION_PROFILES" :key="mode" :value="mode">
-                {{ t(`permission.modeSelector.${mode}`) }}
-              </option>
-            </select>
-          </label>
+            <TeamSelectField v-model="form.permissionProfile" :options="permissionOptions" test-id="teammate-permission" />
+          </div>
         </div>
 
         <label class="field">
@@ -272,6 +257,7 @@ import {
   type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
+import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
 
 interface FormState {
   name: string
@@ -350,6 +336,46 @@ const templateOptions = computed<TemplateOption[]>(() => {
 const chatAgentOptions = computed(() => templateOptions.value.filter((option) => option.source === 'chat-agent'))
 const workAssistantOptions = computed(() =>
   templateOptions.value.filter((option) => option.source === 'work-assistant'),
+)
+
+const templateSelectOptions = computed<TeamSelectOption[]>(() => [
+  ...chatAgentOptions.value.map((option) => ({
+    value: option.key,
+    label: option.agent.name,
+    section: t('team.templateChatAgent'),
+  })),
+  ...workAssistantOptions.value.map((option) => ({
+    value: option.key,
+    label: option.agent.name,
+    section: t('team.templateWorkAssistant'),
+  })),
+])
+
+const avatarShapeOptions = computed<TeamSelectOption[]>(() => [
+  { value: '', label: t('team.avatarShapeAuto') },
+  ...TEAMMATE_AVATAR_SHAPES.map((shape) => ({
+    value: shape,
+    label: t(`team.avatarShapeNames.${shape}`),
+  })),
+])
+
+const avatarFaceOptions = computed<TeamSelectOption[]>(() => [
+  { value: '', label: t('team.avatarFaceAuto') },
+  ...TEAMMATE_AVATAR_FACES.map((face) => ({
+    value: face,
+    label: t(`team.avatarFaceNames.${face}`),
+  })),
+])
+
+const effortOptions = computed<TeamSelectOption[]>(() =>
+  EFFORT_LEVELS.map((level) => ({ value: level, label: level })),
+)
+
+const permissionOptions = computed<TeamSelectOption[]>(() =>
+  TEAMMATE_PERMISSION_PROFILES.map((mode) => ({
+    value: mode,
+    label: t(`permission.modeSelector.${mode}`),
+  })),
 )
 
 let unsubscribe: (() => void) | null = null

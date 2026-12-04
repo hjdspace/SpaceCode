@@ -11,6 +11,7 @@ export default {
   groupNewSubgroup: '新建子分组',
   groupMoveToTop: '移到顶层',
   groupMoveTo: '移动到分组',
+  groupMoveToEmpty: '暂无分组，点团队区的「+」新建',
   groupUngrouped: '未分组',
   groupUngroupedEmpty: '所有队友都在分组里',
   groupEmptyHint: '拖入队友，或新建子分组',

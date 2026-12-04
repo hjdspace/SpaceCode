@@ -367,6 +367,19 @@ describe('TeamSidebarSection groups', () => {
     })
   })
 
+  it('shows the ungrouped entry and an empty hint when no groups exist', async () => {
+    // 没有任何分组时菜单不能是空面板（曾表现为一条窄白条）
+    H.teammates = [teammate('tm-1', { name: 'Scout' })]
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="teammate-move-btn-tm-1"]').trigger('click')
+
+    expect(document.querySelector('[data-testid="move-to-ungrouped"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="move-to-empty-hint"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="move-to-grp-1"]')).toBeNull()
+  })
+
   it('disables creating a subgroup when the nesting depth limit is reached', async () => {
     H.teammates = [teammate('tm-1', { name: 'Scout' })]
     H.layout = {

@@ -76,7 +76,6 @@
     <PopoverPanel :open="menuOpen" :anchor="menuAnchor" @close="menuOpen = false">
       <div class="move-menu" role="menu">
         <button
-          v-if="groups.length > 0"
           class="menu-item"
           type="button"
           role="menuitem"
@@ -87,6 +86,9 @@
           {{ t('team.groupUngrouped') }}
         </button>
         <div v-if="groups.length > 0" class="menu-divider" />
+        <p v-else class="menu-hint" data-testid="move-to-empty-hint">
+          {{ t('team.groupMoveToEmpty') }}
+        </p>
         <button
           v-for="entry in groups"
           :key="entry.id"
@@ -447,6 +449,13 @@ onUnmounted(() => window.removeEventListener('mouseup', disarmDrag))
 
 .menu-item-indent {
   flex-shrink: 0;
+}
+
+.menu-hint {
+  padding: 7px 9px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .menu-divider {

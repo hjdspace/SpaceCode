@@ -103,7 +103,14 @@ describe('TeamSettings', () => {
     await flushPromises()
 
     await wrapper.find('[data-testid="teammate-name"]').setValue('Scout')
-    await wrapper.find('[data-testid="teammate-model"]').setValue('claude-sonnet-4-20250514')
+    // 模型选择：点开下拉再点选项（PopoverPanel 渲染在 body 下）
+    await wrapper.find('[data-testid="teammate-model"]').trigger('click')
+    const modelOption = document.querySelector(
+      '[data-testid="teammate-model-option-claude-sonnet-4-20250514"]',
+    )
+    expect(modelOption).not.toBeNull()
+    modelOption!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
     await wrapper.find('[data-testid="teammate-save"]').trigger('click')
     await flushPromises()
 

@@ -11,6 +11,7 @@ export default {
   groupNewSubgroup: 'New subgroup',
   groupMoveToTop: 'Move to top level',
   groupMoveTo: 'Move to group',
+  groupMoveToEmpty: 'No groups yet — create one with “+” in the team section',
   groupUngrouped: 'Ungrouped',
   groupUngroupedEmpty: 'All teammates are in groups',
   groupEmptyHint: 'Drag teammates here, or create a subgroup',
