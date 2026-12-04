@@ -482,6 +482,86 @@ export interface ChannelMarkReadResult {
   unreadCount: number
 }
 
+// ── 频道任务常量（PA-20 #149） ───────────────────────────────────────────
+
+/** Channel task id 的最大长度。 */
+export const TEAM_CHANNEL_TASK_ID_MAX_LENGTH = 128
+/** 频道任务标题的最大长度。 */
+export const TEAM_CHANNEL_TASK_TITLE_MAX_LENGTH = 200
+/** 频道任务正文的最大长度。 */
+export const TEAM_CHANNEL_TASK_BODY_MAX_LENGTH = 100_000
+/** 频道任务状态枚举。 */
+export const TEAM_CHANNEL_TASK_STATUSES = [
+  'pending',
+  'assigned',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+] as const
+export type ChannelTaskStatus = (typeof TEAM_CHANNEL_TASK_STATUSES)[number]
+/** 频道任务分配路径。 */
+export const TEAM_CHANNEL_TASK_PATHS = ['lightweight', 'escalate'] as const
+export type ChannelTaskPath = (typeof TEAM_CHANNEL_TASK_PATHS)[number]
+
+/** 频道任务投影。 */
+export interface ChannelTaskSummary {
+  id: string
+  channelId: string
+  title: string
+  body: string
+  assignerId: string
+  assigneeId: string
+  status: ChannelTaskStatus
+  /** 分配路径：lightweight = 轻运行（不建 Ticket）；escalate = 升级 Router 建单。 */
+  path: ChannelTaskPath
+  /** 升级路径关联的 Ticket ID（lightweight 时为 null）。 */
+  ticketId: string | null
+  /** 来源频道消息 ID。 */
+  sourceMessageId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** 在频道中指派任务（PA-20 #149）。 */
+export interface TeamChannelAssignTaskCommand {
+  type: 'team.channel.assignTask'
+  teamId?: string
+  channelId: string
+  /** 任务标题（简短描述）。 */
+  title: string
+  /** 任务详情（完整指派内容）。 */
+  body: string
+  /** 指派人 ID（通常是 local-user）。 */
+  assignerId: string
+  /** 被指派队友 ID。 */
+  assigneeId: string
+  /** 显式请求升级 Router 建单。 */
+  escalateToRouter?: boolean
+  /** 来源频道消息 ID（可选）。 */
+  sourceMessageId?: string | null
+}
+
+/** 查询频道任务列表（PA-20 #149）。 */
+export interface TeamChannelListTasksCommand {
+  type: 'team.channel.listTasks'
+  teamId?: string
+  channelId: string
+  /** 只返回指定状态的任务；缺省返回全部。 */
+  status?: ChannelTaskStatus
+}
+
+/** 更新频道任务状态（PA-20 #149）。 */
+export interface TeamChannelUpdateTaskStatusCommand {
+  type: 'team.channel.updateTaskStatus'
+  teamId?: string
+  channelId: string
+  taskId: string
+  status: ChannelTaskStatus
+  /** 升级路径关联的 Ticket ID（仅 escalate 路径创建 Ticket 后回填）。 */
+  ticketId?: string | null
+}
+
 // ── 频道侧边栏投影（PA-18 #147） ─────────────────────────────────────────
 
 /**
@@ -634,6 +714,9 @@ export type TeamCommand =
   | TeamChannelListCommand
   | TeamChannelDetailCommand
   | TeamChannelSidebarProjectionCommand
+  | TeamChannelAssignTaskCommand
+  | TeamChannelListTasksCommand
+  | TeamChannelUpdateTaskStatusCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -654,6 +737,8 @@ export type TeamCommandValue =
   | ChannelMarkReadResult
   | ChannelReadState
   | ChannelSidebarItem[]
+  | ChannelTaskSummary
+  | ChannelTaskSummary[]
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

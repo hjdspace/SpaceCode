@@ -77,6 +77,16 @@ import {
   getChannelUnreadCountRow,
 } from './channels'
 import {
+  createChannelTaskRow,
+  findChannelTaskRow,
+  listChannelTaskRows,
+  normalizeTaskBody,
+  normalizeTaskId,
+  normalizeTaskStatus,
+  normalizeTaskTitle,
+  updateChannelTaskStatusRow,
+} from './channelTasks'
+import {
   ROUTER_TEAMMATE_ID,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
@@ -101,6 +111,9 @@ import {
   type ChannelMessageSummary,
   type ChannelMarkReadResult,
   type ChannelSidebarItem,
+  type ChannelTaskSummary,
+  type ChannelTaskStatus,
+  type ChannelTaskPath,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -114,6 +127,8 @@ export interface CreateTeamServiceOptions {
   newMessageId?: () => string
   /** 测试注入稳定 Channel ID；缺省使用随机 UUID。 */
   newChannelId?: () => string
+  /** 测试注入稳定 Channel Task ID；缺省使用随机 UUID。 */
+  newChannelTaskId?: () => string
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -168,6 +183,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newGroupId = options.newGroupId ?? (() => randomUUID())
   const newMessageId = options.newMessageId ?? (() => randomUUID())
   const newChannelId = options.newChannelId ?? (() => randomUUID())
+  const newChannelTaskId = options.newChannelTaskId ?? (() => randomUUID())
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
 
@@ -830,6 +846,111 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     })
   }
 
+  // ── 频道任务命令（PA-20 #149） ───────────────────────────────────────
+
+  /**
+   * 在频道中指派任务（PA-20 #149）。
+   *
+   * 两条授权路径：
+   * - lightweight：人在场的轻运行，不建 Ticket（ticketId=null）。
+   * - escalate：升级 Router 建单，ticketId 关联 Ticket（由上层创建后回填）。
+   *
+   * 决策由 `resolveTaskAssignmentPath` 完成，service 只负责落库。
+   * escalate 路径的 ticketId 初始为 null，Router 建单后通过 updateTaskStatus 回填。
+   */
+  function assignChannelTask(record: Record<string, unknown>): ChannelTaskSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const title = normalizeTaskTitle(record.title)
+    const body = normalizeTaskBody(record.body)
+    const assignerId = record.assignerId
+    if (typeof assignerId !== 'string' || assignerId.trim().length === 0) {
+      throw teamError('invalidChannelInput')
+    }
+    const assigneeId = record.assigneeId
+    if (!isTeammateId(assigneeId)) throw teamError('invalidTeammateId')
+    const escalateToRouter = record.escalateToRouter === true
+    const sourceMessageId =
+      typeof record.sourceMessageId === 'string' && record.sourceMessageId.trim().length > 0
+        ? record.sourceMessageId
+        : null
+    resolveWriteTeamId(record.teamId, false)
+    const at = now().toISOString()
+    const task = withDatabase(() => {
+      requireActiveChannel(db.connection, channelId)
+      // 确认队友存在且未归档
+      // 注意：Router 是保留 ID，可能还没实体行，跳过存在性检查
+      if (assigneeId !== ROUTER_TEAMMATE_ID) {
+        const teamId = normalizeTeamId(record.teamId) ?? DEFAULT_TEAM_ID
+        const tmRow = findTeammateRow(db.connection, teamId, assigneeId)
+        if (!tmRow) throw teamError('teammateNotFound', { teammateId: assigneeId })
+        if (tmRow.archived_at !== null) throw teamError('teammateArchived', { teammateId: assigneeId })
+      }
+      const id = newChannelTaskId()
+      const path: ChannelTaskPath = escalateToRouter ? 'escalate' : 'lightweight'
+      const status: ChannelTaskStatus = escalateToRouter ? 'pending' : 'assigned'
+      return createChannelTaskRow(db.connection, {
+        id,
+        channelId,
+        title,
+        body,
+        assignerId,
+        assigneeId,
+        status,
+        path,
+        ticketId: null,
+        sourceMessageId,
+        at,
+      })
+    })
+    publish('changed')
+    return task
+  }
+
+  /** 列出频道内的任务；可选按状态过滤。 */
+  function listChannelTasks(record: Record<string, unknown>): ChannelTaskSummary[] {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    normalizeTeamId(record.teamId)
+    const status = record.status !== undefined ? normalizeTaskStatus(record.status) : undefined
+    return withDatabase(() =>
+      listChannelTaskRows(db.connection, channelId, status),
+    )
+  }
+
+  /** 更新频道任务状态（可选回填 ticketId）。 */
+  function updateChannelTaskStatus(record: Record<string, unknown>): ChannelTaskSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const taskId = normalizeTaskId(record.taskId)
+    const status = normalizeTaskStatus(record.status)
+    const ticketId =
+      typeof record.ticketId === 'string' && record.ticketId.trim().length > 0
+        ? record.ticketId
+        : null
+    resolveWriteTeamId(record.teamId, false)
+    const at = now().toISOString()
+    const task = withDatabase(() => {
+      const existing = findChannelTaskRow(db.connection, channelId, taskId)
+      if (!existing) throw teamError('invalidChannelInput')
+      return updateChannelTaskStatusRow(db.connection, {
+        channelId,
+        taskId,
+        status,
+        ticketId: ticketId ?? undefined,
+        at,
+      })
+    })
+    publish('changed')
+    return task
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -888,6 +1009,12 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return channelDetail(record)
       case 'team.channel.sidebarProjection':
         return channelSidebarProjection(record)
+      case 'team.channel.assignTask':
+        return assignChannelTask(record)
+      case 'team.channel.listTasks':
+        return listChannelTasks(record)
+      case 'team.channel.updateTaskStatus':
+        return updateChannelTaskStatus(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }

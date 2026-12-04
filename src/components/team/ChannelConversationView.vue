@@ -43,6 +43,20 @@
       />
     </div>
 
+    <!-- 频道任务区（PA-20 #149） -->
+    <div v-if="channelTasks.length > 0" class="channel-tasks-section" data-testid="channel-tasks-section">
+      <div class="channel-tasks-header">
+        <CheckSquare :size="12" aria-hidden="true" />
+        <span>{{ t('team.channelTasksTitle') }}</span>
+      </div>
+      <ChannelTaskCard
+        v-for="task in channelTasks"
+        :key="task.id"
+        :task="task"
+        @open-ticket="handleOpenTicket"
+      />
+    </div>
+
     <!-- 输入区域 -->
     <div class="channel-composer-wrapper">
       <!-- @ 提及提示条 -->
@@ -83,7 +97,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Hash, Folder, AtSign } from 'lucide-vue-next'
+import { Hash, Folder, AtSign, CheckSquare } from 'lucide-vue-next'
 import { useChannelStore } from '@/stores/channel'
 import { useTeamStore } from '@/stores/team'
 import { useTeamDmStore } from '@/stores/teamDm'
@@ -94,6 +108,7 @@ import type { Message } from '@/types'
 import type { AllAttachments, SendOptions } from '../chat/ChatInput.vue'
 import MessageList from '../chat/MessageList.vue'
 import ChatInput from '../chat/ChatInput.vue'
+import ChannelTaskCard from './ChannelTaskCard.vue'
 
 const props = defineProps<{
   channelId: string
@@ -178,11 +193,23 @@ function handleDraftInput(text: string) {
 
 // ── 生命周期 ────────────────────────────────────────────────────────────
 
+// ── 频道任务（PA-20 #149） ──────────────────────────────────────────────
+
+const channelTasks = computed(() => channelStore.getTasks(props.channelId))
+
+/** 打开任务关联的工单（升级路径） */
+function handleOpenTicket(ticketId: string) {
+  // 工单跳转：由上层的 SuperAgent 视图处理
+  // 这里通过事件向父级传递，或直接调用 app store 的导航
+  void ticketId
+}
+
 onMounted(() => {
   void channelStore.ensureLoaded()
   void teamStore.ensureLoaded()
   void channelStore.loadMessages(props.channelId)
   void channelStore.markRead(props.channelId)
+  void channelStore.loadTasks(props.channelId)
 })
 
 // 切换频道时重新加载
@@ -192,6 +219,7 @@ watch(
     if (newId !== oldId) {
       void channelStore.loadMessages(newId)
       void channelStore.markRead(newId)
+      void channelStore.loadTasks(newId)
     }
   },
 )
@@ -392,6 +420,28 @@ async function handleToolSkip(_messageId: string, _toolId: string) {
     text-align: center;
     max-width: 360px;
     margin: 0;
+  }
+}
+
+.channel-tasks-section {
+  flex-shrink: 0;
+  padding: 0 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+
+  .channel-tasks-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin-bottom: 2px;
   }
 }
 

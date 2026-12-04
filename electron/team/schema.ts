@@ -255,6 +255,31 @@ CREATE INDEX IF NOT EXISTS idx_mailbox_router_copy ON mailbox_messages(copied_to
 `
 
 /**
+ * PA-20 频道任务：频道内可给队友指派任务，产生任务卡。
+ * 任务有两条路径：轻运行（不建 Ticket）和升级 Router（关联 Ticket）。
+ * 参考 OpenBot `0018-channels.ts` 的 projection_channel_tasks 设计。
+ */
+const MIGRATION_V10 = `
+CREATE TABLE IF NOT EXISTS channel_tasks (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  assigner_id TEXT NOT NULL,
+  assignee_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending','assigned','running','completed','failed','cancelled')),
+  path TEXT NOT NULL CHECK(path IN ('lightweight','escalate')),
+  ticket_id TEXT,
+  source_message_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_channel_tasks_channel ON channel_tasks(channel_id);
+CREATE INDEX IF NOT EXISTS idx_channel_tasks_assignee ON channel_tasks(assignee_id, status);
+CREATE INDEX IF NOT EXISTS idx_channel_tasks_ticket ON channel_tasks(ticket_id);
+`
+
+/**
  * PA-17 Channel 领域：频道、成员、消息、已读位四张表。
  *
  * 参考 OpenBot `0018-channels.ts` 的 projection 设计，适配 SpaceCode 的
@@ -339,6 +364,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 9,
     up: (db) => db.exec(MIGRATION_V9),
+  },
+  {
+    version: 10,
+    up: (db) => db.exec(MIGRATION_V10),
   },
 ]
 

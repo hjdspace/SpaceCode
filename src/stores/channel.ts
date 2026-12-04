@@ -19,6 +19,8 @@ import type {
   ChannelSidebarItem,
   ChannelMessageSummary,
   ChannelMessagePage,
+  ChannelTaskSummary,
+  ChannelTaskStatus,
 } from '@/shared/channels/team'
 import type { Message } from '@/types'
 
@@ -237,6 +239,101 @@ export const useChannelStore = defineStore('channel', () => {
     }
   }
 
+  // ── 频道任务（PA-20 #149） ────────────────────────────────────────────
+
+  /** 频道任务缓存：channelId → 任务列表 */
+  const taskCache = reactive<Record<string, ChannelTaskSummary[]>>({})
+
+  /** 加载频道任务列表。 */
+  async function loadTasks(channelId: string): Promise<void> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.listTasks',
+        channelId,
+      })
+      if (result.ok) {
+        taskCache[channelId] = result.value as ChannelTaskSummary[]
+      }
+    } catch (err) {
+      console.warn('[channel] failed to load tasks:', err)
+    }
+  }
+
+  /** 获取频道的任务列表（响应式）。 */
+  function getTasks(channelId: string): ChannelTaskSummary[] {
+    return taskCache[channelId] ?? []
+  }
+
+  /**
+   * 在频道中指派任务（PA-20 #149）。
+   * @returns 创建的任务，失败返回 null
+   */
+  async function assignTask(
+    channelId: string,
+    title: string,
+    body: string,
+    assigneeId: string,
+    assignerId: string = 'local-user',
+    escalateToRouter: boolean = false,
+    sourceMessageId: string | null = null,
+  ): Promise<ChannelTaskSummary | null> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.assignTask',
+        channelId,
+        title,
+        body,
+        assignerId,
+        assigneeId,
+        escalateToRouter,
+        sourceMessageId,
+      })
+      if (result.ok) {
+        const task = result.value as ChannelTaskSummary
+        if (!taskCache[channelId]) taskCache[channelId] = []
+        taskCache[channelId].push(task)
+        void refresh()
+        return task
+      }
+      return null
+    } catch (err) {
+      console.warn('[channel] failed to assign task:', err)
+      return null
+    }
+  }
+
+  /**
+   * 更新频道任务状态（PA-20 #149）。
+   * 用于任务状态变化实时反映在频道与工单卡。
+   */
+  async function updateTaskStatus(
+    channelId: string,
+    taskId: string,
+    status: ChannelTaskStatus,
+    ticketId?: string | null,
+  ): Promise<void> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.updateTaskStatus',
+        channelId,
+        taskId,
+        status,
+        ticketId,
+      })
+      if (result.ok) {
+        const updated = result.value as ChannelTaskSummary
+        const tasks = taskCache[channelId]
+        if (tasks) {
+          const idx = tasks.findIndex((t) => t.id === taskId)
+          if (idx >= 0) tasks[idx] = updated
+        }
+        void refresh()
+      }
+    } catch (err) {
+      console.warn('[channel] failed to update task status:', err)
+    }
+  }
+
   return {
     channels,
     loaded,
@@ -251,5 +348,11 @@ export const useChannelStore = defineStore('channel', () => {
     hasOlderHistory,
     isLoadingMessages,
     sendMessage,
+    // 频道任务（PA-20 #149）
+    taskCache,
+    loadTasks,
+    getTasks,
+    assignTask,
+    updateTaskStatus,
   }
 })
