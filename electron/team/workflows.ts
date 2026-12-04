@@ -113,7 +113,9 @@ function validateProviderOverride(value: unknown): string | null {
 export function normalizeWorkflowSteps(drafts: unknown): NormalizedWorkflowStep[] {
   if (!Array.isArray(drafts)) throw teamError('invalidWorkflowStep')
   if (drafts.length === 0) throw teamError('invalidWorkflowStep')
-  if (drafts.length > TEAM_WORKFLOW_MAX_STEPS) throw teamError('workflowStepLimitReached')
+  if (drafts.length > TEAM_WORKFLOW_MAX_STEPS) {
+    throw teamError('workflowStepLimitReached', { limit: TEAM_WORKFLOW_MAX_STEPS })
+  }
 
   return drafts.map((draft) => {
     if (!isRecord(draft)) throw teamError('invalidWorkflowStep')
@@ -379,6 +381,6 @@ export function isWorkflowIdValue(value: unknown): value is string {
  * 校验并归一化 workflow state。
  */
 export function normalizeWorkflowState(value: unknown): WorkflowState {
-  if (!isWorkflowState(value)) throw teamError('invalidWorkflowStep')
+  if (!isWorkflowState(value)) throw teamError('invalidWorkflowState')
   return value
 }

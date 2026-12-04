@@ -59,6 +59,7 @@ export type TeamErrorCode =
   | 'invalidWorkflowId'
   | 'invalidWorkflowName'
   | 'invalidWorkflowStep'
+  | 'invalidWorkflowState'
   | 'workflowNotFound'
   | 'workflowStepLimitReached'
   // unavailable：数据库连接或健康检查不可用
@@ -109,6 +110,7 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidWorkflowId: 'refused',
   invalidWorkflowName: 'refused',
   invalidWorkflowStep: 'refused',
+  invalidWorkflowState: 'refused',
   workflowNotFound: 'missing',
   workflowStepLimitReached: 'refused',
   databaseUnavailable: 'unavailable',

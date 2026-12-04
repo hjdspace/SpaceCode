@@ -267,7 +267,7 @@ describe('workflow commands through TeamService', () => {
           workflowId: created.id,
           state: 'running',
         }),
-      'invalidWorkflowStep',
+      'invalidWorkflowState',
     )
   })
 

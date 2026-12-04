@@ -243,6 +243,7 @@ export default {
     invalidWorkflowId: 'Invalid workflow ID',
     invalidWorkflowName: 'Workflow name is required and must be at most 200 characters',
     invalidWorkflowStep: 'Invalid workflow step parameters',
+    invalidWorkflowState: 'Invalid workflow state',
     workflowNotFound: 'Workflow not found',
     workflowStepLimitReached: 'Workflow step count exceeds the limit ({limit})',
     runNotStoppable: 'This run cannot be stopped',

@@ -100,7 +100,8 @@ describe('normalizeWorkflowSteps', () => {
       kind: 'approval' as const,
       instruction: 'step',
     }))
-    expectTeamError(() => normalizeWorkflowSteps(steps), 'workflowStepLimitReached')
+    const err = expectTeamError(() => normalizeWorkflowSteps(steps), 'workflowStepLimitReached')
+    expect(err.params.limit).toBe(32)
   })
 
   it('rejects teammate step without teammateId', () => {
@@ -519,7 +520,7 @@ describe('normalizeWorkflowState', () => {
   })
 
   it('rejects invalid state', () => {
-    expectTeamError(() => normalizeWorkflowState('running'), 'invalidWorkflowStep')
-    expectTeamError(() => normalizeWorkflowState(null), 'invalidWorkflowStep')
+    expectTeamError(() => normalizeWorkflowState('running'), 'invalidWorkflowState')
+    expectTeamError(() => normalizeWorkflowState(null), 'invalidWorkflowState')
   })
 })

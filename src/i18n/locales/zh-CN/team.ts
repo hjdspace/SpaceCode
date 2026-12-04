@@ -242,6 +242,7 @@ export default {
     invalidWorkflowId: '工作流 ID 无效',
     invalidWorkflowName: '工作流名称不能为空，且不超过 200 个字符',
     invalidWorkflowStep: '工作流步骤参数无效',
+    invalidWorkflowState: '工作流状态无效',
     workflowNotFound: '找不到该工作流',
     workflowStepLimitReached: '工作流步骤数超过上限（{limit}）',
     runNotStoppable: '当前运行不可停止',
