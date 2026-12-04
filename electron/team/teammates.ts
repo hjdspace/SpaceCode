@@ -31,9 +31,13 @@ import {
 } from '@/shared/channels/team'
 import {
   isTeammateAvatarColor,
+  isTeammateAvatarFace,
   isTeammateAvatarHue,
   isTeammateAvatarSeed,
+  isTeammateAvatarShape,
+  type TeammateAvatarFace,
   type TeammateAvatarHue,
+  type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import { teamError } from './errors'
 
@@ -51,6 +55,8 @@ export interface NormalizedTeammate {
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
   avatarUrl: string | null
+  avatarShape: TeammateAvatarShape | null
+  avatarFace: TeammateAvatarFace | null
   directoryBindings: string[]
   skills: string[]
   mcpServers: string[]
@@ -70,6 +76,8 @@ export interface TeammateRow {
   avatar_hue: number | null
   avatar_color: string | null
   avatar_url: string | null
+  avatar_shape: string | null
+  avatar_face: string | null
   directory_bindings_json: string
   skills_json: string
   mcp_servers_json: string
@@ -149,6 +157,18 @@ function validateAvatarHue(value: unknown): TeammateAvatarHue | null {
 function validateAvatarColor(value: unknown): string | null {
   if (value === undefined || value === null) return null
   if (!isTeammateAvatarColor(value)) throw teamError('invalidAvatar')
+  return value
+}
+
+function validateAvatarShape(value: unknown): TeammateAvatarShape | null {
+  if (value === undefined || value === null) return null
+  if (!isTeammateAvatarShape(value)) throw teamError('invalidAvatar')
+  return value
+}
+
+function validateAvatarFace(value: unknown): TeammateAvatarFace | null {
+  if (value === undefined || value === null) return null
+  if (!isTeammateAvatarFace(value)) throw teamError('invalidAvatar')
   return value
 }
 
@@ -239,6 +259,8 @@ export function normalizeTeammateDraft(
     avatarHue: validateAvatarHue(raw.avatarHue),
     avatarColor: validateAvatarColor(raw.avatarColor),
     avatarUrl: validateAvatarUrl(raw.avatarUrl),
+    avatarShape: validateAvatarShape(raw.avatarShape),
+    avatarFace: validateAvatarFace(raw.avatarFace),
     directoryBindings: validateDirectoryBindings(raw.directoryBindings),
     skills: validateStringList(raw.skills),
     mcpServers: validateStringList(raw.mcpServers),
@@ -288,6 +310,8 @@ export function rowToTeammate(row: TeammateRow): TeammateSummary {
     avatarHue: isTeammateAvatarHue(row.avatar_hue) ? row.avatar_hue : null,
     avatarColor: isTeammateAvatarColor(row.avatar_color) ? row.avatar_color : null,
     avatarUrl: row.avatar_url,
+    avatarShape: isTeammateAvatarShape(row.avatar_shape) ? row.avatar_shape : null,
+    avatarFace: isTeammateAvatarFace(row.avatar_face) ? row.avatar_face : null,
     directoryBindings: parseStringArray(row.directory_bindings_json),
     skills: parseStringArray(row.skills_json),
     mcpServers: parseStringArray(row.mcp_servers_json),
@@ -335,10 +359,10 @@ export function insertTeammateRow(
   db.prepare(
     `INSERT INTO teammates(
        id, team_id, name, title, instructions, provider, model, reasoning_effort,
-       avatar_seed, avatar_hue, avatar_color, avatar_url,
+       avatar_seed, avatar_hue, avatar_color, avatar_url, avatar_shape, avatar_face,
        directory_bindings_json, skills_json, mcp_servers_json,
        permission_profile, status, archived_at, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, ?, ?)`,
   ).run(
     id,
     teamId,
@@ -352,6 +376,8 @@ export function insertTeammateRow(
     teammate.avatarHue,
     teammate.avatarColor,
     teammate.avatarUrl,
+    teammate.avatarShape,
+    teammate.avatarFace,
     JSON.stringify(teammate.directoryBindings),
     JSON.stringify(teammate.skills),
     JSON.stringify(teammate.mcpServers),
@@ -374,6 +400,7 @@ export function updateTeammateRow(
     `UPDATE teammates SET
        name = ?, title = ?, instructions = ?, provider = ?, model = ?, reasoning_effort = ?,
        avatar_seed = ?, avatar_hue = ?, avatar_color = ?, avatar_url = ?,
+       avatar_shape = ?, avatar_face = ?,
        directory_bindings_json = ?, skills_json = ?, mcp_servers_json = ?,
        permission_profile = ?, updated_at = ?
      WHERE id = ?`,
@@ -388,6 +415,8 @@ export function updateTeammateRow(
     teammate.avatarHue,
     teammate.avatarColor,
     teammate.avatarUrl,
+    teammate.avatarShape,
+    teammate.avatarFace,
     JSON.stringify(teammate.directoryBindings),
     JSON.stringify(teammate.skills),
     JSON.stringify(teammate.mcpServers),

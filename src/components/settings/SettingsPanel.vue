@@ -366,7 +366,9 @@ function handleBack() {
   flex: 1;
   padding: 16px 12px;
   overflow-y: auto;
-  @include scrollbar-thin;
+  // 只滚不画：经典滚动条会在导航右缘占出一条 4px 灰带，与上方 SpaceCode
+  // 头部和下方「返回应用」的右边缘错开（用户视角就是「边框没对齐」）。
+  @include scrollbar-hidden;
 }
 
 .nav-group {

@@ -99,6 +99,14 @@ export function isTeammateAvatarColor(value: unknown): value is string {
   return typeof value === 'string' && AVATAR_COLOR_PATTERN.test(value)
 }
 
+export function isTeammateAvatarShape(value: unknown): value is TeammateAvatarShape {
+  return typeof value === 'string' && (TEAMMATE_AVATAR_SHAPES as readonly string[]).includes(value)
+}
+
+export function isTeammateAvatarFace(value: unknown): value is TeammateAvatarFace {
+  return typeof value === 'string' && (TEAMMATE_AVATAR_FACES as readonly string[]).includes(value)
+}
+
 /** FNV-1a：跨进程、跨重启稳定，不依赖平台 Math.random。 */
 export function stableTeammateAvatarIndex(seed: string, length: number): number {
   let hash = 0x811c9dc5
@@ -143,15 +151,20 @@ export interface TeammateAvatarProfile {
   color: string
 }
 
-/** seed → 形状/表情/头色的完整派生，供渲染层直接喂给 PlushBot。 */
+/**
+ * seed → 形状/表情/头色的完整派生，供渲染层直接喂给 PlushBot。
+ * 显式传入 shape/expression 时覆盖 seed 派生值（用户在表单里手动挑选）。
+ */
 export function teammateAvatarProfile(
   seed: string,
   hue: TeammateAvatarHue | null,
   color: string | null = null,
+  shape: TeammateAvatarShape | null = null,
+  expression: TeammateAvatarFace | null = null,
 ): TeammateAvatarProfile {
   return {
-    shape: teammateAvatarShape(seed),
-    expression: teammateAvatarFace(seed),
+    shape: isTeammateAvatarShape(shape) ? shape : teammateAvatarShape(seed),
+    expression: isTeammateAvatarFace(expression) ? expression : teammateAvatarFace(seed),
     color: teammateAvatarHeadColor(seed, hue, color),
   }
 }

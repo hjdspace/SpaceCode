@@ -7,6 +7,8 @@
         :hue="teammate.avatarHue"
         :color="teammate.avatarColor"
         :url="teammate.avatarUrl"
+        :shape="teammate.avatarShape"
+        :face="teammate.avatarFace"
         :size="96"
         :label="teammate.name"
       />

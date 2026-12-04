@@ -90,6 +90,8 @@
               :hue="form.avatarHue"
               :color="form.avatarColor"
               :url="form.avatarUrl || null"
+              :shape="form.avatarShape"
+              :face="form.avatarFace"
               :size="72"
               :label="form.name || t('team.avatar')"
             />
@@ -105,11 +107,31 @@
                 <input v-model="form.avatarUrl" class="field-input" spellcheck="false" />
               </label>
             </div>
+            <div class="avatar-fields">
+              <label class="field">
+                <span class="field-label">{{ t('team.avatarShape') }}</span>
+                <select v-model="avatarShapeModel" class="field-input">
+                  <option value="">{{ t('team.avatarShapeAuto') }}</option>
+                  <option v-for="shape in TEAMMATE_AVATAR_SHAPES" :key="shape" :value="shape">
+                    {{ t(`team.avatarShapeNames.${shape}`) }}
+                  </option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">{{ t('team.avatarFace') }}</span>
+                <select v-model="avatarFaceModel" class="field-input">
+                  <option value="">{{ t('team.avatarFaceAuto') }}</option>
+                  <option v-for="face in TEAMMATE_AVATAR_FACES" :key="face" :value="face">
+                    {{ t(`team.avatarFaceNames.${face}`) }}
+                  </option>
+                </select>
+              </label>
+            </div>
             <div class="swatches">
               <button
                 type="button"
                 class="swatch auto-swatch"
-                :class="{ active: !form.avatarHue && !form.avatarColor }"
+                :class="{ active: form.avatarHue === null && !form.avatarColor }"
                 :title="t('team.avatarAuto')"
                 @click="resetAvatarColor"
               >
@@ -145,7 +167,12 @@
           </label>
           <label class="field">
             <span class="field-label">{{ t('team.model') }}</span>
-            <input v-model="form.model" data-testid="teammate-model" class="field-input" spellcheck="false" />
+            <select v-model="form.model" data-testid="teammate-model" class="field-input">
+              <option v-if="modelOptions.length === 0" value="">{{ t('team.modelEmpty') }}</option>
+              <option v-for="option in modelOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </label>
           <label class="field">
             <span class="field-label">{{ t('team.reasoningEffort') }}</span>
@@ -221,6 +248,7 @@ import { FolderPlus, Plus, Upload, X } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
 import { useSettingsStore } from '@/stores/settings'
 import type { AgentDef } from '@/stores/agents'
+import { useModelSelector, type ModelOption } from '@/composables/useModelSelector'
 import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import {
@@ -235,9 +263,13 @@ import {
   type TeammateTemplateSource,
 } from '@/shared/channels/team'
 import {
+  TEAMMATE_AVATAR_FACES,
   TEAMMATE_AVATAR_HUES,
   TEAMMATE_AVATAR_HUE_COLORS,
+  TEAMMATE_AVATAR_SHAPES,
+  type TeammateAvatarFace,
   type TeammateAvatarHue,
+  type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
 
@@ -256,6 +288,8 @@ interface FormState {
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
   avatarUrl: string
+  avatarShape: TeammateAvatarShape | null
+  avatarFace: TeammateAvatarFace | null
 }
 
 interface TemplateOption {
@@ -266,6 +300,7 @@ interface TemplateOption {
 
 const { t } = useI18n()
 const settingsStore = useSettingsStore()
+const { getConfiguredProviderModels } = useModelSelector()
 
 const teammates = ref<TeammateSummary[]>([])
 const selectedId = ref<string | null>(null)
@@ -284,6 +319,25 @@ const importing = ref(false)
 const form = reactive<FormState>(emptyForm())
 
 const previewSeed = computed(() => form.avatarSeed.trim() || 'teammate:preview')
+
+/** select 用空字符串表示「按种子自动」，落库前归一成 null。 */
+const avatarShapeModel = computed<string>({
+  get: () => form.avatarShape ?? '',
+  set: (value) => { form.avatarShape = value === '' ? null : (value as TeammateAvatarShape) },
+})
+const avatarFaceModel = computed<string>({
+  get: () => form.avatarFace ?? '',
+  set: (value) => { form.avatarFace = value === '' ? null : (value as TeammateAvatarFace) },
+})
+
+/** 模型页当前供应商配置的 haiku/sonnet/opus 槽位模型，外加表单已有值兜底。 */
+const modelOptions = computed<ModelOption[]>(() => {
+  const options = [...getConfiguredProviderModels()]
+  if (form.model && !options.some((option) => option.value === form.model)) {
+    options.unshift({ label: form.model, value: form.model })
+  }
+  return options
+})
 
 const templateOptions = computed<TemplateOption[]>(() => {
   const options: TemplateOption[] = []
@@ -327,6 +381,8 @@ function emptyForm(): FormState {
     avatarHue: null,
     avatarColor: null,
     avatarUrl: '',
+    avatarShape: null,
+    avatarFace: null,
   }
 }
 
@@ -374,6 +430,8 @@ function select(teammate: TeammateSummary): void {
     avatarHue: teammate.avatarHue,
     avatarColor: teammate.avatarColor,
     avatarUrl: teammate.avatarUrl || '',
+    avatarShape: teammate.avatarShape,
+    avatarFace: teammate.avatarFace,
   })
 }
 
@@ -429,6 +487,8 @@ function buildDraft(): TeammateDraft {
     avatarHue: form.avatarHue,
     avatarColor: form.avatarColor,
     avatarUrl: form.avatarUrl.trim() || null,
+    avatarShape: form.avatarShape,
+    avatarFace: form.avatarFace,
   }
 }
 

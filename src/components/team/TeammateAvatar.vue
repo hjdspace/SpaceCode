@@ -20,7 +20,9 @@ import {
   isTeammateAvatarColor,
   teammateAvatarHeadColor,
   teammateAvatarProfile,
+  type TeammateAvatarFace,
   type TeammateAvatarHue,
+  type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 
 const props = withDefaults(
@@ -29,10 +31,12 @@ const props = withDefaults(
     hue?: TeammateAvatarHue | null
     color?: string | null
     url?: string | null
+    shape?: TeammateAvatarShape | null
+    face?: TeammateAvatarFace | null
     size?: number
     label?: string
   }>(),
-  { hue: null, color: null, url: null, size: 40, label: '' },
+  { hue: null, color: null, url: null, shape: null, face: null, size: 40, label: '' },
 )
 
 const host = ref<HTMLElement | null>(null)
@@ -57,7 +61,7 @@ function unmount(): void {
 function mount(): void {
   if (!host.value) return
   unmount()
-  const profile = teammateAvatarProfile(props.seed, props.hue, resolveColor())
+  const profile = teammateAvatarProfile(props.seed, props.hue, resolveColor(), props.shape, props.face)
   const assetBase = new URL(`bloub/${profile.color.slice(1)}/`, document.baseURI).href
   try {
     dispose = render(
@@ -89,7 +93,7 @@ function mount(): void {
 onMounted(mount)
 onUnmounted(unmount)
 watch(
-  () => [props.seed, props.hue, props.color, props.size, props.url],
+  () => [props.seed, props.hue, props.color, props.shape, props.face, props.size, props.url],
   () => {
     if (host.value) mount()
     else unmount()

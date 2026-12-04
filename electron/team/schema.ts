@@ -156,6 +156,14 @@ CREATE TABLE IF NOT EXISTS teammates (
 CREATE INDEX IF NOT EXISTS idx_teammates_team ON teammates(team_id, created_at);
 `
 
+/**
+ * v4：队友头像支持显式挑选形状与表情（null = 沿用 seed 派生，旧数据天然兼容）。
+ */
+const MIGRATION_V4 = `
+ALTER TABLE teammates ADD COLUMN avatar_shape TEXT;
+ALTER TABLE teammates ADD COLUMN avatar_face TEXT;
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -168,6 +176,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 3,
     up: (db) => db.exec(MIGRATION_V3),
+  },
+  {
+    version: 4,
+    up: (db) => db.exec(MIGRATION_V4),
   },
 ]
 
