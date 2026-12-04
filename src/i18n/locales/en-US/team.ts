@@ -28,8 +28,11 @@ export default {
     responded: 'Responded',
     asleep: 'Asleep',
   },
-  dmPlaceholderTitle: 'Direct messages coming soon',
-  dmPlaceholderDesc: 'Direct conversations with {name} are still being built; the team roster and settings already work.',
+  dmPlaceholderTitle: 'Ready when you are',
+  dmPlaceholderDesc: 'Message {name} directly — no tickets, no router. The engine starts on your first message; after a while idle it suspends and resumes with full context.',
+  dmComposerPlaceholder: 'Message {name}',
+  dmArchivedBanner: 'This teammate is archived — the conversation is read-only. History is preserved.',
+  dmSuspendedHint: 'Suspended after idle — sending a message resumes the conversation with full context.',
   settingsTitle: 'Personal Agent Team',
   settingsSubtitle:
     'Teammates are persistent: name, instructions, model and directory bindings are stored in local SQLite.',

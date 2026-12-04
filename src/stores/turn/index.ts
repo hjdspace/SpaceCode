@@ -45,6 +45,16 @@ import { createUuid } from '@/utils/uuid'
 export type { TurnState } from './types'
 export { MAX_INMEMORY_TOOL_OUTPUT, TurnInFlightError } from './types'
 
+/**
+ * sendMessage 的附件口径。宿主（主聊天 ChatPanel、队友 DM）共用同一形状，
+ * 从前藏在 store 函数体内、宿主只能就地重抄 —— 现提升到模块级导出，
+ * 修缝而不是复制（ADR 0011 同一精神）。
+ */
+export interface MessageAttachments {
+  files?: { name: string; path: string; isFolder: boolean }[]
+  images?: { id: string; name: string; type: 'image'; mimeType: string; previewUrl: string; data: string }[]
+}
+
 // ADR-0003: Turn store 必须在 WebSocket 连接前完成订阅注册。
 // 模块级 initialized 标记：store 工厂首次实例化时记录一次初始化日志，
 // 用于在启动日志中验证 bootstrap 顺序（事件订阅先于 WS 连接）。
@@ -540,11 +550,6 @@ export function useTurnStore(injectedApi?: unknown) {
       handleError,
       handleExit,
     } = handlers
-
-    interface MessageAttachments {
-      files?: { name: string; path: string; isFolder: boolean }[]
-      images?: { id: string; name: string; type: 'image'; mimeType: string; previewUrl: string; data: string }[]
-    }
 
     interface SendMessageOptions {
       /** 目标会话 ID（默认 currentSessionId）。显式指定时不自动创建新会话。 */

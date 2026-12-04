@@ -238,8 +238,10 @@ export type SessionEngineType = 'claude-code' | 'pi'
 /**
  * 会话类型：普通聊天为 'chat'；Super Agent 的 Router 会话为 'superAgent'，
  * Worker 只读镜像会话为 'superAgentWorker'，均不进普通会话列表。
+ * 队友直接对话（DM）为 'teammateDm'：特殊 chat session，复用整条聊天管线，
+ * 按需 spawn / 空闲挂起（PA-08），入口只在侧边栏团队区的队友行。
  */
-export type SessionType = 'chat' | 'superAgent' | 'superAgentWorker'
+export type SessionType = 'chat' | 'superAgent' | 'superAgentWorker' | 'teammateDm'
 
 export type AgentColor = 'red' | 'blue' | 'green' | 'yellow' | 'purple' | 'orange' | 'pink' | 'cyan'
 
@@ -302,6 +304,22 @@ export interface Session {
    * 徽章与选择器都读它；全局选择只作为新建会话的默认值。
    */
   agent?: string
+  /**
+   * 会话自带的 system prompt（PA-08 队友 DM）：init 路径在无显式 overrides
+   * 时把它送进 spawn。DM 每次发送前由 ensureDmSession 用队友最新指令刷新，
+   * 使指令变更体现在下一次 spawn（spawn 期冻结的同一口径）。
+   */
+  systemPrompt?: string
+  /**
+   * 会话自带的推理档位（PA-08 队友 DM）：与 systemPrompt 同一落点，
+   * spawn 时覆盖全局档位。
+   */
+  reasoningEffort?: import('@/shared/effort').EffortLevel
+  /**
+   * 该 DM 会话属于哪个队友（PA-08）：sessionType='teammateDm' 的从属字段，
+   * 归档队友据此把 DM 转只读（PA-07 遗留验收项）。
+   */
+  dmTeammateId?: string
   /** 用户在当前会话中选择的模型（来自输入框下拉框）。 */
   model?: string
   /**

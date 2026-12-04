@@ -20,9 +20,9 @@
       <SuperAgentView />
     </div>
 
-    <!-- Teammate DM placeholder（PA-05：DM 消息收发由 PA-08 接入） -->
+    <!-- Teammate DM（PA-08 #137）：按需 spawn、空闲挂起、切换挂起 -->
     <div v-if="teammateDmMounted" v-show="isTeammateTab" class="teammate-dm-wrapper">
-      <TeammateDmPlaceholder v-if="activeTeammateId" :teammate-id="activeTeammateId" />
+      <TeammateDmView v-if="activeTeammateId" :teammate-id="activeTeammateId" />
     </div>
 
     <!-- Chat Content -->
@@ -309,7 +309,7 @@ const TerminalPanel = defineAsyncComponent(() => import('../terminal/TerminalPan
 const OrchestrationCanvas = defineAsyncComponent(() => import('../orchestration/OrchestrationCanvas.vue'))
 const FactoryView = defineAsyncComponent(() => import('../factory/FactoryView.vue'))
 const SuperAgentView = defineAsyncComponent(() => import('../superAgent/SuperAgentView.vue'))
-const TeammateDmPlaceholder = defineAsyncComponent(() => import('../team/TeammateDmPlaceholder.vue'))
+const TeammateDmView = defineAsyncComponent(() => import('../team/TeammateDmView.vue'))
 const RewindDialog = defineAsyncComponent(() => import('../chat/RewindDialog.vue'))
 const CodeRewindConfirmDialog = defineAsyncComponent(() => import('../chat/CodeRewindConfirmDialog.vue'))
 const MessageSelector = defineAsyncComponent(() => import('../chat/MessageSelector.vue'))

@@ -29,6 +29,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * DM 就绪空态卡（PA-05 #134 落壳，PA-08 #137 升格为空态）：
+ * 消息流为空时由 TeammateDmView 展示 —— 身份（头像/名字/角色/模型）+
+ * 「已就绪」文案（OpenBot AgentChatEmptyState 式）。首条消息才 spawn 引擎。
+ */
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTeamStore } from '@/stores/team'

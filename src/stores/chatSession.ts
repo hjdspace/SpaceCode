@@ -731,6 +731,11 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     }
     const appliedAgent = desiredAgent || undefined
 
+    // systemPrompt 同口径：显式 overrides 优先（设计会话等既有调用方），否则用
+    // 会话记录上自带的（PA-08 队友 DM：队友指令由 ensureDmSession 刷新，
+    // 指令变更经 startupFingerprint 漂移检测在下一次 spawn 生效）。
+    const resolvedSystemPrompt = overrides?.systemPrompt ?? session.systemPrompt
+
     // 会话自己的引擎优先：历史 pi 会话不能因为全局引擎被切回 Claude 就用错引擎。
     // 全局设置只负责给「还没有 engineType 的新会话」播种，与 Session.agent 同口径。
     const desiredEngine = session.engineType ?? settingsStore.engineType
@@ -751,7 +756,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       // 只拿占位 Key，真实 Key 属于本地代理，保存设置时由 reconcileProxyWithSettings
       // 对齐；代理不可用的兜底回落到真实 Key，那条路径不在本票范围（见代理不自愈缺陷）。
       const desiredStartup = {
-        systemPrompt: overrides?.systemPrompt,
+        systemPrompt: resolvedSystemPrompt,
         agent: desiredAgent,
         apiKey: configuredConnection.apiKey,
         usesProxy: configuredConnection.provider !== 'anthropic',
@@ -852,7 +857,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         baseUrl: config.baseUrl,
         provider: config.provider,
         model: effectiveModel,
-        effortLevel: config.effortLevel,
+        effortLevel: session.reasoningEffort ?? config.effortLevel,
         permissionMode: policyStore.getPermissionMode(sessionId),
         agent: appliedAgent,
         thinkingEnabled: settingsStore.thinkingEnabled,
@@ -862,7 +867,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         resumeSessionId: session._resumeSessionId,
         sideTaskSourceSessionId: session._sideTaskSourceSessionId,
         sideTaskSourceEngine: session._sideTaskSourceEngine,
-        systemPrompt: overrides?.systemPrompt,
+        systemPrompt: resolvedSystemPrompt,
         // 展开为普通对象，避免 Vue 响应式 Proxy 无法通过 Electron IPC 结构化克隆
         modelContextWindows: modelContextWindowsForEngine,
         modelMaxOutputTokens: modelMaxOutputTokensForEngine,
@@ -899,7 +904,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       // 兜底链算出的 cwd（api.getCwd() / '/'）不回写：那是进程工作目录而非用户选择。
       if (overrides?.cwd) session.workingDirectory = cwd
       session.startupFingerprint = buildStartupFingerprint({
-        systemPrompt: overrides?.systemPrompt,
+        systemPrompt: resolvedSystemPrompt,
         agent: appliedAgent,
         apiKey: config.apiKey,
         usesProxy: config.provider !== 'anthropic',
