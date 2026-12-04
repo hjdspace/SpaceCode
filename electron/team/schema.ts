@@ -5,7 +5,8 @@
  * `schema_version` 单行表。业务表按 ticket 地图分期加入：
  *  - v1（PA-01）：只建 `schema_version` 与最小 `teams`；
  *  - v2（PA-02）：旧 Super Agent 数据导入目标表与导入台账 / quarantine；
- *  - v3（PA-04）：持久 Teammate 实体；模板导入只复制字段，不保留引用。
+ *  - v3（PA-04）：持久 Teammate 实体；模板导入只复制字段，不保留引用；
+ *  - v6（PA-07）：Assignment 归属队友 + 交接审计台账。
  *
  * 迁移 SQL 一律 `IF NOT EXISTS`，重复执行安全；真正的「只迁移一次」由
  * schema_version 水位保证。
@@ -176,6 +177,27 @@ CREATE TABLE IF NOT EXISTS team_layout (
 );
 `
 
+/**
+ * PA-07 工单交接：Assignment 可归属队友（NULL = 未归属，如旧导入的匿名执行）；
+ * `assignment_transfers` 是只增不改的审计台账，记录每次归属转移（from/to/reason）。
+ *
+ * 注：ALTER TABLE 无法写 IF NOT EXISTS（SQLite 限制，同 v4）；
+ * 重复执行的安全性由 schema_version 水位保证。
+ */
+const MIGRATION_V6 = `
+ALTER TABLE assignments ADD COLUMN teammate_id TEXT;
+CREATE TABLE IF NOT EXISTS assignment_transfers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id TEXT NOT NULL,
+  assignment_id TEXT NOT NULL,
+  from_teammate_id TEXT,
+  to_teammate_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assignment_transfers_assignment ON assignment_transfers(assignment_id);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -196,6 +218,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 5,
     up: (db) => db.exec(MIGRATION_V5),
+  },
+  {
+    version: 6,
+    up: (db) => db.exec(MIGRATION_V6),
   },
 ]
 

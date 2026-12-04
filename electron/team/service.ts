@@ -36,8 +36,11 @@ import {
   normalizeTemplateSource,
   rowToTeammate,
   updateTeammateRow,
+  type TeammateRow,
 } from './teammates'
+import { readTeammateOpenWork, transferTeammateAssignments } from './teammateArchive'
 import {
+  ROUTER_TEAMMATE_ID,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
   type TeamCommandValue,
@@ -48,6 +51,7 @@ import {
   type TeamState,
   type TeamSummary,
   type TeamGroup,
+  type TeammateArchivePreview,
   type TeammateSummary,
 } from '@/shared/channels/team'
 
@@ -248,16 +252,71 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return summary
   }
 
-  function archiveTeammate(record: Record<string, unknown>): TeammateSummary {
+  /** 归档预览/归档共用的前置校验：定位同团队、未归档的目标队友。 */
+  function requireActiveTeammate(record: Record<string, unknown>): {
+    teamId: string
+    row: TeammateRow
+  } {
     const teammateId = record.teammateId
     if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
     const teamId = resolveWriteTeamId(record.teamId, false)
     const row = withDatabase(() => findTeammateRow(db.connection, teamId, teammateId))
     if (!row) throw teamError('teammateNotFound', { teammateId })
     if (row.archived_at !== null) throw teamError('teammateArchived', { teammateId })
+    return { teamId, row }
+  }
 
+  /**
+   * 归档预览（PA-07）：确认对话框据此列出受影响的未完成工单数量。
+   * 与归档同一套校验：未知 / 已归档的队友一律稳定拒绝。
+   */
+  function archiveTeammatePreview(record: Record<string, unknown>): TeammateArchivePreview {
+    const { teamId, row } = requireActiveTeammate(record)
+    const work = withDatabase(() => readTeammateOpenWork(db.connection, teamId, row.id))
+    return { teammateId: row.id, ...work }
+  }
+
+  /**
+   * 归档交接目标的校验：缺省 Router；显式给出时不得是被归档队友自身，
+   * 且必须存在于同团队且未归档。Router 是保留 ID，始终可交接。
+   */
+  function resolveHandoverTarget(
+    teamId: string,
+    archivedTeammateId: string,
+    raw: unknown,
+  ): string {
+    if (raw === undefined || raw === null) return ROUTER_TEAMMATE_ID
+    if (!isTeammateId(raw)) throw teamError('invalidTeammateId')
+    if (raw === archivedTeammateId) throw teamError('invalidTeammateInput')
+    if (raw === ROUTER_TEAMMATE_ID) return ROUTER_TEAMMATE_ID
+    const row = withDatabase(() => findTeammateRow(db.connection, teamId, raw))
+    if (!row) throw teamError('teammateNotFound', { teammateId: raw })
+    if (row.archived_at !== null) throw teamError('teammateArchived', { teammateId: raw })
+    return raw
+  }
+
+  /**
+   * 归档队友（PA-07）：未完成的 Assignment 先交接（缺省 Router），再归档；
+   * 两者在同一个事务里落库，中途失败整体回滚，不出现半归档状态。
+   * 每次交接写审计台账，历史 DM 与审计记录保留，绝不静默硬删除。
+   */
+  function archiveTeammate(record: Record<string, unknown>): TeammateSummary {
+    const { teamId, row } = requireActiveTeammate(record)
+    const teammateId = row.id
+
+    const handoverTo = resolveHandoverTarget(teamId, teammateId, record.handoverTeammateId)
     const at = now().toISOString()
-    withDatabase(() => archiveTeammateRow(db.connection, teammateId, at))
+    withDatabase(() =>
+      db.transaction(() => {
+        transferTeammateAssignments(db.connection, {
+          teamId,
+          fromTeammateId: teammateId,
+          toTeammateId: handoverTo,
+          at,
+        })
+        archiveTeammateRow(db.connection, teammateId, at)
+      }),
+    )
     const summary = readTeammate(teamId, teammateId)
     publish('changed')
     return summary
@@ -457,6 +516,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return updateTeammate(record)
       case 'team.teammate.archive':
         return archiveTeammate(record)
+      case 'team.teammate.archivePreview':
+        return archiveTeammatePreview(record)
       case 'team.teammate.import':
         return importTeammate(record)
       case 'team.layout.createGroup':

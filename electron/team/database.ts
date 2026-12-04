@@ -59,6 +59,7 @@ export type TeamTable =
   | 'import_quarantine'
   | 'tickets'
   | 'assignments'
+  | 'assignment_transfers'
   | 'inputs'
   | 'reports'
   | 'attentions'

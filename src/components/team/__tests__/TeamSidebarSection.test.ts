@@ -20,6 +20,9 @@ const H = vi.hoisted(() => ({
     memberAssignments: {} as Record<string, string>,
     memberOrder: [] as string[],
   },
+  /** 归档预览（PA-07）：对话框打开时读到的未完成工单数。 */
+  previewTickets: 0,
+  previewAssignments: 0,
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -43,10 +46,22 @@ vi.mock('@/services/electronAPI', () => ({
           H.listeners = H.listeners.filter((entry) => entry !== listener)
         }
       }),
-      command: vi.fn(async () => ({
-        ok: true as const,
-        value: H.layout,
-      })),
+      command: vi.fn(async (command: Record<string, unknown>) => {
+        if (command.type === 'team.teammate.archivePreview') {
+          return {
+            ok: true as const,
+            value: {
+              teammateId: command.teammateId,
+              openTickets: H.previewTickets,
+              openAssignments: H.previewAssignments,
+            },
+          }
+        }
+        if (command.type === 'team.teammate.archive') {
+          return { ok: true as const, value: H.teammates[0] }
+        }
+        return { ok: true as const, value: H.layout }
+      }),
     },
   },
 }))
@@ -105,6 +120,8 @@ beforeEach(() => {
     memberAssignments: {},
     memberOrder: [],
   }
+  H.previewTickets = 0
+  H.previewAssignments = 0
   localStorage.clear()
   // reactive：点击改 activeCenterTab 后选中态要即时反映
   appProbe.store = reactive({
@@ -397,5 +414,29 @@ describe('TeamSidebarSection groups', () => {
 
     expect(wrapper.find('[data-testid="group-add-grp-2"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.find('[data-testid="group-add-grp-3"]').attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('TeamSidebarSection teammate archive', () => {
+  it('opens the archive dialog from the row menu with the affected work counts', async () => {
+    H.teammates = [teammate('tm-1', { name: 'Scout' }), teammate('tm-2', { name: 'Atlas' })]
+    H.previewTickets = 1
+    H.previewAssignments = 2
+    const wrapper = mount(TeamSidebarSection, { attachTo: document.body })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="teammate-move-btn-tm-1"]').trigger('click')
+    const archiveItem = document.querySelector('[data-testid="archive-teammate"]')
+    expect(archiveItem).not.toBeNull()
+    archiveItem!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+
+    // 对话框 Teleport 到 body：列出受影响工单数量（确认→交接命令由对话框测试覆盖）
+    const dialog = document.querySelector('[data-testid="teammate-archive-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(
+      dialog!.querySelector('[data-testid="archive-affects"]')?.textContent,
+    ).toContain('team.archiveAffects')
+    wrapper.unmount()
   })
 })

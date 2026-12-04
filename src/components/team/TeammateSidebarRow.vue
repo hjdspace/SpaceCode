@@ -102,15 +102,32 @@
           <span class="menu-item-indent" :style="{ width: `${entry.depth * 10}px` }" aria-hidden="true"></span>
           {{ entry.name }}
         </button>
+        <div class="menu-divider" aria-hidden="true"></div>
+        <button
+          class="menu-item danger"
+          type="button"
+          role="menuitem"
+          data-testid="archive-teammate"
+          @click="openArchive"
+        >
+          <Archive :size="13" aria-hidden="true" />
+          <span>{{ t('team.archiveTeammate') }}</span>
+        </button>
       </div>
     </PopoverPanel>
+    <TeammateArchiveDialog
+      v-if="archiveOpen"
+      :teammate="teammate"
+      @close="archiveOpen = false"
+      @archived="onArchived"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FolderInput, GripVertical } from 'lucide-vue-next'
+import { Archive, FolderInput, GripVertical } from 'lucide-vue-next'
 import PopoverPanel from '@/components/common/PopoverPanel.vue'
 import { useTeamStore } from '@/stores/team'
 import { useAppStore } from '@/stores/app'
@@ -118,6 +135,7 @@ import { formatRelativeTime } from '@/utils/chat-list-utils'
 import { readDraggedTeammateId, teamMemberDndPayload } from '@/utils/teamSidebarDnd'
 import { flattenTeamGroups } from '@/utils/teamSidebarOrder'
 import type { TeammateSummary } from '@/shared/channels/team'
+import TeammateArchiveDialog from './TeammateArchiveDialog.vue'
 import TeammateAvatar from './TeammateAvatar.vue'
 
 const props = defineProps<{
@@ -133,6 +151,8 @@ const menuAnchor = ref<HTMLElement | null>(null)
 const dragArmed = ref(false)
 const dragging = ref(false)
 const dropHover = ref(false)
+/** 归档确认对话框（PA-07）：从行菜单打开。 */
+const archiveOpen = ref(false)
 
 /** 该行当前所在分组；null = 未分组（根区）。 */
 const currentGroupId = computed<string | null>(
@@ -194,6 +214,15 @@ function moveTo(groupId: string | null): void {
   if (groupId !== currentGroupId.value) {
     void teamStore.moveMember(props.teammate.id, groupId)
   }
+}
+
+function openArchive(): void {
+  menuOpen.value = false
+  archiveOpen.value = true
+}
+
+function onArchived(): void {
+  archiveOpen.value = false
 }
 
 onUnmounted(() => window.removeEventListener('mouseup', disarmDrag))
@@ -449,6 +478,16 @@ onUnmounted(() => window.removeEventListener('mouseup', disarmDrag))
 
 .menu-item-indent {
   flex-shrink: 0;
+}
+
+.menu-item.danger {
+  gap: 6px;
+  color: var(--error);
+
+  &:hover {
+    background: color-mix(in srgb, var(--error) 10%, transparent);
+    color: var(--error);
+  }
 }
 
 .menu-hint {

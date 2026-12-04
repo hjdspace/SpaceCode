@@ -59,6 +59,10 @@ export const TEAMMATE_PERMISSION_PROFILES: readonly PermissionMode[] = [
   'bypassPermissions',
 ]
 
+/** Router 的保留队友 ID：固定第一位、不可删除的项目经理队友（PA-14 起有实体行）。
+ *  PA-07 起作为归档交接的缺省目标：未完成工单归它名下，不伪造历史队友。 */
+export const ROUTER_TEAMMATE_ID = 'router'
+
 /** 团队行投影（PA-04 起由持久实体填充）。 */
 export interface TeamSummary {
   id: string
@@ -217,11 +221,27 @@ export interface TeamTeammateUpdateCommand {
   patch: TeammatePatch
 }
 
-/** 归档队友（PA-07 在此基础上加工单交接）。 */
+/** 归档队友（PA-07）：未完成工单交接后归档，禁止静默硬删除。 */
 export interface TeamTeammateArchiveCommand {
   type: 'team.teammate.archive'
   teamId?: string
   teammateId: string
+  /** 未完成工单的交接目标；缺省 Router。不得指向被归档队友自身。 */
+  handoverTeammateId?: string
+}
+
+/** 归档前预览（PA-07）：确认对话框据此列出受影响的未完成工单数量。 */
+export interface TeamTeammateArchivePreviewCommand {
+  type: 'team.teammate.archivePreview'
+  teamId?: string
+  teammateId: string
+}
+
+/** 归档预览投影：该队友名下未完成的 Assignment 数与涉及的未完成 Ticket 数。 */
+export interface TeammateArchivePreview {
+  teammateId: string
+  openTickets: number
+  openAssignments: number
 }
 
 /** 从 Chat Agent / Work Assistant 模板导入一份快照。 */
@@ -279,6 +299,7 @@ export type TeamCommand =
   | TeamTeammateCreateCommand
   | TeamTeammateUpdateCommand
   | TeamTeammateArchiveCommand
+  | TeamTeammateArchivePreviewCommand
   | TeamTeammateImportCommand
   | TeamLayoutCreateGroupCommand
   | TeamLayoutRenameGroupCommand
@@ -290,6 +311,7 @@ export type TeamCommandValue =
   | TeamState
   | TeamHealthReport
   | TeammateSummary
+  | TeammateArchivePreview
   | TeamSidebarLayout
 
 /**
