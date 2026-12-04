@@ -2,7 +2,7 @@
 // 回合收口域：result / error / process exit，以及空转 result 的兜底计时器。
 
 import type { TurnState } from '../types'
-import { COMMAND_TOOLS } from '../types'
+import { COMMAND_TOOLS, FILE_TOOLS } from '../types'
 import { TRACE_DURATION_KEY } from '@/lib/trace/duration'
 import { needsWorkspaceRootScan } from '@/utils/artifactScope'
 import { isAutoPreviewPath } from '@/utils/artifactFormat'
@@ -314,7 +314,14 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
 
         sink.persist(sessionId)
 
-        if (!observed && s.workingDirectory) {
+        // 产物收集按 mtime 时间窗归因，没有归因到会话自身的行为：纯读回合
+        // （只 Read/Grep/ToolSearch 等）若工作区里恰好有别的会话/进程在窗口内
+        // 写出的交付物（如并行会话生成素材、git 操作刷新 mtime），会被误挂成
+        // "本轮产物"。只有本轮真的动过文件（直接写入 / 命令 / 子代理）才扫描。
+        const hasPotentialWriter = !!msg.toolCalls?.some(
+          tc => FILE_TOOLS.has(tc.name) || COMMAND_TOOLS.has(tc.name) || tc.name === 'Agent' || tc.name === 'Task',
+        )
+        if (!observed && s.workingDirectory && hasPotentialWriter) {
           const workingDir = s.workingDirectory
           const scanWorkspaceRoot = needsWorkspaceRootScan(s.mode)
           const turnStart = ts.sendStartTime

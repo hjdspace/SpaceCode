@@ -4,11 +4,13 @@
  *
  * 这张卡片是用户找回 agent 生成文件（例如 python 脚本写出的 xlsx）的唯一入口。
  * 它曾经只在 `mode === 'work'` 时收集，于是 design / code 会话里的产物彻底
- * 没有入口。这里按会话模式钉住三件事：
+ * 没有入口。这里按会话模式钉住四件事：
  *  - 任何模式都会收集，只要会话有工作目录
  *  - 所有模式都要求主进程连工作区一起扫（officecli 技能族没有 outputs/ 约定，
  *    LLM 会把表格写在工作目录任意位置）
  *  - 只收本轮时间窗内被写入的文件，历史文件不算本轮产物
+ *  - 只在本轮有写入行为（Write/Bash/子代理）时才收集 —— 收集按 mtime 窗口
+ *    归因，纯读回合会把工作区里别人写的文件误挂成"本轮产物"
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -59,12 +61,23 @@ function assistantOf(sessionId: string) {
     .find(m => m.role === 'assistant')
 }
 
-/** 跑一个完整回合：message_start → result 结算。 */
-function settleTurn(sessionId: string, fake: ReturnType<typeof makeFakeApi>) {
+/** 跑一个完整回合：message_start → [可选写入工具] → result 结算。 */
+function settleTurn(
+  sessionId: string,
+  fake: ReturnType<typeof makeFakeApi>,
+  writer?: { id: string; name: string; input: Record<string, unknown> },
+) {
   fake._handlers.onStreamEvent({
     sessionId,
     data: { type: 'message_start', message: { model: 'test-model' } },
   })
+  if (writer) {
+    fake._handlers.onToolUse({ sessionId, data: writer })
+    fake._handlers.onUser({
+      sessionId,
+      data: { message: { content: [{ type: 'tool_result', tool_use_id: writer.id, is_error: false, content: 'ok' }] } },
+    })
+  }
   fake._handlers.onResult({
     sessionId,
     data: { result: '已生成考勤表', usage: { input_tokens: 1, output_tokens: 1 } },
@@ -101,7 +114,7 @@ describe('回合产物收集', () => {
       const list = vi.fn().mockResolvedValue({ artifacts: [artifact('考勤表.xlsx', Date.now())] })
       const fake = await setupSession(mode, list)
 
-      settleTurn(`sess-${mode}`, fake)
+      settleTurn(`sess-${mode}`, fake, { id: 'tw-1', name: 'Write', input: { file_path: `${WORKING_DIR}\\考勤表.xlsx` } })
       await waitForArtifacts(`sess-${mode}`)
 
       expect(list).toHaveBeenCalledWith(WORKING_DIR, { scanWorkspaceRoot: true })
@@ -113,7 +126,7 @@ describe('回合产物收集', () => {
     const list = vi.fn().mockResolvedValue({ artifacts: [artifact('deck.pptx', Date.now())] })
     const fake = await setupSession('work', list)
 
-    settleTurn('sess-work', fake)
+    settleTurn('sess-work', fake, { id: 'tw-2', name: 'Write', input: { file_path: `${WORKING_DIR}\\deck.pptx` } })
     await waitForArtifacts('sess-work')
 
     expect(list).toHaveBeenCalledWith(WORKING_DIR, { scanWorkspaceRoot: true })
@@ -124,11 +137,39 @@ describe('回合产物收集', () => {
     const list = vi.fn().mockResolvedValue({ artifacts: [stale] })
     const fake = await setupSession('code', list)
 
-    settleTurn('sess-code', fake)
+    settleTurn('sess-code', fake, { id: 'tw-3', name: 'Write', input: { file_path: `${WORKING_DIR}\\note.md` } })
     await vi.waitFor(() => expect(list).toHaveBeenCalled())
     // 收集确实跑过了，只是时间窗把它挡在卡片之外
     await new Promise(resolve => setTimeout(resolve, 50))
 
+    expect(assistantOf('sess-code')?.metadata?.artifacts).toBeUndefined()
+  })
+
+  it('纯读回合（无写入行为）不收集产物 —— 哪怕工作区窗口内有别人写的新文件', async () => {
+    // 多会话共享工作区时，并行会话/进程在时间窗内写出的交付物（如 bloub 素材）
+    // 会被 mtime 窗口扫到；没有写入行为的回合不能把它们挂成"本轮产物"。
+    const list = vi.fn().mockResolvedValue({ artifacts: [artifact('forme-hexagone.webp', Date.now())] })
+    const fake = await setupSession('code', list)
+
+    fake._handlers.onStreamEvent({
+      sessionId: 'sess-code',
+      data: { type: 'message_start', message: { model: 'test-model' } },
+    })
+    fake._handlers.onToolUse({
+      sessionId: 'sess-code',
+      data: { id: 'tu-read', name: 'Read', input: { file_path: `${WORKING_DIR}\\README.md` } },
+    })
+    fake._handlers.onUser({
+      sessionId: 'sess-code',
+      data: { message: { content: [{ type: 'tool_result', tool_use_id: 'tu-read', is_error: false, content: 'ok' }] } },
+    })
+    fake._handlers.onResult({
+      sessionId: 'sess-code',
+      data: { result: '检查完了', usage: { input_tokens: 1, output_tokens: 1 } },
+    })
+
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(list).not.toHaveBeenCalled()
     expect(assistantOf('sess-code')?.metadata?.artifacts).toBeUndefined()
   })
 })
@@ -142,7 +183,7 @@ describe('交付物自动进入右侧预览', () => {
     const fake = await setupSession('work', list)
     const { useAppStore } = await import('@/stores/app')
 
-    settleTurn('sess-work', fake)
+    settleTurn('sess-work', fake, { id: 'tw-5', name: 'Write', input: { file_path: xlsx.path } })
     await vi.waitFor(() => expect(useAppStore().officePreviewFile).toBe(xlsx.path))
 
     expect(useAppStore().officePreviewFile).toBe(xlsx.path)
@@ -156,7 +197,7 @@ describe('交付物自动进入右侧预览', () => {
     const fake = await setupSession('work', list)
     const { useAppStore } = await import('@/stores/app')
 
-    settleTurn('sess-work', fake)
+    settleTurn('sess-work', fake, { id: 'tw-6', name: 'Write', input: { file_path: pdf.path } })
     await vi.waitFor(() => expect(useAppStore().officePreviewFile).toBe(pdf.path))
 
     expect(useAppStore().officePreviewMode).toBe('html')
@@ -169,7 +210,7 @@ describe('交付物自动进入右侧预览', () => {
     const fake = await setupSession('work', list)
     const { useAppStore } = await import('@/stores/app')
 
-    settleTurn('sess-work', fake)
+    settleTurn('sess-work', fake, { id: 'tw-7', name: 'Write', input: { file_path: newer.path } })
     await vi.waitFor(() => expect(useAppStore().officePreviewFile).toBe(newer.path))
   })
 
@@ -179,7 +220,7 @@ describe('交付物自动进入右侧预览', () => {
     const fake = await setupSession('design', list)
     const { useAppStore } = await import('@/stores/app')
 
-    settleTurn('sess-design', fake)
+    settleTurn('sess-design', fake, { id: 'tw-4', name: 'Write', input: { file_path: `${WORKING_DIR}\\spec.xlsx` } })
     await waitForArtifacts('sess-design')
     await new Promise(resolve => setTimeout(resolve, 30))
 
