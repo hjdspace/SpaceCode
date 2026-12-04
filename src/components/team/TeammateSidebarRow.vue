@@ -42,10 +42,11 @@
           :size="28"
           :label="teammate.name"
         />
+        <!-- PA-12 #141：状态点按投影状态渲染，而非原始 teammate.status -->
         <span
           class="status-dot"
-          :class="`status-${teammate.status}`"
-          :title="t(`team.status.${teammate.status}`)"
+          :class="`status-${sidebarState.kind}`"
+          :title="stateLabel"
           aria-hidden="true"
         ></span>
       </span>
@@ -54,11 +55,36 @@
           <span class="teammate-name" dir="auto">{{ teammate.name }}</span>
           <span v-if="teammate.title" class="role-badge" dir="auto">{{ teammate.title }}</span>
         </span>
-        <span class="teammate-preview">{{ t('team.sidebarSummaryEmpty') }}</span>
+        <span class="teammate-preview">{{ statePreview }}</span>
       </span>
       <span class="teammate-meta">
+        <!-- PA-12 #141：未读徽标 -->
+        <span
+          v-if="sidebarState.kind === 'unread'"
+          class="unread-badge"
+          data-testid="teammate-unread-badge"
+          :title="t('team.unreadBadge', { count: sidebarState.count })"
+        >{{ sidebarState.count }}</span>
+        <!-- PA-12 #141：等待徽标（图标 + 闪烁） -->
+        <span
+          v-else-if="sidebarState.kind === 'waiting'"
+          class="wait-indicator"
+          data-testid="teammate-wait-indicator"
+          :title="stateLabel"
+          aria-hidden="true"
+        >
+          <CircleDot :size="12" />
+        </span>
+        <!-- PA-12 #141：工作中动画点 -->
+        <span
+          v-else-if="sidebarState.kind === 'working'"
+          class="working-dots"
+          data-testid="teammate-working-indicator"
+          aria-hidden="true"
+        >
+          <i></i><i></i><i></i>
+        </span>
         <span class="teammate-time">{{ formatRelativeTime(teammate.updatedAt) }}</span>
-        <!-- 未读徽标占位：真实未读与等待状态由 PA-12 接入 -->
       </span>
     </button>
     <button
@@ -125,15 +151,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Archive, FolderInput, GripVertical } from 'lucide-vue-next'
+import { Archive, CircleDot, FolderInput, GripVertical } from 'lucide-vue-next'
 import PopoverPanel from '@/components/common/PopoverPanel.vue'
 import { useTeamStore } from '@/stores/team'
 import { useAppStore } from '@/stores/app'
+import { useTeamDmStore } from '@/stores/teamDm'
+import { useTurnStore } from '@/stores/turn'
 import { formatRelativeTime } from '@/utils/chat-list-utils'
 import { readDraggedTeammateId, teamMemberDndPayload } from '@/utils/teamSidebarDnd'
 import { flattenTeamGroups } from '@/utils/teamSidebarOrder'
+import { projectTeammateSidebarState } from '@/lib/teammateStatusProjection'
 import type { TeammateSummary } from '@/shared/channels/team'
 import TeammateArchiveDialog from './TeammateArchiveDialog.vue'
 import TeammateAvatar from './TeammateAvatar.vue'
@@ -145,6 +174,8 @@ const props = defineProps<{
 const { t } = useI18n()
 const teamStore = useTeamStore()
 const appStore = useAppStore()
+const teamDm = useTeamDmStore()
+const turnStore = useTurnStore()
 
 const menuOpen = ref(false)
 const menuAnchor = ref<HTMLElement | null>(null)
@@ -166,9 +197,64 @@ function tabIdOf(teammate: TeammateSummary): string {
   return `teammate-${teammate.id}`
 }
 
+// ── PA-12 #141：状态投影 ──
+// 从多信号（持久状态、未读数、流式、Attention）计算互斥的侧边栏状态。
+const dmSession = computed(() => teamDm.dmSessionByTeammate(props.teammate.id))
+const isStreaming = computed(() =>
+  dmSession.value ? turnStore.getIsLoading(dmSession.value.id) : false,
+)
+const unreadCount = computed(() => teamDm.unreadCount(props.teammate.id))
+
+const sidebarState = computed(() =>
+  projectTeammateSidebarState({
+    teammateId: props.teammate.id,
+    status: props.teammate.status,
+    unreadCount: unreadCount.value,
+    isStreaming: isStreaming.value,
+  }),
+)
+
+/** 投影状态的 i18n 标签（用于 title 属性）。 */
+const stateLabel = computed(() => {
+  const state = sidebarState.value
+  switch (state.kind) {
+    case 'idle':
+      return t('team.status.idle')
+    case 'working':
+      return t('team.status.working')
+    case 'waiting':
+      return t('team.status.waiting')
+    case 'unread':
+      return t('team.unreadBadge', { count: state.count })
+  }
+})
+
+/** 投影状态的预览文案（行副标题）。 */
+const statePreview = computed(() => {
+  const state = sidebarState.value
+  switch (state.kind) {
+    case 'waiting':
+      return t('team.status.waiting')
+    case 'working':
+      return t('team.status.working')
+    case 'unread':
+      return t('team.unreadPreview', { count: state.count })
+    default:
+      return t('team.sidebarSummaryEmpty')
+  }
+})
+
+// ── 未读计数增量：DM 不在前台时，助手回复完成触发 +1 ──
+// 监控流式状态从 true→false 的下降沿：一轮回复刚结束，如果 DM 不在前台，
+// 未读 +1。在前景时由 watch(activeCenterTab) 自动清零，不在此处诚零。
+watch(isStreaming, (now, was) => {
+  if (was && !now && !teamDm.isDmActive(props.teammate.id)) {
+    teamDm._incrementUnread(props.teammate.id)
+  }
+})
+
 function rowTitle(teammate: TeammateSummary): string {
-  const status = t(`team.status.${teammate.status}`)
-  return teammate.title ? `${teammate.name} · ${teammate.title} · ${status}` : `${teammate.name} · ${status}`
+  return teammate.title ? `${teammate.name} · ${teammate.title}` : teammate.name
 }
 
 function onDragStart(event: DragEvent): void {
@@ -348,7 +434,7 @@ onUnmounted(() => window.removeEventListener('mouseup', disarmDrag))
   display: inline-flex;
 }
 
-// 状态点：颜色按 TeammateStatus 映射，明暗主题均走语义色变量
+// PA-12 #141：状态点按投影状态渲染（idle / working / waiting / unread）
 .status-dot {
   position: absolute;
   right: -2px;
@@ -368,20 +454,64 @@ onUnmounted(() => window.removeEventListener('mouseup', disarmDrag))
 
   &.status-waiting {
     background: var(--warning);
+    animation: status-pulse 1.6s ease-in-out infinite;
   }
 
-  &.status-failed {
-    background: var(--error);
-  }
-
-  &.status-responded {
+  &.status-unread {
     background: var(--accent-primary);
   }
+}
 
-  &.status-asleep {
-    background: var(--text-disabled);
-    opacity: 0.6;
+@keyframes status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+// 未读徽标
+.unread-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--accent-primary);
+  color: white;
+  font-size: 9px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+// 等待指示器
+.wait-indicator {
+  display: flex;
+  align-items: center;
+  color: var(--warning);
+  animation: status-pulse 1.6s ease-in-out infinite;
+}
+
+// 工作中动画点（三点跳动）
+.working-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+
+  i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--success);
+    animation: working-bounce 1s ease-in-out infinite;
   }
+
+  i:nth-child(2) { animation-delay: 0.15s; }
+  i:nth-child(3) { animation-delay: 0.3s; }
+}
+
+@keyframes working-bounce {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1); }
 }
 
 .teammate-main {

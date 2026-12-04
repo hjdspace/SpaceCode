@@ -17,12 +17,13 @@
  * 之后由会话级权限选择器接管。
  */
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { api } from '@/services/electronAPI'
 import { createTeammateDmIdleSuspend } from '@/lib/teammateDmIdleSuspend'
 import { teammateDmSessionId } from '@/utils/teammateDmSessionId'
 import { useChatSessionStore } from './chatSession'
 import { useTurnStore, type MessageAttachments } from './turn'
+import { useAppStore } from './app'
 import {
   TEAM_DM_MESSAGE_MAX_BATCH,
   TEAM_DM_MESSAGE_PAGE_SIZE,
@@ -39,6 +40,39 @@ export const useTeamDmStore = defineStore('teamDm', () => {
 
   /** ensureDmSession 的 per-teammate single-flight：并发发送共享同一次创建。 */
   const ensureInFlight = new Map<string, Promise<Session>>()
+
+  // ── 未读计数（PA-12 #141）──
+  // 每个队友的未读消息数。当队友 DM 不在前台（activeCenterTab !==
+  // `teammate-${id}`）时，助手回复消息触发计数 +1；打开该 DM tab 时清零。
+  const unreadCounts = ref(new Map<string, number>())
+  const appStore = useAppStore()
+
+  /** 某队友的未读数；无记录返回 0。 */
+  function unreadCount(teammateId: string): number {
+    return unreadCounts.value.get(teammateId) ?? 0
+  }
+
+  /** 标记某队友的全部消息已读（打开 DM tab 时调用）。 */
+  function markTeammateRead(teammateId: string): void {
+    if (unreadCounts.value.has(teammateId)) {
+      unreadCounts.value.delete(teammateId)
+    }
+  }
+
+  /** 该队友的 DM 会话当前是否在前台查看（activeCenterTab 匹配）。 */
+  function isDmActive(teammateId: string): boolean {
+    return appStore.activeCenterTab === `teammate-${teammateId}`
+  }
+
+  // ── 自动清零：当 DM tab 被激活时，该队友的未读计数归零 ──
+  watch(
+    () => appStore.activeCenterTab,
+    (tabId) => {
+      if (!tabId) return
+      const match = /^teammate-(.+)$/.exec(tabId)
+      if (match) markTeammateRead(match[1])
+    },
+  )
 
   // ── 历史水合与分页（PA-09 #138）──
   // SQLite 是 DM 消息的真相：打开 DM 拉最新一页合并（按 id 去重，内存优先），
@@ -285,5 +319,14 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     hydrateDmHistory,
     loadOlderDmHistory,
     dmHistoryHasMore,
+    // PA-12 #141 — 未读计数
+    unreadCount,
+    markTeammateRead,
+    isDmActive,
+    /** 内部：队友回复完成时由 TeammateSidebarRow 的 watch 增量调用。 */
+    _incrementUnread: (teammateId: string) => {
+      const current = unreadCounts.value.get(teammateId) ?? 0
+      unreadCounts.value.set(teammateId, current + 1)
+    },
   }
 })

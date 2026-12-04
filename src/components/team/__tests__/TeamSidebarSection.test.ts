@@ -26,6 +26,7 @@ const H = vi.hoisted(() => ({
 }))
 
 vi.mock('vue-i18n', () => ({
+  createI18n: vi.fn(() => ({ global: { t: (k: string) => k } })),
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) =>
       params ? `${key}:${Object.values(params).join(',')}` : key,
@@ -75,6 +76,30 @@ const appProbe = vi.hoisted(() => ({
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => appProbe.store,
+}))
+
+const teamDmProbe = vi.hoisted(() => ({
+  store: {
+    dmSessionByTeammate: vi.fn(() => null),
+    unreadCount: vi.fn(() => 0),
+    isDmActive: vi.fn(() => false),
+    _incrementUnread: vi.fn(),
+    markTeammateRead: vi.fn(),
+  } as unknown,
+}))
+
+vi.mock('@/stores/teamDm', () => ({
+  useTeamDmStore: () => teamDmProbe.store,
+}))
+
+const turnProbe = vi.hoisted(() => ({
+  store: {
+    getIsLoading: vi.fn(() => false),
+  } as unknown,
+}))
+
+vi.mock('@/stores/turn', () => ({
+  useTurnStore: () => turnProbe.store,
 }))
 
 import TeamSidebarSection from '../TeamSidebarSection.vue'
