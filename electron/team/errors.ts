@@ -32,6 +32,13 @@ export type TeamErrorCode =
   | 'invalidMailboxBody'
   | 'invalidMailboxAttachment'
   | 'mailboxRelayLimitReached'
+  // refused：Channel 领域校验（PA-17 #146）
+  | 'invalidChannelId'
+  | 'invalidChannelName'
+  | 'invalidChannelMessage'
+  | 'invalidChannelMember'
+  | 'invalidChannelInput'
+  | 'channelNotFound'
   // refused：spec 预留的领域状态错误（PA-04 起由队友/频道/工作流命令产生）
   | 'teammateArchived'
   | 'channelArchived'
@@ -76,6 +83,12 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidMailboxBody: 'refused',
   invalidMailboxAttachment: 'refused',
   mailboxRelayLimitReached: 'refused',
+  invalidChannelId: 'refused',
+  invalidChannelName: 'refused',
+  invalidChannelMessage: 'refused',
+  invalidChannelMember: 'refused',
+  invalidChannelInput: 'refused',
+  channelNotFound: 'missing',
   teammateArchived: 'refused',
   channelArchived: 'refused',
   notChannelMember: 'refused',

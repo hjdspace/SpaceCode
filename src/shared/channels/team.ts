@@ -75,6 +75,32 @@ export const TEAM_DM_MESSAGE_PAGE_MAX = 200
 /** 单次 append 命令的最大消息数：请求大小校验（PA-09）。 */
 export const TEAM_DM_MESSAGE_MAX_BATCH = 200
 
+// ── Channel 常量（PA-17 #146） ───────────────────────────────────────────
+
+/** Channel id 的最大长度。 */
+export const TEAM_CHANNEL_ID_MAX_LENGTH = 128
+/** Channel 名称的最大长度。 */
+export const TEAM_CHANNEL_NAME_MAX_LENGTH = 120
+/** Channel 消息 id 的最大长度。 */
+export const TEAM_CHANNEL_MESSAGE_ID_MAX_LENGTH = 128
+/** Channel 消息正文的最大长度。 */
+export const TEAM_CHANNEL_MESSAGE_MAX_LENGTH = 100_000
+/** 单次 append 命令的最大消息数。 */
+export const TEAM_CHANNEL_MESSAGE_MAX_BATCH = 200
+/** 历史分页的默认页大小。 */
+export const TEAM_CHANNEL_MESSAGE_PAGE_SIZE = 50
+/** 历史分页的单页上限。 */
+export const TEAM_CHANNEL_MESSAGE_PAGE_MAX = 200
+/** Channel 可选绑定目录的最大数量。 */
+export const TEAM_CHANNEL_DIRECTORY_MAX_ITEMS = 8
+/** Channel 绑定目录路径的最大长度。 */
+export const TEAM_CHANNEL_DIRECTORY_MAX_LENGTH = 1024
+/** Channel 成员 id 的最大长度。 */
+export const TEAM_CHANNEL_MEMBER_ID_MAX_LENGTH = 128
+/** Channel 成员 role 枚举。 */
+export const TEAM_CHANNEL_MEMBER_ROLES = ['human', 'agent'] as const
+export type ChannelMemberRole = (typeof TEAM_CHANNEL_MEMBER_ROLES)[number]
+
 // ── Mailbox 常量（PA-10 #139） ───────────────────────────────────────────
 
 /** Mailbox 消息 id 的最大长度。 */
@@ -321,6 +347,141 @@ export interface TeamLayoutMoveMemberCommand {
   beforeMemberId?: string | null
 }
 
+// ── Channel 命令（PA-17 #146） ────────────────────────────────────────────
+
+/** 频道成员类型：human（本机用户）或 agent（队友）。 */
+export interface ChannelMemberSummary {
+  channelId: string
+  memberId: string
+  role: ChannelMemberRole
+  addedAt: string
+}
+
+/** 频道实体投影。 */
+export interface ChannelSummary {
+  id: string
+  teamId: string
+  name: string
+  purpose: string
+  directories: string[]
+  archivedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** 频道消息投影。 */
+export interface ChannelMessageSummary {
+  id: string
+  channelId: string
+  authorId: string
+  authorKind: 'human' | 'agent' | 'coordinator'
+  body: string
+  replyToMessageId: string | null
+  seq: number
+  createdAt: string
+}
+
+/** 创建频道。 */
+export interface TeamChannelCreateCommand {
+  type: 'team.channel.create'
+  teamId?: string
+  name: string
+  purpose?: string
+  directories?: string[]
+}
+
+/** 归档频道（归档后不可再发消息，历史仍可读）。 */
+export interface TeamChannelArchiveCommand {
+  type: 'team.channel.archive'
+  teamId?: string
+  channelId: string
+}
+
+/** 添加频道成员。 */
+export interface TeamChannelAddMemberCommand {
+  type: 'team.channel.addMember'
+  teamId?: string
+  channelId: string
+  memberId: string
+  role: ChannelMemberRole
+}
+
+/** 移除频道成员。 */
+export interface TeamChannelRemoveMemberCommand {
+  type: 'team.channel.removeMember'
+  teamId?: string
+  channelId: string
+  memberId: string
+}
+
+/** 在频道发消息。归档频道拒绝。 */
+export interface TeamChannelSendMessageCommand {
+  type: 'team.channel.sendMessage'
+  teamId?: string
+  channelId: string
+  messageId: string
+  authorId: string
+  authorKind: 'human' | 'agent' | 'coordinator'
+  body: string
+  replyToMessageId?: string | null
+}
+
+/** 分页读取频道消息。 */
+export interface TeamChannelLoadMessagesCommand {
+  type: 'team.channel.loadMessages'
+  teamId?: string
+  channelId: string
+  beforeSeq?: number
+  limit?: number
+}
+
+/** 标记频道已读位（through_sequence 语义：该成员已读到此 seq）。 */
+export interface TeamChannelMarkReadCommand {
+  type: 'team.channel.markRead'
+  teamId?: string
+  channelId: string
+  memberId: string
+  throughSeq: number
+}
+
+/** 读取频道列表投影。 */
+export interface TeamChannelListCommand {
+  type: 'team.channel.list'
+  teamId?: string
+  /** true 时只返回已归档频道。 */
+  archived?: boolean
+}
+
+/** 读取单个频道详情。 */
+export interface TeamChannelDetailCommand {
+  type: 'team.channel.detail'
+  teamId?: string
+  channelId: string
+}
+
+/** 频道消息页。 */
+export interface ChannelMessagePage {
+  messages: ChannelMessageSummary[]
+  hasMore: boolean
+  oldestSeq: number | null
+}
+
+/** 频道已读位与未读数投影。 */
+export interface ChannelReadState {
+  channelId: string
+  memberId: string
+  throughSeq: number
+  unreadCount: number
+}
+
+/** 标记已读的结果。 */
+export interface ChannelMarkReadResult {
+  channelId: string
+  memberId: string
+  throughSeq: number
+  unreadCount: number
+}
+
 /** 后续域命令在此追加；门面是唯一分发入口。 */
 
 /** DM 消息批量落库（PA-09）。按 (sessionId, messageId) upsert：流式收尾重复写只落一份。 */
@@ -442,6 +603,15 @@ export type TeamCommand =
   | TeamMailboxSendCommand
   | TeamMailboxLoadCommand
   | TeamMailboxMarkReadCommand
+  | TeamChannelCreateCommand
+  | TeamChannelArchiveCommand
+  | TeamChannelAddMemberCommand
+  | TeamChannelRemoveMemberCommand
+  | TeamChannelSendMessageCommand
+  | TeamChannelLoadMessagesCommand
+  | TeamChannelMarkReadCommand
+  | TeamChannelListCommand
+  | TeamChannelDetailCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -454,6 +624,13 @@ export type TeamCommandValue =
   | TeamMailboxSendResult
   | TeamMailboxMessagePage
   | { marked: number }
+  | ChannelSummary
+  | ChannelSummary[]
+  | ChannelMemberSummary
+  | ChannelMessageSummary
+  | ChannelMessagePage
+  | ChannelMarkReadResult
+  | ChannelReadState
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

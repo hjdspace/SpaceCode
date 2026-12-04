@@ -7,6 +7,7 @@
  *  - v2（PA-02）：旧 Super Agent 数据导入目标表与导入台账 / quarantine；
  *  - v3（PA-04）：持久 Teammate 实体；模板导入只复制字段，不保留引用；
  *  - v6（PA-07）：Assignment 归属队友 + 交接审计台账。
+ *  - v9（PA-17）：Channel 领域：频道、成员、消息、已读位。
  *
  * 迁移 SQL 一律 `IF NOT EXISTS`，重复执行安全；真正的「只迁移一次」由
  * schema_version 水位保证。
@@ -253,6 +254,55 @@ CREATE INDEX IF NOT EXISTS idx_mailbox_recipient ON mailbox_messages(to_teammate
 CREATE INDEX IF NOT EXISTS idx_mailbox_router_copy ON mailbox_messages(copied_to_router, seq);
 `
 
+/**
+ * PA-17 Channel 领域：频道、成员、消息、已读位四张表。
+ *
+ * 参考 OpenBot `0018-channels.ts` 的 projection 设计，适配 SpaceCode 的
+ * schema_version 前进迁移模式。频道实体以 channel_json 存完整投影，
+ * 消息用 seq 自增做分页锡点（与 messages 表的 seq 语义一致），
+ * 已读位 (channel_id, member_id) 主键保证每成员每频道一行。
+ */
+const MIGRATION_V9 = `
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  channel_json TEXT NOT NULL CHECK(json_valid(channel_json)),
+  archived_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_channels_team ON channels(team_id, created_at);
+
+CREATE TABLE IF NOT EXISTS channel_members (
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  member_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('human', 'agent')),
+  added_at TEXT NOT NULL,
+  PRIMARY KEY(channel_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS channel_members_member ON channel_members(member_id);
+
+CREATE TABLE IF NOT EXISTS channel_messages (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  message_id TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  author_kind TEXT NOT NULL CHECK(author_kind IN ('human', 'agent', 'coordinator')),
+  body TEXT NOT NULL,
+  reply_to_message_id TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(channel_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS channel_messages_sequence ON channel_messages(channel_id, seq);
+
+CREATE TABLE IF NOT EXISTS channel_reads (
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  member_id TEXT NOT NULL,
+  through_sequence INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(channel_id, member_id)
+);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -285,6 +335,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 8,
     up: (db) => db.exec(MIGRATION_V8),
+  },
+  {
+    version: 9,
+    up: (db) => db.exec(MIGRATION_V9),
   },
 ]
 

@@ -51,6 +51,29 @@ import {
   sendMailboxMessage,
 } from './mailbox'
 import {
+  archiveChannelRow,
+  addChannelMemberRow,
+  createChannelRow,
+  getChannelSummary,
+  listChannelRows,
+  loadChannelMessagesRow,
+  markChannelReadRow,
+  normalizeAuthorKind,
+  normalizeChannelDirectories,
+  normalizeChannelName,
+  normalizeChannelPurpose,
+  normalizeMemberId,
+  normalizeMemberRole,
+  normalizeMessageBody,
+  normalizeMessageId,
+  normalizeReplyTo,
+  normalizeThroughSeq,
+  removeChannelMemberRow,
+  requireActiveChannel,
+  requireChannelRow,
+  sendChannelMessageRow,
+} from './channels'
+import {
   ROUTER_TEAMMATE_ID,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
@@ -69,6 +92,11 @@ import {
   type TeamMailboxSendResult,
   type TeamMailboxMessagePage,
   type MailboxAttachment,
+  type ChannelSummary,
+  type ChannelMemberSummary,
+  type ChannelMessagePage,
+  type ChannelMessageSummary,
+  type ChannelMarkReadResult,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -80,6 +108,8 @@ export interface CreateTeamServiceOptions {
   newGroupId?: () => string
   /** 测试注入稳定 Mailbox 消息 ID；缺省使用随机 UUID。 */
   newMessageId?: () => string
+  /** 测试注入稳定 Channel ID；缺省使用随机 UUID。 */
+  newChannelId?: () => string
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -133,6 +163,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newTeammateId = options.newTeammateId ?? (() => randomUUID())
   const newGroupId = options.newGroupId ?? (() => randomUUID())
   const newMessageId = options.newMessageId ?? (() => randomUUID())
+  const newChannelId = options.newChannelId ?? (() => randomUUID())
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
 
@@ -634,6 +665,146 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return { marked }
   }
 
+  // ── Channel 命令（PA-17 #146） ────────────────────────────────────────
+
+  /**
+   * 创建频道（PA-17）：名称 / 用途 / 可选绑定目录。
+   * teamId 缺省落默认团队（不存在则自动创建）。
+   */
+  function createChannel(record: Record<string, unknown>): ChannelSummary {
+    const name = normalizeChannelName(record.name)
+    const purpose = normalizeChannelPurpose(record.purpose)
+    const directories = normalizeChannelDirectories(record.directories)
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    const id = newChannelId()
+    const at = now().toISOString()
+    const channel = withDatabase(() =>
+      createChannelRow(db.connection, { id, teamId, name, purpose, directories, at }),
+    )
+    publish('changed')
+    return channel
+  }
+
+  /** 归档频道：不可再发消息，历史仍可读。 */
+  function archiveChannel(record: Record<string, unknown>): ChannelSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    resolveWriteTeamId(record.teamId, false)
+    const at = now().toISOString()
+    const channel = withDatabase(() => {
+      requireChannelRow(db.connection, channelId)
+      return archiveChannelRow(db.connection, channelId, at)
+    })
+    publish('changed')
+    return channel
+  }
+
+  /** 添加频道成员。 */
+  function addChannelMember(record: Record<string, unknown>): ChannelMemberSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const memberId = normalizeMemberId(record.memberId)
+    const role = normalizeMemberRole(record.role)
+    resolveWriteTeamId(record.teamId, false)
+    const at = now().toISOString()
+    return withDatabase(() => {
+      requireActiveChannel(db.connection, channelId)
+      return addChannelMemberRow(db.connection, { channelId, memberId, role, at })
+    })
+  }
+
+  /** 移除频道成员。 */
+  function removeChannelMember(record: Record<string, unknown>): ChannelMemberSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const memberId = normalizeMemberId(record.memberId)
+    resolveWriteTeamId(record.teamId, false)
+    return withDatabase(() =>
+      removeChannelMemberRow(db.connection, { channelId, memberId }),
+    )
+  }
+
+  /** 在频道发消息；归档频道拒绝。 */
+  function sendChannelMessage(record: Record<string, unknown>): ChannelMessageSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const messageId = normalizeMessageId(record.messageId)
+    const authorId = record.authorId
+    if (typeof authorId !== 'string' || authorId.trim().length === 0) {
+      throw teamError('invalidChannelMessage')
+    }
+    const authorKind = normalizeAuthorKind(record.authorKind)
+    const body = normalizeMessageBody(record.body)
+    const replyToMessageId = normalizeReplyTo(record.replyToMessageId)
+    resolveWriteTeamId(record.teamId, false)
+    const at = now().toISOString()
+    return withDatabase(() => {
+      requireActiveChannel(db.connection, channelId)
+      return sendChannelMessageRow(db.connection, {
+        channelId, messageId, authorId, authorKind, body, replyToMessageId, at,
+      })
+    })
+  }
+
+  /** 分页读取频道消息（归档频道仍可读）。 */
+  function loadChannelMessages(record: Record<string, unknown>): ChannelMessagePage {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    normalizeTeamId(record.teamId)
+    return withDatabase(() =>
+      loadChannelMessagesRow(db.connection, {
+        channelId,
+        beforeSeq: record.beforeSeq,
+        limit: record.limit,
+      }),
+    )
+  }
+
+  /** 标记频道已读位；返回当前未读数。 */
+  function markChannelReadCommand(record: Record<string, unknown>): ChannelMarkReadResult {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const memberId = normalizeMemberId(record.memberId)
+    const throughSeq = normalizeThroughSeq(record.throughSeq)
+    resolveWriteTeamId(record.teamId, false)
+    return withDatabase(() =>
+      markChannelReadRow(db.connection, { channelId, memberId, throughSeq }),
+    )
+  }
+
+  /** 列出频道投影。archived=true 时只返回已归档频道。 */
+  function listChannels(record: Record<string, unknown>): ChannelSummary[] {
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    const archived = record.archived === true
+    return withDatabase(() => listChannelRows(db.connection, teamId, archived))
+  }
+
+  /** 读取单个频道详情（含已归档）。 */
+  function channelDetail(record: Record<string, unknown>): ChannelSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    normalizeTeamId(record.teamId)
+    return withDatabase(() => {
+      const summary = getChannelSummary(db.connection, channelId)
+      if (!summary) throw teamError('channelNotFound', { channelId })
+      return summary
+    })
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -672,6 +843,24 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return loadMailbox(record)
       case 'team.mailbox.markRead':
         return markMailboxReadCommand(record)
+      case 'team.channel.create':
+        return createChannel(record)
+      case 'team.channel.archive':
+        return archiveChannel(record)
+      case 'team.channel.addMember':
+        return addChannelMember(record)
+      case 'team.channel.removeMember':
+        return removeChannelMember(record)
+      case 'team.channel.sendMessage':
+        return sendChannelMessage(record)
+      case 'team.channel.loadMessages':
+        return loadChannelMessages(record)
+      case 'team.channel.markRead':
+        return markChannelReadCommand(record)
+      case 'team.channel.list':
+        return listChannels(record)
+      case 'team.channel.detail':
+        return channelDetail(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }
