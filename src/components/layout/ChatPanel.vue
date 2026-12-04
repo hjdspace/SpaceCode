@@ -1012,12 +1012,15 @@ onMounted(async () => {
 
 watch(
   () => [paneSessionId.value, paneIsLoading.value] as const,
-  ([sid, loading], prev) => {
+  ([sid], prev) => {
     if (!sid) {
       contextUsageStore.clear()
       return
     }
-    if (loading || paneIsObserved.value) return
+    // 只跳过观察镜像：refresh 已是纯客户端同步计算（不发引擎控制请求），
+    // 目标会话正在跑任务时也必须立即重算 —— 否则落到进行中的会话上时
+    // 快照仍绑在上一个会话，整个回合期间芯片都显示别的会话的用量。
+    if (paneIsObserved.value) return
     if (!prev || prev[0] !== sid || prev[1] === true) {
       contextUsageStore.refresh(sid)
     }

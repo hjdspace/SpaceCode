@@ -240,7 +240,9 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
               : undefined
         }
 
-        if (!observed) contextUsage.refresh(sessionId)
+        // applyFallback 而非 refresh：后台会话（办公/定时任务）回合收口
+        // 不得把全局用量快照抢绑到自己身上 —— 芯片只跟随当前显示的会话。
+        if (!observed) contextUsage.applyFallback(sessionId)
         traceEvent({
           sessionId,
           messageId: ts.assistantMessageId,

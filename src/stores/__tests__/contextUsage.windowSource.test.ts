@@ -142,6 +142,26 @@ describe('contextUsage store — 窗口与用量来源', () => {
     expect(store.snapshot?.data?.model).toBe('claude-opus-4-6')
   })
 
+  it('切回进行中的会话后，它的流式更新被采纳（回归：模式切换后芯片停在别的会话的用量上）', async () => {
+    await setupSessionOnOpus()
+
+    const { useChatSessionStore } = await import('../chatSession')
+    const sessions = useChatSessionStore()
+    const other = sessions.createSession('Other', 'D:/repo')
+
+    const { useContextUsageStore } = await import('../contextUsage')
+    const store = useContextUsageStore()
+    // 快照曾绑在别的会话上（如模式切换落到的空会话 → 0%）
+    store.refresh(other.id)
+
+    // 切回正在跑任务的会话：它的流式更新必须被采纳，而不是被旧的绑定拒绝
+    sessions.currentSessionId = 'ctx-window'
+    store.applyFallback('ctx-window')
+
+    expect(store.snapshot?.data?.totalTokens).toBe(50_000)
+    expect(store.snapshot?.data?.model).toBe('claude-opus-4-6')
+  })
+
   it('会话尚未落地模型时（未发送过消息），回退到输入框最近选择而不是 config.model', async () => {
     const settings = await setupSessionOnOpus(false, false)
     settings.lastSelectedModel = 'glm3.5-flash'

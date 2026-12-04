@@ -8,7 +8,6 @@ import { useSettingsStore } from '@/stores/settings'
 
 export const useContextUsageStore = defineStore('contextUsage', () => {
   const snapshot = ref<ContextUsageSnapshot | null>(null)
-  const lastFetchedSessionId = ref<string | null>(null)
   const isCompacting = ref(false)
 
   const hasData = computed(() => snapshot.value != null)
@@ -47,12 +46,10 @@ export const useContextUsageStore = defineStore('contextUsage', () => {
     const sid = sessionId ?? useChatSessionStore().currentSessionId
     if (!sid) {
       snapshot.value = null
-      lastFetchedSessionId.value = null
       return
     }
 
     snapshot.value = buildSnapshotForSession(sid)
-    lastFetchedSessionId.value = sid
   }
 
   function buildSnapshotForSession(sid: string): ContextUsageSnapshot {
@@ -75,19 +72,20 @@ export const useContextUsageStore = defineStore('contextUsage', () => {
 
   function clear() {
     snapshot.value = null
-    lastFetchedSessionId.value = null
   }
 
   /**
    * Streaming-time update. Same computation as {@link refresh}, but refuses to
-   * adopt a session other than the one currently displayed.
+   * adopt a session other than the one currently displayed —— 对照的是
+   * chatSession.currentSessionId 而不是"上次 refresh 过的会话"：切换到一个
+   * 正在跑任务的会话时若 refresh 被跳过，旧的 lastFetched 绑定会让整个回合
+   * 期间的流式更新全部被拒，芯片停在别的会话的用量上。
    */
   function applyFallback(sessionId?: string) {
     const sid = sessionId ?? useChatSessionStore().currentSessionId
     if (!sid) return
-    if (lastFetchedSessionId.value && lastFetchedSessionId.value !== sid) return
+    if (useChatSessionStore().currentSessionId !== sid) return
     snapshot.value = buildSnapshotForSession(sid)
-    lastFetchedSessionId.value = sid
   }
 
   return {
