@@ -228,6 +228,31 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, seq);
 `
 
+/**
+ * PA-10 Mailbox 消息：队友之间的直接投递。Router 收到抄送记录。
+ * relay_depth 追踪 @ 接力的深度，超过 TEAM_MAILBOX_RELAY_LIMIT 后停止并通知 Router。
+ */
+const MIGRATION_V8 = `
+CREATE TABLE IF NOT EXISTS mailbox_messages (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL,
+  team_id TEXT NOT NULL,
+  from_teammate_id TEXT NOT NULL,
+  to_teammate_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  attachments_json TEXT NOT NULL DEFAULT '[]',
+  expects_reply INTEGER NOT NULL DEFAULT 1,
+  reply_to_message_id TEXT,
+  copied_to_router INTEGER NOT NULL DEFAULT 0,
+  relay_depth INTEGER NOT NULL DEFAULT 0,
+  read_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(team_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_mailbox_recipient ON mailbox_messages(to_teammate_id, seq);
+CREATE INDEX IF NOT EXISTS idx_mailbox_router_copy ON mailbox_messages(copied_to_router, seq);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -256,6 +281,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 7,
     up: (db) => db.exec(MIGRATION_V7),
+  },
+  {
+    version: 8,
+    up: (db) => db.exec(MIGRATION_V8),
   },
 ]
 

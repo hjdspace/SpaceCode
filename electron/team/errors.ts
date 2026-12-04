@@ -27,6 +27,11 @@ export type TeamErrorCode =
   | 'invalidAvatar'
   // refused：模板导入
   | 'invalidTeammateTemplate'
+  // refused：Mailbox 投递校验（PA-10 #139）
+  | 'invalidMailboxMessage'
+  | 'invalidMailboxBody'
+  | 'invalidMailboxAttachment'
+  | 'mailboxRelayLimitReached'
   // refused：spec 预留的领域状态错误（PA-04 起由队友/频道/工作流命令产生）
   | 'teammateArchived'
   | 'channelArchived'
@@ -67,6 +72,10 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidDirectoryBinding: 'refused',
   invalidAvatar: 'refused',
   invalidTeammateTemplate: 'refused',
+  invalidMailboxMessage: 'refused',
+  invalidMailboxBody: 'refused',
+  invalidMailboxAttachment: 'refused',
+  mailboxRelayLimitReached: 'refused',
   teammateArchived: 'refused',
   channelArchived: 'refused',
   notChannelMember: 'refused',

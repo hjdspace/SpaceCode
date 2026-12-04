@@ -46,6 +46,11 @@ import {
 } from './teammates'
 import { readTeammateOpenWork, transferTeammateAssignments } from './teammateArchive'
 import {
+  loadMailboxInbox,
+  markMailboxRead,
+  sendMailboxMessage,
+} from './mailbox'
+import {
   ROUTER_TEAMMATE_ID,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
@@ -61,6 +66,9 @@ import {
   type TeamGroup,
   type TeammateArchivePreview,
   type TeammateSummary,
+  type TeamMailboxSendResult,
+  type TeamMailboxMessagePage,
+  type MailboxAttachment,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -70,6 +78,8 @@ export interface CreateTeamServiceOptions {
   newTeammateId?: () => string
   /** 测试注入稳定分组 ID；缺省使用随机 UUID。 */
   newGroupId?: () => string
+  /** 测试注入稳定 Mailbox 消息 ID；缺省使用随机 UUID。 */
+  newMessageId?: () => string
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -122,6 +132,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const now = options.now ?? (() => new Date())
   const newTeammateId = options.newTeammateId ?? (() => randomUUID())
   const newGroupId = options.newGroupId ?? (() => randomUUID())
+  const newMessageId = options.newMessageId ?? (() => randomUUID())
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
 
@@ -552,6 +563,77 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     )
   }
 
+  /**
+   * 投递 Mailbox 消息（PA-10 #139）：队友之间直接投递，Router 收到抄送。
+   * 消息不携带任何 Mandate 或直接触发建单。接力超过上限的消息仍落库
+   * （审计可见），但返回 relayBlocked=true。
+   */
+  function sendMailbox(record: Record<string, unknown>): TeamMailboxSendResult {
+    const fromTeammateId = record.fromTeammateId
+    if (!isTeammateId(fromTeammateId)) throw teamError('invalidTeammateId')
+    const toTeammateId = record.toTeammateId
+    if (!isTeammateId(toTeammateId)) throw teamError('invalidTeammateId')
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    return withDatabase(() =>
+      sendMailboxMessage(db.connection, {
+        teamId,
+        fromTeammateId,
+        toTeammateId,
+        body: record.body as string,
+        attachments: record.attachments as MailboxAttachment[] | undefined,
+        expectsReply: record.expectsReply as boolean | undefined,
+        replyToMessageId: record.replyToMessageId as string | null | undefined,
+        newMessageId,
+        at: now().toISOString(),
+      }),
+    )
+  }
+
+  /**
+   * 分页读取队友收件箱（PA-10 #139）。
+   */
+  function loadMailbox(record: Record<string, unknown>): TeamMailboxMessagePage {
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    return withDatabase(() =>
+      loadMailboxInbox(db.connection, {
+        teamId,
+        teammateId,
+        beforeSeq: record.beforeSeq,
+        limit: record.limit,
+      }),
+    )
+  }
+
+  /**
+   * 标记消息已读（PA-10 #139）。
+   */
+  function markMailboxReadCommand(record: Record<string, unknown>): { marked: number } {
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const messageIds = record.messageIds
+    if (!Array.isArray(messageIds) || messageIds.length === 0) {
+      throw teamError('invalidCommand')
+    }
+    for (const id of messageIds) {
+      if (typeof id !== 'string' || id.trim().length === 0) {
+        throw teamError('invalidMailboxMessage')
+      }
+    }
+    const at = now().toISOString()
+    const marked = withDatabase(() =>
+      markMailboxRead(db.connection, {
+        teamId,
+        teammateId,
+        messageIds: messageIds as string[],
+        at,
+      }),
+    )
+    return { marked }
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -584,6 +666,12 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return appendDmMessages(record)
       case 'team.dm.loadMessages':
         return loadDmMessages(record)
+      case 'team.mailbox.send':
+        return sendMailbox(record)
+      case 'team.mailbox.load':
+        return loadMailbox(record)
+      case 'team.mailbox.markRead':
+        return markMailboxReadCommand(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }

@@ -75,6 +75,23 @@ export const TEAM_DM_MESSAGE_PAGE_MAX = 200
 /** 单次 append 命令的最大消息数：请求大小校验（PA-09）。 */
 export const TEAM_DM_MESSAGE_MAX_BATCH = 200
 
+// ── Mailbox 常量（PA-10 #139） ───────────────────────────────────────────
+
+/** Mailbox 消息 id 的最大长度。 */
+export const TEAM_MAILBOX_MESSAGE_ID_MAX_LENGTH = 128
+/** Mailbox 消息正文的最大长度。 */
+export const TEAM_MAILBOX_BODY_MAX_LENGTH = 100_000
+/** Mailbox 单条消息附件数上限。 */
+export const TEAM_MAILBOX_ATTACHMENT_MAX_ITEMS = 10
+/** Mailbox 附件引用字符串的最大长度。 */
+export const TEAM_MAILBOX_ATTACHMENT_MAX_LENGTH = 1024
+/** 队友 @ 接力的轮次上限：超过后接力停止并通知 Router。 */
+export const TEAM_MAILBOX_RELAY_LIMIT = 6
+/** Mailbox 分页的默认页大小。 */
+export const TEAM_MAILBOX_PAGE_SIZE = 50
+/** Mailbox 分页的单页上限。 */
+export const TEAM_MAILBOX_PAGE_MAX = 200
+
 /** 团队行投影（PA-04 起由持久实体填充）。 */
 export interface TeamSummary {
   id: string
@@ -330,6 +347,76 @@ export interface TeamDmLoadMessagesCommand {
   limit?: number
 }
 
+// ── Mailbox 命令（PA-10 #139） ────────────────────────────────────────────
+
+/** Mailbox 消息附件：文件引用字符串（路径或 URI），不携带二进制。 */
+export interface MailboxAttachment {
+  type: string
+  ref: string
+}
+
+/** Mailbox 消息投影。 */
+export interface MailboxMessageSummary {
+  id: string
+  teamId: string
+  fromTeammateId: string
+  toTeammateId: string
+  body: string
+  attachments: MailboxAttachment[]
+  expectsReply: boolean
+  replyToMessageId: string | null
+  copiedToRouter: boolean
+  relayDepth: number
+  readAt: string | null
+  createdAt: string
+}
+
+/** 投递 Mailbox 消息（PA-10）：队友之间直接投递，Router 收到抄送。 */
+export interface TeamMailboxSendCommand {
+  type: 'team.mailbox.send'
+  teamId?: string
+  fromTeammateId: string
+  toTeammateId: string
+  body: string
+  attachments?: MailboxAttachment[]
+  /** true（缺省）= 请求回复；false = 仅更新。 */
+  expectsReply?: boolean
+  /** 回复的消息 id；首条消息为 null。 */
+  replyToMessageId?: string | null
+}
+
+/** 投递结果。 */
+export interface TeamMailboxSendResult {
+  message: MailboxMessageSummary
+  /** 如果接力因轮次上限被阻断，给出原因。 */  
+  relayBlocked: boolean
+}
+
+/** 分页读取队友收件箱（PA-10）：按 createdAt 降序分页。 */
+export interface TeamMailboxLoadCommand {
+  type: 'team.mailbox.load'
+  teamId?: string
+  teammateId: string
+  /** 缺省取最新一页；beforeSeq 为上一页的 oldestSeq。 */
+  beforeSeq?: number
+  limit?: number
+}
+
+/** Mailbox 消息页。 */
+export interface TeamMailboxMessagePage {
+  messages: MailboxMessageSummary[]
+  hasMore: boolean
+  oldestSeq: number | null
+}
+
+/** 标记消息已读（PA-10）。 */
+export interface TeamMailboxMarkReadCommand {
+  type: 'team.mailbox.markRead'
+  teamId?: string
+  teammateId: string
+  messageIds: string[]
+}
+
 /** 消息页：messages 按 seq 升序（旧→新）；oldestSeq 是下一页锚点。 */
 export interface TeamDmMessagePage {
   messages: Message[]
@@ -352,6 +439,9 @@ export type TeamCommand =
   | TeamLayoutMoveMemberCommand
   | TeamDmAppendMessagesCommand
   | TeamDmLoadMessagesCommand
+  | TeamMailboxSendCommand
+  | TeamMailboxLoadCommand
+  | TeamMailboxMarkReadCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -361,6 +451,9 @@ export type TeamCommandValue =
   | TeamSidebarLayout
   | TeamDmAppendResult
   | TeamDmMessagePage
+  | TeamMailboxSendResult
+  | TeamMailboxMessagePage
+  | { marked: number }
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

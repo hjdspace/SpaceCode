@@ -65,6 +65,7 @@ export type TeamTable =
   | 'attentions'
   | 'conversations'
   | 'messages'
+  | 'mailbox_messages'
 
 export interface TeamDatabaseHealth {
   ok: boolean
