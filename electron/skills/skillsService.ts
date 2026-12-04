@@ -4,8 +4,13 @@
 
 import { ipcMain, app } from 'electron'
 import { join, dirname, basename, resolve } from 'path'
-import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync, unlinkSync, cpSync, rmSync, type Dirent } from 'fs'
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync, unlinkSync, cpSync, rmSync, mkdtempSync, type Dirent } from 'fs'
+import { tmpdir } from 'os'
+import { execFile as execFileCallback } from 'child_process'
+import { promisify } from 'util'
 import { net } from 'electron'
+
+const execFile = promisify(execFileCallback)
 
 import { parseYamlFrontMatter } from '../infra/frontMatter'
 
@@ -56,7 +61,13 @@ export function selectMarketplaceSkillPath(paths: string[], skillId: string): st
     const fileName = value.split('/').pop()?.toLowerCase()
     return fileName === `${normalizedId}.md`
   })
-  return exactMarkdown ?? null
+  if (exactMarkdown) return exactMarkdown
+
+  // Whole-repo skills ship SKILL.md at the repository root. Trust it only when
+  // it is the only SKILL.md in the tree, so multi-skill repositories never
+  // resolve an unknown id to their root file.
+  const rootSkillMd = skillDirectories.find((value) => !value.includes('/'))
+  return rootSkillMd && skillDirectories.length === 1 ? rootSkillMd : null
 }
 
 /**
@@ -748,6 +759,38 @@ async function resolveMarketplaceSkillUrl(source: string, skillId: string): Prom
 }
 
 /**
+ * Parse a raw.githubusercontent URL that points at the repository-root SKILL.md.
+ * A root SKILL.md means the whole repository is one skill, so installing only
+ * that single file would miss the sibling scripts it depends on.
+ */
+function parseRootSkillResolution(url: string): { source: string; branch: string } | null {
+  const match = /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/([^/]+)\/SKILL\.md$/.exec(url)
+  return match ? { source: match[1], branch: match[2] } : null
+}
+
+async function installRepositoryArchive(
+  repo: { source: string; branch: string },
+  targetDir: string,
+  logs: string[],
+): Promise<void> {
+  const archiveUrl = `https://codeload.github.com/${repo.source}/tar.gz/refs/heads/${repo.branch}`
+  logs.push(`Downloading repository archive: ${archiveUrl}`)
+  const response = await net.fetch(archiveUrl, { method: 'GET', headers: { 'User-Agent': 'SpaceCode' } })
+  if (!response.ok) {
+    throw new Error(`Failed to download repository archive: HTTP ${response.status}`)
+  }
+  const tempDir = mkdtempSync(join(tmpdir(), 'spacecode-skill-'))
+  const archivePath = join(tempDir, 'repository.tar.gz')
+  try {
+    writeFileSync(archivePath, Buffer.from(await response.arrayBuffer()))
+    logs.push(`Extracting repository archive to: ${targetDir}`)
+    await execFile('tar', ['-xzf', archivePath, '-C', targetDir, '--strip-components=1'])
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+}
+
+/**
  * Check if a skill is installed
  */
 function isSkillInstalled(skillName: string, globalSkills: Skill[]): boolean {
@@ -947,8 +990,32 @@ export function registerSkillsIPCHandlers(): void {
         logs.push(`Resolving skill file from GitHub: ${source}`)
         
         logs.push('Searching for skill file in the repository...')
-        let content: string | null = null
         const foundUrl = await resolveMarketplaceSkillUrl(source, skillId)
+        const rootSkillRepo = foundUrl ? parseRootSkillResolution(foundUrl) : null
+        if (rootSkillRepo) {
+          logs.push(`✓ Found root SKILL.md at: ${foundUrl}`)
+          const skillsDir = global ? getGlobalSkillsDirs()[1] : getProjectSkillsDirs(cwd || process.cwd())[1]
+          const dirPath = join(skillsDir, skillId)
+          logs.push(`Target directory: ${dirPath}`)
+          if (!existsSync(dirPath)) {
+            logs.push(`Creating directory: ${dirPath}`)
+            mkdirSync(dirPath, { recursive: true })
+          } else {
+            logs.push(`Replacing existing directory: ${dirPath}`)
+            rmSync(dirPath, { recursive: true, force: true })
+            mkdirSync(dirPath, { recursive: true })
+          }
+          try {
+            await installRepositoryArchive(rootSkillRepo, dirPath, logs)
+          } catch (err) {
+            rmSync(dirPath, { recursive: true, force: true })
+            throw err
+          }
+          logs.push(`✓ Successfully installed ${skillId} to ${dirPath}`)
+          return { success: true, skillName: skillId, installPath: dirPath, logs }
+        }
+
+        let content: string | null = null
         if (foundUrl) {
           const response = await net.fetch(foundUrl, {
             method: 'GET',
@@ -959,7 +1026,7 @@ export function registerSkillsIPCHandlers(): void {
             logs.push(`✓ Found skill file at: ${foundUrl}`)
           }
         }
-        
+
         if (!content) {
           throw new Error(`Could not find skill file for ${skillId} in ${source}`)
         }

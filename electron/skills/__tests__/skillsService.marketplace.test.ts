@@ -10,7 +10,9 @@
  *  - install resolution walks 12 direct candidate URLs (main/master x plugin-dev
  *    paths) BEFORE the GitHub tree API fallback; selectMarketplaceSkillPath is
  *    the final arbiter and must prefer `<skillId>/SKILL.md` directories over
- *    bare `<id>.md` files, normalising backslashes first.
+ *    bare `<id>.md` files, normalising backslashes first. A root-level SKILL.md
+ *    is accepted only as a last resort and only when it is the only SKILL.md in
+ *    the tree (whole-repo skills), and such repos install via tarball archive.
  *  - install writes only after content is found; a failed install leaves no
  *    half-created target directory behind, and every step appends to `logs`.
  *
@@ -29,6 +31,12 @@ const electronMock = vi.hoisted(() => ({
   getPath: vi.fn((_name: string) => ''),
   getAppPath: vi.fn(() => ''),
 }))
+
+const childProcessMock = vi.hoisted(() => ({
+  execFile: vi.fn((_file: string, _args: string[], cb: (err: Error | null) => void) => cb(null)),
+}))
+
+vi.mock('child_process', () => ({ execFile: childProcessMock.execFile }))
 
 vi.mock('electron', () => ({
   app: {
@@ -54,6 +62,7 @@ interface FakeResponse {
   statusText: string
   body: string
   json?: unknown
+  bytes?: Uint8Array
 }
 
 function okText(body: string): FakeResponse {
@@ -61,6 +70,9 @@ function okText(body: string): FakeResponse {
 }
 function okJson(data: unknown): FakeResponse {
   return { ok: true, status: 200, statusText: 'OK', body: JSON.stringify(data), json: data }
+}
+function okBytes(data: Uint8Array): FakeResponse {
+  return { ok: true, status: 200, statusText: 'OK', body: '', bytes: data }
 }
 function notFound(): FakeResponse {
   return { ok: false, status: 404, statusText: 'Not Found', body: '' }
@@ -88,11 +100,15 @@ function route(routes: Array<{ matches: (url: string) => boolean; respond: () =>
     const hit = routes.find((r) => r.matches(url))
     if (!hit) return notFound()
     const res = hit.respond()
+    const arrayBuffer = res.bytes
+      ? res.bytes.slice().buffer
+      : new TextEncoder().encode(res.body).buffer
     return {
       ok: res.ok,
       status: res.status,
       statusText: res.statusText,
       text: async () => res.body,
+      arrayBuffer: async () => arrayBuffer as ArrayBuffer,
       json: async () => {
         if (res.json === undefined) throw new SyntaxError('Unexpected token, not JSON')
         return res.json
@@ -118,6 +134,10 @@ beforeEach(async () => {
   electronMock.handlers.clear()
   electronMock.fetchCalls = []
   electronMock.netFetch.mockReset()
+  childProcessMock.execFile.mockClear()
+  childProcessMock.execFile.mockImplementation(
+    (_file: string, _args: string[], cb: (err: Error | null) => void) => cb(null),
+  )
   await loadSkills()
 })
 
@@ -151,12 +171,15 @@ describe('selectMarketplaceSkillPath — candidate selection', () => {
     )
   })
 
-  it('matches a single-segment SKILL.md only through the filename rule, never the directory rule', async () => {
+  it('matches a single-segment SKILL.md through the filename rule or the whole-repo root rule', async () => {
     const mod = await loadSkills()
     // directory rule needs >= 2 segments, so 'SKILL.md' alone cannot match id 'skill' that way;
     // the lowercase filename rule ('skill.md') does match.
     expect(mod.selectMarketplaceSkillPath(['SKILL.md'], 'skill')).toBe('SKILL.md')
-    expect(mod.selectMarketplaceSkillPath(['SKILL.md'], 'nova')).toBeNull()
+    // id 'nova' matches no rule directly, but a lone root SKILL.md is a whole-repo skill
+    expect(mod.selectMarketplaceSkillPath(['SKILL.md'], 'nova')).toBe('SKILL.md')
+    // multiple SKILL.md files mean a multi-skill repo — the root file must not win
+    expect(mod.selectMarketplaceSkillPath(['SKILL.md', 'plugins/other/SKILL.md'], 'nova')).toBeNull()
   })
 
   it('returns null for a blank id even when paths contain matches', async () => {
@@ -338,6 +361,67 @@ describe('skills:installMarketplaceSkill — resolution and writing', () => {
     expect(result.success).toBe(true)
     expect(result.installPath).toBe(join(cwd, '.claude', 'skills', 'nova'))
     expect(readFileSync(join(cwd, '.claude', 'skills', 'nova', 'SKILL.md'), 'utf-8')).toBe('# nova project')
+  })
+
+  it('installs the whole repository via tarball when the tree only has a root SKILL.md', async () => {
+    const targetDir = join(home, '.claude', 'skills', 'grill')
+    route([
+      {
+        matches: (u) => u === 'https://api.github.com/repos/o/r',
+        respond: () => okJson({ default_branch: 'main' }),
+      },
+      {
+        matches: (u) => u === 'https://api.github.com/repos/o/r/git/trees/main?recursive=1',
+        respond: () =>
+          okJson({
+            tree: [
+              { path: 'SKILL.md', type: 'blob' },
+              { path: 'server.mjs', type: 'blob' },
+              { path: 'README.md', type: 'blob' },
+            ],
+          }),
+      },
+      {
+        matches: (u) => u === 'https://codeload.github.com/o/r/tar.gz/refs/heads/main',
+        respond: () => okBytes(new Uint8Array([0x1f, 0x8b, 0x08, 0x00])),
+      },
+    ])
+
+    const result = await invoke<InstallResult>('skills:installMarketplaceSkill', 'o/r', 'grill', true)
+
+    expect(result.success).toBe(true)
+    expect(result.skillName).toBe('grill')
+    expect(result.installPath).toBe(targetDir)
+    expect(result.logs).toContain('✓ Found root SKILL.md at: https://raw.githubusercontent.com/o/r/main/SKILL.md')
+    expect(existsSync(targetDir)).toBe(true)
+    expect(childProcessMock.execFile).toHaveBeenCalledTimes(1)
+    const [file, args] = childProcessMock.execFile.mock.calls[0]
+    expect(file).toBe('tar')
+    expect(args).toEqual(['-xzf', expect.any(String), '-C', targetDir, '--strip-components=1'])
+  })
+
+  it('leaves no target directory behind when the repository archive download fails', async () => {
+    const targetDir = join(home, '.claude', 'skills', 'grill')
+    route([
+      {
+        matches: (u) => u === 'https://api.github.com/repos/o/r',
+        respond: () => okJson({ default_branch: 'main' }),
+      },
+      {
+        matches: (u) => u === 'https://api.github.com/repos/o/r/git/trees/main?recursive=1',
+        respond: () => okJson({ tree: [{ path: 'SKILL.md', type: 'blob' }] }),
+      },
+      {
+        matches: (u) => u.startsWith('https://codeload.github.com/'),
+        respond: () => ({ ok: false, status: 403, statusText: 'Forbidden', body: '' }),
+      },
+    ])
+
+    const result = await invoke<InstallResult>('skills:installMarketplaceSkill', 'o/r', 'grill', true)
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe('Failed to download repository archive: HTTP 403')
+    expect(existsSync(targetDir)).toBe(false)
   })
 
   it('reports failure without creating a target directory when no skill file exists', async () => {
