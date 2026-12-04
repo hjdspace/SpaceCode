@@ -557,6 +557,44 @@ describe('文件 tab', () => {
     expect((store.activeInfoTab?.data as any).content).toBe('v2')
     expect(store.currentLine).toBe(3)
   })
+
+  it('openFile：图片扩展名路由到 image tab，不走文本读取', async () => {
+    const store = useAppStore()
+    for (const p of ['/a/logo.svg', '/screenshots/diagram.png', 'D:\\img\\photo.JPG']) {
+      await store.openFile(p)
+      expect(store.activeInfoTab?.type).toBe('image')
+      expect(store.imagePreviewFile).toBe(p)
+    }
+    expect(probe.api.readFile).not.toHaveBeenCalled()
+  })
+})
+
+describe('图片预览 tab', () => {
+  it('openImageFile：按路径去重，重复打开只激活不重复 push', () => {
+    const store = useAppStore()
+    store.openImageFile('/a/logo.svg')
+    store.openImageFile('/a/logo.svg')
+    expect(store.infoPanelTabs).toHaveLength(1)
+    const tab = store.activeInfoTab!
+    expect(tab.id).toBe('image::/a/logo.svg')
+    expect(tab.type).toBe('image')
+    expect(tab.title).toBe('logo.svg')
+    expect(tab.data).toEqual({ filePath: '/a/logo.svg' })
+    expect(store.imagePreviewFile).toBe('/a/logo.svg')
+  })
+
+  it('openImageFile：不同图片各开一个 tab，标题取文件名', () => {
+    const store = useAppStore()
+    store.openImageFile('/a/logo.svg')
+    store.openImageFile('D:\\out\\result.png')
+    expect(store.infoPanelTabs.map((t) => t.id)).toEqual([
+      'image::/a/logo.svg',
+      'image::D:\\out\\result.png',
+    ])
+    expect(store.infoPanelTabs[1].title).toBe('result.png')
+    expect(store.activeInfoTabId).toBe('image::D:\\out\\result.png')
+    expect(store.imagePreviewFile).toBe('D:\\out\\result.png')
+  })
 })
 
 describe('路径解析', () => {

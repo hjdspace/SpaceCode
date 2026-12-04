@@ -1,14 +1,14 @@
 import { defineStore } from 'pinia'
 import { ref, computed, markRaw, watch } from 'vue'
 import type { LucideIcon } from 'lucide-vue-next'
-import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat } from 'lucide-vue-next'
+import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat, Image as ImageIcon } from 'lucide-vue-next'
 import { useChatSessionStore } from './chatSession'
 import { useSuperAgentStore } from './superAgent'
 import { useTerminalStore, type CreateTerminalOptions } from './terminal'
 import { useSplitLayoutStore } from './splitLayout'
 import { api } from '@/services/electronAPI'
 import { i18n } from '@/i18n'
-import { resolveOfficePreviewMode } from '@/utils/artifactFormat'
+import { resolveOfficePreviewMode, isImagePreviewPath } from '@/utils/artifactFormat'
 
 export interface FileInfo {
   path: string
@@ -75,7 +75,7 @@ export interface InputInjectPayload {
   targetSessionId?: string
 }
 
-export type InfoPanelTabType = 'file' | 'markdown' | 'diff' | 'tool-diff' | 'webview' | 'terminal' | 'artifacts' | 'office-preview' | 'design-preview' | 'subagent' | 'side-task' | 'worker'
+export type InfoPanelTabType = 'file' | 'markdown' | 'diff' | 'tool-diff' | 'webview' | 'terminal' | 'artifacts' | 'office-preview' | 'image' | 'design-preview' | 'subagent' | 'side-task' | 'worker'
 
 /** 侧边任务：与主会话并行的一次性辅助对话，关闭标签即销毁其临时会话 */
 export interface SideTask {
@@ -89,12 +89,17 @@ export interface OfficePreviewTabData {
   mode: 'html' | 'screenshots' | 'watch'
 }
 
+/** image 标签的数据（openImageFile 写入，面板按 tab.type='image' 读取） */
+export interface ImageTabData {
+  filePath: string
+}
+
 export interface InfoPanelTab {
   id: string
   type: InfoPanelTabType
   title: string
   icon: LucideIcon | null
-  data: FileInfo | ToolDiffData | WebviewTabData | ScmDiffTabData | WorkerTabData | OfficePreviewTabData | null
+  data: FileInfo | ToolDiffData | WebviewTabData | ScmDiffTabData | WorkerTabData | OfficePreviewTabData | ImageTabData | null
   closeable: boolean
 }
 
@@ -227,6 +232,9 @@ export const useAppStore = defineStore('app', () => {
   // ── Office 文件预览状态 ──
   const officePreviewFile = ref<string>('')
   const officePreviewMode = ref<'html' | 'screenshots' | 'watch'>('html')
+
+  // ── 图片预览状态（image tab）──
+  const imagePreviewFile = ref<string>('')
 
   const activeInfoTab = computed<InfoPanelTab | null>(() => {
     if (!activeInfoTabId.value) return null
@@ -751,6 +759,12 @@ export const useAppStore = defineStore('app', () => {
 
     const resolvedPath = resolveFilePath(filePath)
 
+    // 图片走专用 image tab 预览：二进制图读文本只会得到乱码，svg 也应默认看渲染效果
+    if (isImagePreviewPath(resolvedPath)) {
+      openImageFile(resolvedPath)
+      return
+    }
+
     try {
       let content = await api.readFile(resolvedPath)
       if (content === null && resolvedPath !== filePath) {
@@ -1167,6 +1181,24 @@ export const useAppStore = defineStore('app', () => {
     closeInfoTab('office-preview')
   }
 
+  /**
+   * 在右侧面板打开图片预览（png/jpg/svg 等，见 artifactFormat.isImagePreviewPath）。
+   * 图片本体由 ImageViewer 经 preview server 的 URL 渲染——二进制图走文本 openFile
+   * 只会显示乱码，所以入口统一路由到这里。
+   */
+  function openImageFile(filePath: string) {
+    imagePreviewFile.value = filePath
+    const fileName = filePath.replace(/\\/g, '/').split('/').pop() || filePath
+    openInfoTab({
+      id: `image::${filePath}`,
+      type: 'image',
+      title: fileName,
+      icon: markRaw(ImageIcon),
+      data: { filePath },
+      closeable: true,
+    })
+  }
+
   function setWebviewLoading(loading: boolean) {
     isLoading.value = loading
   }
@@ -1376,6 +1408,8 @@ export const useAppStore = defineStore('app', () => {
     officePreviewMode,
     openOfficePreview,
     closeOfficePreview,
+    imagePreviewFile,
+    openImageFile,
     terminalDockVisible,
     terminalDockMounted,
     terminalDockHeight,

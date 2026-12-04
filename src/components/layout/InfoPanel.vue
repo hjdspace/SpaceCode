@@ -23,6 +23,11 @@
 
       <ArtifactsPanel v-else-if="mode === 'artifacts'" />
 
+      <ImageViewer
+        v-else-if="mode === 'image'"
+        :file-path="appStore.imagePreviewFile"
+      />
+
       <SideTaskPanel v-else-if="mode === 'side-task'" />
 
       <WorkerLivePanel v-else-if="mode === 'worker'" />
@@ -183,6 +188,7 @@ import TerminalPanel from '../terminal/TerminalPanel.vue'
 import DiffViewer from '../common/DiffViewer.vue'
 import CodeViewer from '../common/CodeViewer.vue'
 import MarkdownViewer from '../common/MarkdownViewer.vue'
+import ImageViewer from '../common/ImageViewer.vue'
 import ToolDiffViewer from '../common/ToolDiffViewer.vue'
 import SubagentPanel from './SubagentPanel.vue'
 import SideTaskPanel from './SideTaskPanel.vue'

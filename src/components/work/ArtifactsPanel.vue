@@ -51,7 +51,7 @@ import { useChatSessionStore } from '@/stores/chatSession'
 import { useAppStore } from '@/stores/app'
 import { useDialog } from '@/composables/useDialog'
 import { api, type ArtifactEntry } from '@/services/electronAPI'
-import { iconFor, formatSize, isHtmlPreviewPath, isOfficePreviewPath } from '@/utils/artifactFormat'
+import { iconFor, formatSize, isHtmlPreviewPath, isImagePreviewPath, isOfficePreviewPath } from '@/utils/artifactFormat'
 import { needsWorkspaceRootScan } from '@/utils/artifactScope'
 
 const { t } = useI18n()
@@ -64,7 +64,7 @@ const loading = ref(false)
 let unsubscribe: (() => void) | null = null
 
 function isPreviewable(path: string): boolean {
-  return isHtmlPreviewPath(path) || isOfficePreviewPath(path)
+  return isHtmlPreviewPath(path) || isOfficePreviewPath(path) || isImagePreviewPath(path)
 }
 
 const workingDir = computed(() => sessionStore.workingDirectory || '')
@@ -108,12 +108,14 @@ async function refresh() {
   }
 }
 
-/** 行内预览：office/html 走应用内预览，其余交回系统默认程序 */
+/** 行内预览：office/html/图片 走应用内预览，其余交回系统默认程序 */
 function open(f: ArtifactEntry) {
   if (isOfficePreviewPath(f.path)) {
     appStore.openOfficePreview(f.path)
   } else if (isHtmlPreviewPath(f.path)) {
     appStore.openFileInWebview(f.path)
+  } else if (isImagePreviewPath(f.path)) {
+    appStore.openImageFile(f.path)
   } else {
     void openExternally(f)
   }

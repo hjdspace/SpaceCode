@@ -8,6 +8,7 @@ const probe = vi.hoisted(() => ({
   openFile: vi.fn(),
   openOfficePreview: vi.fn(),
   openFileInWebview: vi.fn(),
+  openImageFile: vi.fn(),
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => probe }))
 vi.mock('@/services/electronAPI', () => ({ api: { readFile: probe.readFile } }))
@@ -79,11 +80,12 @@ describe('TicketTimelineEntry reported artifacts', () => {
     wrapper.unmount()
   })
 
-  it('renders delivered images in the built-in viewer instead of the text editor', async () => {
+  it('renders delivered images in the built-in image viewer instead of the text editor', async () => {
     const wrapper = render(['D:/repo/shot.png'])
     await wrapper.get('[data-testid="super-agent-artifact"]').trigger('click')
     await flushPromises()
-    expect(probe.openFileInWebview).toHaveBeenCalledWith('D:/repo/shot.png')
+    expect(probe.openImageFile).toHaveBeenCalledWith('D:/repo/shot.png')
+    expect(probe.openFileInWebview).not.toHaveBeenCalled()
     expect(probe.readFile).not.toHaveBeenCalled()
     expect(probe.openFile).not.toHaveBeenCalled()
     wrapper.unmount()

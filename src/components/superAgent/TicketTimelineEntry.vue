@@ -103,8 +103,10 @@ async function openArtifact(path: string) {
   try {
     if (isOfficePreviewPath(path)) {
       appStore.openOfficePreview(path)
-    } else if (isHtmlPreviewPath(path) || isImagePreviewPath(path)) {
+    } else if (isHtmlPreviewPath(path)) {
       await appStore.openFileInWebview(path)
+    } else if (isImagePreviewPath(path)) {
+      appStore.openImageFile(path)
     } else if (isBinaryFilePath(path)) {
       // 文本预览器只会显示乱码：这类产物如实告知不支持，不假装打开成功
       artifactError.value = t('superAgent.artifacts.unsupported')

@@ -4,6 +4,7 @@ import design from './design'
 import work from './work'
 import artifacts from './artifacts'
 import officePreview from './officePreview'
+import imageViewer from './imageViewer'
 import customAssistant from './customAssistant'
 import workbench from './workbench'
 import settings from './settings'
@@ -85,6 +86,7 @@ export default {
   work,
   artifacts,
   officePreview,
+  imageViewer,
   customAssistant,
   workbench,
   settings,

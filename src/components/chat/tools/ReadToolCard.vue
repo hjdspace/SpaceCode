@@ -41,6 +41,7 @@ import { computed, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useI18n } from 'vue-i18n'
 import { api } from '@/services/electronAPI'
+import { isImagePreviewPath } from '@/utils/artifactFormat'
 import StreamingCodeBlock from './StreamingCodeBlock.vue'
 
 const props = defineProps<{ toolCall: ToolCall }>()
@@ -79,6 +80,12 @@ async function openInPanel() {
   const rawFp = (props.toolCall.input?.file_path || props.toolCall.input?.path) as string | undefined
   if (!rawFp) return
   const fp = appStore.resolveSessionPath(rawFp)
+
+  // 图片走 image tab 预览：二进制图读文本只会得到乱码
+  if (isImagePreviewPath(fp)) {
+    appStore.openImageFile(fp)
+    return
+  }
 
   const content = await api.readFile(fp)
   if (content === null) return

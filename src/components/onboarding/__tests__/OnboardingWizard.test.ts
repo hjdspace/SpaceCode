@@ -9,7 +9,7 @@ import { useOnboardingStore } from '@/stores/onboarding'
 import { useSettingsStore } from '@/stores/settings'
 import { useAppStore } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
-import { i18n } from '@/i18n'
+import { i18n, loadLocale } from '@/i18n'
 import { api } from '@/services/electronAPI'
 import { isH5Mode } from '@/services/h5ApiClient'
 
@@ -40,6 +40,10 @@ async function mountWizard() {
   // 组件挂全局 i18n 实例：语言切换由 settings store 的 watcher 同步到它，
   // 用测试自己造的新实例会绕过这条真实路径。
   i18n.global.locale.value = 'zh-CN'
+  // 预载 en-US：applyLocale 首次切换要冷 import 整个 en-US 语言包（约 1s），
+  // 与 vi.waitFor 默认 1s 超时赛跑会让语言用例随机超时。这里提前暖好，
+  // 用例考的是切换链路，不是懒加载的 transform 耗时。
+  await loadLocale('en-US')
   const pinia: Pinia = createPinia()
   setActivePinia(pinia)
   // 已完成首启动标记：这些用例考的是卡片内部行为，不是自动弹出。

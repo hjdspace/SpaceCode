@@ -4,7 +4,7 @@ import { api } from '@/services/electronAPI'
 import { errorHandler } from '@/services/errorHandler'
 import { useChatSessionStore } from '../chatSession'
 import { useAppStore } from '../app'
-import { isHtmlPreviewPath, isOfficePreviewPath } from '@/utils/artifactFormat'
+import { isHtmlPreviewPath, isImagePreviewPath, isOfficePreviewPath } from '@/utils/artifactFormat'
 import { useSettingsStore } from '../settings'
 import { useContextUsageStore } from '../contextUsage'
 import { useFileWriteLedgerStore } from '../fileWriteLedger'
@@ -430,6 +430,7 @@ export function useTurnStore(injectedApi?: unknown) {
         const appStore = useAppStore()
         if (isOfficePreviewPath(filePath)) appStore.openOfficePreview(filePath)
         else if (isHtmlPreviewPath(filePath)) appStore.openFileInWebview(filePath)
+        else if (isImagePreviewPath(filePath)) appStore.openImageFile(filePath)
       },
       isSoundOnTaskComplete: () => !!settingsStore.appearance?.soundOnTaskComplete,
       // 旧存档 appearance 无此键 → 视为默认开启（与 UI 默认值一致），仅显式 false 才关闭
