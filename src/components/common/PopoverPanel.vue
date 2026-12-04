@@ -86,8 +86,9 @@ function place() {
   if (!anchor || !panel) return
 
   const a = anchor.getBoundingClientRect()
-  // 确保面板宽度至少和触发器一样宽
-  if (props.minWidth > 0 && panel.offsetWidth < props.minWidth) {
+  // props.width 优先：已由 panelStyle 写入固定宽度，这里不再用 minWidth 覆盖它。
+  // 仅在未指定固定宽度时，才用 minWidth 兜底拉开面板。
+  if (props.width <= 0 && props.minWidth > 0 && panel.offsetWidth < props.minWidth) {
     panel.style.width = `${props.minWidth}px`
   }
   const h = panel.offsetHeight
