@@ -1,14 +1,21 @@
 /**
- * Sidebar Super Agent 入口契约（T01 #71）：
- *  - New Chat 下方的入口点击后打开中置单例 tab；
- *  - Attention 徽章位在有待处理项时显示计数，无待处理时不渲染。
+ * Sidebar Super Agent 入口移除验证（PA-15 #144）：
+ *
+ * Router 入口已从 feature-nav 移除，改为侧边栏团队分区固定第一位的
+ * RouterSidebarRow（详见 RouterSidebarRow.test.ts）。旧的单例中心 tab
+ * 入口（data-testid="super-agent-entry"）不再渲染。
+ *
+ * 本测试验证：
+ *  - Sidebar 不再渲染 super-agent feature-nav 入口；
+ *  - 旧的 attention 徽标（data-testid="super-agent-attention-badge"）不在 Sidebar 中。
+ *
+ * Router 行的交互测试由 RouterSidebarRow.test.ts 覆盖。
  */
 import { shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Sidebar from '../Sidebar.vue'
 import { useAppStore } from '@/stores/app'
-import { useSuperAgentStore } from '@/stores/superAgent'
 
 vi.mock('vue-i18n', () => ({
   createI18n: () => ({
@@ -35,7 +42,6 @@ vi.mock('@/services/electronAPI', () => ({
     getEnv: vi.fn().mockResolvedValue(''),
     notifyEngineSourceChanged: vi.fn().mockResolvedValue(undefined),
     terminal: { onExit: vi.fn() },
-    // Sidebar 挂载即加载待办（徽章与到点提醒在面板未打开时也要是活的）
     todo: {
       list: vi.fn().mockResolvedValue([]),
       listGroups: vi.fn().mockResolvedValue([]),
@@ -63,7 +69,7 @@ function mountSidebar(pinia: Pinia) {
   })
 }
 
-describe('Sidebar Super Agent entry', () => {
+describe('Sidebar Super Agent entry removed (PA-15)', () => {
   let pinia: Pinia
 
   beforeEach(() => {
@@ -77,37 +83,23 @@ describe('Sidebar Super Agent entry', () => {
     })
   })
 
-  it('opens the singleton center tab when clicked', async () => {
-    const appStore = useAppStore()
+  it('does not render the old super-agent feature-nav entry', () => {
     const wrapper = mountSidebar(pinia)
-
-    await wrapper.find('[data-testid="super-agent-entry"]').trigger('click')
-
-    expect(appStore.activeCenterTab).toBe('super-agent')
-    expect(appStore.centerTabs.filter(tab => tab.id === 'super-agent')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="super-agent-entry"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('renders the attention count only when there are pending items', () => {
-    const superAgentStore = useSuperAgentStore()
+  it('does not render the old super-agent attention badge in the feature-nav', () => {
     const wrapper = mountSidebar(pinia)
     expect(wrapper.find('[data-testid="super-agent-attention-badge"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 
-    // T10 #80：入口徽章 = Attention + review 超时提醒（都按工单去重后合并；
-    // review 工单不可能同时挂 open Attention，两组集合天然不相交）
-    superAgentStore.snapshot = {
-      repoRoot: 'D:/repo',
-      seq: 1,
-      asOf: Date.now(),
-      staleAfterMs: 5000,
-      router: null,
-      attention: { unanswered: 3 },
-      review: { reminded: 2 },
-    }
+  it('openRouterTab creates a teammate-router center tab', async () => {
+    const appStore = useAppStore()
+    appStore.openRouterTab()
 
-    return wrapper.vm.$nextTick().then(() => {
-      expect(wrapper.find('[data-testid="super-agent-attention-badge"]').text()).toBe('5')
-      wrapper.unmount()
-    })
+    expect(appStore.activeCenterTab).toBe('teammate-router')
+    expect(appStore.centerTabs.filter(tab => tab.id === 'teammate-router')).toHaveLength(1)
   })
 })

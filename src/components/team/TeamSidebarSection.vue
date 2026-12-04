@@ -25,6 +25,8 @@
       @dragleave="rootDropHover = false"
       @drop.prevent="onRootDrop"
     >
+      <!-- PA-15 #144: Router 固定第一位，先于分组与普通队友 -->
+      <RouterSidebarRow />
       <TeamGroupNameEditor
         v-if="mode === 'create'"
         :placeholder="t('team.groupNamePlaceholder')"
@@ -58,6 +60,7 @@ import type { TeammateSummary } from '@/shared/channels/team'
 import TeamGroupNameEditor from './TeamGroupNameEditor.vue'
 import TeamGroupNode from './TeamGroupNode.vue'
 import TeammateSidebarRow from './TeammateSidebarRow.vue'
+import RouterSidebarRow from './RouterSidebarRow.vue'
 
 const { t } = useI18n()
 const teamStore = useTeamStore()

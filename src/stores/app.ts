@@ -925,6 +925,41 @@ export const useAppStore = defineStore('app', () => {
     activeCenterTab.value = tabId
   }
 
+  /**
+   * 打开 Router DM 中置 tab（PA-15 #144）。
+   *
+   * Router 是固定第一位的队友，点击侧边栏 Router 行即打开此 tab。
+   * tab id 为 teammate-router（复用 teammate- 前缀路由），
+   * ChatPanel 据此渲染 RouterDmView（SuperAgentView 的全部内容迁入此视图）。
+   * 重复点击只激活，不再入列。旧 openSuperAgentTab 保留为别名以兼容
+   * 仍引用它的入口（如通知点击）。
+   */
+  function openRouterTab() {
+    // 关闭所有可能阻塞中央面板的全屏视图
+    showSettings.value = false
+    showSkillsManager.value = false
+    showOldSkills.value = false
+    showAgentManager.value = false
+    showMCPManager.value = false
+    showCronManager.value = false
+    showTodoManager.value = false
+    showTraceViewer.value = false
+
+    const existing = centerTabs.value.find(t => t.id === 'teammate-router')
+    if (existing) {
+      activeCenterTab.value = existing.id
+      return
+    }
+
+    centerTabs.value.push({
+      id: 'teammate-router',
+      label: i18n.global.t('team.routerName'),
+      icon: markRaw(Bot),
+      closable: true
+    })
+    activeCenterTab.value = 'teammate-router'
+  }
+
   /** Super Agent 中置 tab 固定为单例：重复点击只激活，不再入列。 */
   function openSuperAgentTab() {
     // 关闭所有可能阻塞中央面板的全屏视图
@@ -1387,6 +1422,7 @@ export const useAppStore = defineStore('app', () => {
     openOrchestrationTab,
     openFactoryTab,
     openSuperAgentTab,
+    openRouterTab,
     openTeammateTab,
     closeCenterTab,
     setProjectRoot,

@@ -160,25 +160,8 @@
           </div>
 
           <!-- Feature Navigation (CodePilot-style) -->
+          <!-- PA-15 #144: Super Agent 入口已移除，Router 由侧边栏团队分区第一位行接管 -->
           <div class="feature-nav">
-            <button
-              class="feature-nav-item"
-              :class="{ active: appStore.activeCenterTab === 'super-agent' }"
-              data-testid="super-agent-entry"
-              @click="handleSuperAgentClick"
-              :title="t('superAgent.entry')"
-              :aria-label="t('superAgent.entry')"
-            >
-              <Bot :size="13" />
-              <span>{{ t('superAgent.entry') }}</span>
-              <!-- 入口徽章：Attention + review 超时提醒按工单去重合并（两组集合天然不相交） -->
-              <span
-                v-if="superAgentEntryBadgeCount > 0"
-                class="feature-nav-badge"
-                data-testid="super-agent-attention-badge"
-                :title="t('superAgent.attentionBadge', { count: superAgentEntryBadgeCount })"
-              >{{ superAgentEntryBadgeCount }}</span>
-            </button>
             <button
               v-if="settingsStore.showSkillsManagerEntry"
               class="feature-nav-item"
@@ -392,7 +375,6 @@ import { useAppStore, type AppMode } from '@/stores/app'
 import { useSettingsStore } from '@/stores/settings'
 import { useScmStore } from '@/stores/scm'
 import { useSplitLayoutStore } from '@/stores/splitLayout'
-import { useSuperAgentStore } from '@/stores/superAgent'
 import { useTodoStore } from '@/stores/todo'
 import {
   Plus,
@@ -415,7 +397,6 @@ import {
   LayoutGrid,
   Workflow,
   Factory as FactoryIcon,
-  Bot,
   Wrench,
   X
 } from 'lucide-vue-next'
@@ -449,14 +430,6 @@ const sessionStore = useChatSessionStore()
 const appStore = useAppStore()
 const settingsStore = useSettingsStore()
 const scmStore = useScmStore()
-const superAgentStore = useSuperAgentStore()
-/**
- * 入口徽章计数（T08 #78 + T10 #80）：Attention 与 review 超时提醒都按工单
- * 去重后合并 —— review 阶段的工单不可能同时挂 open Attention，不会重复计数。
- */
-const superAgentEntryBadgeCount = computed(
-  () => superAgentStore.attentionCount + superAgentStore.reviewRemindedCount,
-)
 const todoStore = useTodoStore()
 /** 到期徽章：今天到期的条数（含逾期），逾期时转成告警色。 */
 const todoBadgeCount = computed(() => todoStore.counts.today)
@@ -609,10 +582,6 @@ function handleOrchestrationClick() {
 
 function handleFactoryClick() {
   appStore.openFactoryTab()
-}
-
-function handleSuperAgentClick() {
-  appStore.openSuperAgentTab()
 }
 
 function handleNewTerminal() {

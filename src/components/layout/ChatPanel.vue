@@ -21,8 +21,10 @@
     </div>
 
     <!-- Teammate DM（PA-08 #137）：按需 spawn、空闲挂起、切换挂起 -->
+    <!-- PA-15 #144: teammate-router 路由到 RouterDmView（SuperAgentView 的全部内容） -->
     <div v-if="teammateDmMounted" v-show="isTeammateTab" class="teammate-dm-wrapper">
-      <TeammateDmView v-if="activeTeammateId" :teammate-id="activeTeammateId" />
+      <RouterDmView v-if="activeTeammateId === 'router'" />
+      <TeammateDmView v-else-if="activeTeammateId && activeTeammateId !== 'router'" :teammate-id="activeTeammateId" />
     </div>
 
     <!-- Chat Content -->
@@ -310,6 +312,7 @@ const OrchestrationCanvas = defineAsyncComponent(() => import('../orchestration/
 const FactoryView = defineAsyncComponent(() => import('../factory/FactoryView.vue'))
 const SuperAgentView = defineAsyncComponent(() => import('../superAgent/SuperAgentView.vue'))
 const TeammateDmView = defineAsyncComponent(() => import('../team/TeammateDmView.vue'))
+const RouterDmView = defineAsyncComponent(() => import('../team/RouterDmView.vue'))
 const RewindDialog = defineAsyncComponent(() => import('../chat/RewindDialog.vue'))
 const CodeRewindConfirmDialog = defineAsyncComponent(() => import('../chat/CodeRewindConfirmDialog.vue'))
 const MessageSelector = defineAsyncComponent(() => import('../chat/MessageSelector.vue'))
