@@ -752,6 +752,35 @@ describe('insertPastedTextWithMarkers / buildChipElementFromMarker', () => {
     expect((chip.querySelector('img.chip-thumb') as HTMLImageElement).src).toBe('blob:img-9')
   })
 
+  it('/cmd marker（如历史消息里复制的技能调用）还原成 command chip', () => {
+    stubExecCommand()
+    const h = mountEditor()
+    selectEnd(h.editor)
+
+    h.insertPastedTextWithMarkers('/cmd:"skill-creator":agent_skill:global ')
+
+    const chip = h.editor.querySelector('.command-chip')!
+    expect(chip.getAttribute('data-command')).toBe('/skill-creator')
+    expect(chip.getAttribute('data-kind')).toBe('agent_skill')
+    expect(chip.getAttribute('data-source')).toBe('global')
+    expect(chip.classList.contains('kind-agent_skill')).toBe(true)
+    expect(chip.querySelector('.chip-label')?.textContent).toBe('/skill-creator')
+    // chip 序列化回 marker，粘贴 → 再发送可完整 round-trip
+    expect(h.inputText.value).toBe('/cmd:"skill-creator":agent_skill:global ')
+  })
+
+  it('/cmd marker 与 @file marker 混合时各自还原，前后文本不丢', () => {
+    const calls = stubExecCommand()
+    const h = mountEditor()
+    selectEnd(h.editor)
+
+    h.insertPastedTextWithMarkers('用 @file:"src/a.ts" 和 /cmd:"review":slash_command:builtin 干活')
+
+    expect(h.editor.querySelectorAll('.mention-chip')).toHaveLength(1)
+    expect(h.editor.querySelectorAll('.command-chip')).toHaveLength(1)
+    expect(calls.map(c => c.value)).toEqual(['用 ', ' 和 ', ' 干活'])
+  })
+
   it('带前后缀文本：纯文本段走 execCommand，marker 变 chip', () => {
     const calls = stubExecCommand()
     const h = mountEditor()

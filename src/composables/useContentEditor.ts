@@ -326,6 +326,36 @@ export function useContentEditor(options?: {
     inputText.value = getEditorPlainText()
   }
 
+  /** Build a command chip element — shared by slash insertion and paste marker conversion */
+  function buildCommandChipElement(name: string, kind: string, source: string): HTMLElement {
+    // Text glyphs keep their size and baseline with the editor font better than fixed-size SVGs.
+    const sourceIcons: Record<string, string> = {
+      builtin: '✦', bundled: '◆', global: '◎', project: '▣', plugin: '⌘', mcp: '⌁',
+    }
+    const commandIcon = name === 'goal' ? '◎' : (kind === 'agent_skill' ? '✦' : (sourceIcons[source] || sourceIcons.builtin))
+
+    const chip = document.createElement('span')
+    chip.className = `command-chip kind-${kind} source-${source}${name === 'goal' ? ' is-goal' : ''}`
+    chip.setAttribute('contenteditable', 'false')
+    chip.setAttribute('data-command', `/${name}`)
+    chip.setAttribute('data-kind', kind)
+    chip.setAttribute('data-source', source)
+
+    const iconSpan = document.createElement('span')
+    iconSpan.className = 'chip-source-icon'
+    if (kind === 'agent_skill') iconSpan.innerHTML = SKILL_CHIP_ICON
+    else iconSpan.textContent = commandIcon
+    iconSpan.setAttribute('aria-hidden', 'true')
+
+    const labelSpan = document.createElement('span')
+    labelSpan.className = 'chip-label'
+    labelSpan.textContent = `/${name}`
+
+    chip.appendChild(iconSpan)
+    chip.appendChild(labelSpan)
+    return chip
+  }
+
   /** Insert an inline command chip at current cursor position */
   function insertCommandChip(
     cmd: { name: string; kind?: string; source?: string },
@@ -375,31 +405,7 @@ export function useContentEditor(options?: {
     const kind = cmd.kind || 'slash_command'
     const source = cmd.source || 'builtin'
 
-    // Text glyphs keep their size and baseline with the editor font better than fixed-size SVGs.
-    const sourceIcons: Record<string, string> = {
-      builtin: '✦', bundled: '◆', global: '◎', project: '▣', plugin: '⌘', mcp: '⌁',
-    }
-    const commandIcon = cmd.name === 'goal' ? '◎' : (kind === 'agent_skill' ? '✦' : (sourceIcons[source] || sourceIcons.builtin))
-
-    const chip = document.createElement('span')
-    chip.className = `command-chip kind-${kind} source-${source}${cmd.name === 'goal' ? ' is-goal' : ''}`
-    chip.setAttribute('contenteditable', 'false')
-    chip.setAttribute('data-command', `/${cmd.name}`)
-    chip.setAttribute('data-kind', kind)
-    chip.setAttribute('data-source', source)
-
-    const iconSpan = document.createElement('span')
-    iconSpan.className = 'chip-source-icon'
-    if (kind === 'agent_skill') iconSpan.innerHTML = SKILL_CHIP_ICON
-    else iconSpan.textContent = commandIcon
-    iconSpan.setAttribute('aria-hidden', 'true')
-
-    const labelSpan = document.createElement('span')
-    labelSpan.className = 'chip-label'
-    labelSpan.textContent = `/${cmd.name}`
-
-    chip.appendChild(iconSpan)
-    chip.appendChild(labelSpan)
+    const chip = buildCommandChipElement(cmd.name, kind, source)
 
     range.deleteContents()
     range.insertNode(chip)
@@ -678,19 +684,22 @@ export function useContentEditor(options?: {
   /** Insert pasted plain text at the cursor, converting any mention markers back into chips */
   function insertPastedTextWithMarkers(text: string) {
     if (!text) return
-    const MARKER_RE = /@(file|folder|image|todo):"([^"]+)"/g
+    // Combined marker regex — mirrors renderContentWithAttachments: @-markers plus /cmd:"name":kind:source
+    const MARKER_RE = /@(file|folder|image|todo):"([^"]+)"|\/cmd:"([^"]+)":(\w+):(\w+)/g
     let lastIndex = 0
     let match: RegExpExecArray | null
     let inserted = false
 
     while ((match = MARKER_RE.exec(text)) !== null) {
-      const [full, kind, value] = match
       const before = text.slice(lastIndex, match.index)
       if (before) {
         document.execCommand('insertText', false, before)
       }
 
-      const chip = buildChipElementFromMarker(kind as 'file' | 'folder' | 'image' | 'todo', value)
+      // Command chip marker: /cmd:"name":kind:source (from copying a sent message)
+      const chip = match[3] !== undefined
+        ? buildCommandChipElement(match[3], match[4], match[5])
+        : buildChipElementFromMarker(match[1] as 'file' | 'folder' | 'image' | 'todo', match[2])
       const sel = window.getSelection()
       if (sel && sel.rangeCount > 0) {
         const range = sel.getRangeAt(0)
@@ -705,7 +714,7 @@ export function useContentEditor(options?: {
         editorRef.value?.appendChild(chip)
       }
 
-      lastIndex = match.index + full.length
+      lastIndex = match.index + match[0].length
       inserted = true
     }
 
