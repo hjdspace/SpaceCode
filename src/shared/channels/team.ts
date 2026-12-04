@@ -583,6 +583,110 @@ export interface TeamChannelSidebarProjectionCommand {
   memberId?: string
 }
 
+// ── Workflow 常量（PA-21 #150） ──────────────────────────────────────────
+
+/** Workflow id 的最大长度。 */
+export const TEAM_WORKFLOW_ID_MAX_LENGTH = 128
+/** Workflow 名称的最大长度。 */
+export const TEAM_WORKFLOW_NAME_MAX_LENGTH = 200
+/** Workflow 步骤指令的最大长度。 */
+export const TEAM_WORKFLOW_INSTRUCTION_MAX_LENGTH = 100_000
+/** Workflow 步骤数上限。 */
+export const TEAM_WORKFLOW_MAX_STEPS = 32
+/** Workflow 步骤类型枚举。 */
+export const TEAM_WORKFLOW_STEP_KINDS = ['teammate', 'approval'] as const
+export type WorkflowStepKind = (typeof TEAM_WORKFLOW_STEP_KINDS)[number]
+/** Workflow 定义状态：active 可被触发执行；paused 暂停。 */
+export const TEAM_WORKFLOW_STATES = ['active', 'paused'] as const
+export type WorkflowState = (typeof TEAM_WORKFLOW_STATES)[number]
+
+/** Workflow 步骤投影。 */
+export interface WorkflowStepSummary {
+  id: string
+  workflowId: string
+  position: number
+  kind: WorkflowStepKind
+  /** 队友步骤：队友 ID；审批步骤：null。 */
+  teammateId: string | null
+  /** 队友步骤：可选模型覆盖（不填用队友自身的模型）。 */
+  modelOverride: string | null
+  /** 队友步骤：可选 provider 覆盖。 */
+  providerOverride: string | null
+  /** 该步骤的指令。审批步骤的指令作为审批提示。 */
+  instruction: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** Workflow 定义投影。 */
+export interface WorkflowSummary {
+  id: string
+  teamId: string
+  name: string
+  state: WorkflowState
+  steps: WorkflowStepSummary[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** 创建工作流的步骤输入。 */
+export interface WorkflowStepDraft {
+  kind: WorkflowStepKind
+  /** 队友步骤必填；审批步骤忽略。 */
+  teammateId?: string
+  /** 可选模型覆盖。 */
+  modelOverride?: string
+  /** 可选 provider 覆盖。 */
+  providerOverride?: string
+  /** 步骤指令。 */
+  instruction: string
+}
+
+/** 创建工作流。 */
+export interface TeamWorkflowCreateCommand {
+  type: 'team.workflow.create'
+  teamId?: string
+  name: string
+  steps: WorkflowStepDraft[]
+}
+
+/** 更新工作流（含步骤重排）。整体替换步骤。 */
+export interface TeamWorkflowUpdateCommand {
+  type: 'team.workflow.update'
+  teamId?: string
+  workflowId: string
+  name?: string
+  steps?: WorkflowStepDraft[]
+}
+
+/** 启停工作流。 */
+export interface TeamWorkflowSetStateCommand {
+  type: 'team.workflow.setState'
+  teamId?: string
+  workflowId: string
+  state: WorkflowState
+}
+
+/** 列出工作流。 */
+export interface TeamWorkflowListCommand {
+  type: 'team.workflow.list'
+  teamId?: string
+}
+
+/** 读取单个工作流详情。 */
+export interface TeamWorkflowDetailCommand {
+  type: 'team.workflow.detail'
+  teamId?: string
+  workflowId: string
+}
+
+/** 删除工作流。 */
+export interface TeamWorkflowDeleteCommand {
+  type: 'team.workflow.delete'
+  teamId?: string
+  workflowId: string
+}
+
 /** 后续域命令在此追加；门面是唯一分发入口。 */
 
 /** DM 消息批量落库（PA-09）。按 (sessionId, messageId) upsert：流式收尾重复写只落一份。 */
@@ -717,6 +821,12 @@ export type TeamCommand =
   | TeamChannelAssignTaskCommand
   | TeamChannelListTasksCommand
   | TeamChannelUpdateTaskStatusCommand
+  | TeamWorkflowCreateCommand
+  | TeamWorkflowUpdateCommand
+  | TeamWorkflowSetStateCommand
+  | TeamWorkflowListCommand
+  | TeamWorkflowDetailCommand
+  | TeamWorkflowDeleteCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -739,6 +849,9 @@ export type TeamCommandValue =
   | ChannelSidebarItem[]
   | ChannelTaskSummary
   | ChannelTaskSummary[]
+  | WorkflowSummary
+  | WorkflowSummary[]
+  | { deleted: boolean }
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

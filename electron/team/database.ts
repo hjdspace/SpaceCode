@@ -70,6 +70,8 @@ export type TeamTable =
   | 'channel_members'
   | 'channel_messages'
   | 'channel_reads'
+  | 'workflows'
+  | 'workflow_steps'
 
 export interface TeamDatabaseHealth {
   ok: boolean

@@ -87,6 +87,17 @@ import {
   updateChannelTaskStatusRow,
 } from './channelTasks'
 import {
+  createWorkflowRow,
+  deleteWorkflowRow,
+  getWorkflowRow,
+  isWorkflowIdValue,
+  listWorkflowRows,
+  normalizeWorkflowState,
+  normalizeWorkflowSteps,
+  setWorkflowStateRow,
+  updateWorkflowRow,
+} from './workflows'
+import {
   ROUTER_TEAMMATE_ID,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
@@ -114,6 +125,7 @@ import {
   type ChannelTaskSummary,
   type ChannelTaskStatus,
   type ChannelTaskPath,
+  type WorkflowSummary,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -129,6 +141,8 @@ export interface CreateTeamServiceOptions {
   newChannelId?: () => string
   /** 测试注入稳定 Channel Task ID；缺省使用随机 UUID。 */
   newChannelTaskId?: () => string
+  /** 测试注入稳定 Workflow ID；缺省使用随机 UUID。 */
+  newWorkflowId?: () => string
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -184,6 +198,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newMessageId = options.newMessageId ?? (() => randomUUID())
   const newChannelId = options.newChannelId ?? (() => randomUUID())
   const newChannelTaskId = options.newChannelTaskId ?? (() => randomUUID())
+  const newWorkflowId = options.newWorkflowId ?? (() => randomUUID())
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
 
@@ -951,6 +966,89 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return task
   }
 
+  // ── Workflow 命令（PA-21 #150） ────────────────────────────────────────
+
+  /**
+   * 创建工作流（PA-21）：校验步骤、落库、广播。
+   * 步骤校验由 normalizeWorkflowSteps 完成；service 只负责参数解析与分发。
+   */
+  function createWorkflowCommand(record: Record<string, unknown>): WorkflowSummary {
+    const name = record.name
+    if (typeof name !== 'string') throw teamError('invalidWorkflowName')
+    const steps = normalizeWorkflowSteps(record.steps)
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    const id = newWorkflowId()
+    const at = now().toISOString()
+    const workflow = withDatabase(() =>
+      createWorkflowRow(db.connection, { id, teamId, name, steps, at }),
+    )
+    publish('changed')
+    return workflow
+  }
+
+  /** 更新工作流（含步骤重排）。 */
+  function updateWorkflowCommand(record: Record<string, unknown>): WorkflowSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const name = record.name !== undefined ? record.name : undefined
+    if (name !== undefined && typeof name !== 'string') throw teamError('invalidWorkflowName')
+    const steps = record.steps !== undefined ? normalizeWorkflowSteps(record.steps) : undefined
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    // 确保 workflow 属于该团队
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const at = now().toISOString()
+    const workflow = withDatabase(() =>
+      updateWorkflowRow(db.connection, { workflowId, name, steps, at }),
+    )
+    publish('changed')
+    return workflow
+  }
+
+  /** 启停工作流。 */
+  function setWorkflowStateCommand(record: Record<string, unknown>): WorkflowSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const state = normalizeWorkflowState(record.state)
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const at = now().toISOString()
+    const workflow = withDatabase(() =>
+      setWorkflowStateRow(db.connection, { workflowId, state, at }),
+    )
+    publish('changed')
+    return workflow
+  }
+
+  /** 列出工作流。 */
+  function listWorkflowsCommand(record: Record<string, unknown>): WorkflowSummary[] {
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    return withDatabase(() => listWorkflowRows(db.connection, teamId))
+  }
+
+  /** 读取单个工作流详情。 */
+  function workflowDetailCommand(record: Record<string, unknown>): WorkflowSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const workflow = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!workflow || workflow.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    return workflow
+  }
+
+  /** 删除工作流。 */
+  function deleteWorkflowCommand(record: Record<string, unknown>): { deleted: boolean } {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const deleted = withDatabase(() => deleteWorkflowRow(db.connection, workflowId))
+    publish('changed')
+    return { deleted }
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -1015,6 +1113,19 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return listChannelTasks(record)
       case 'team.channel.updateTaskStatus':
         return updateChannelTaskStatus(record)
+      // ── Workflow 命令（PA-21 #150） ──
+      case 'team.workflow.create':
+        return createWorkflowCommand(record)
+      case 'team.workflow.update':
+        return updateWorkflowCommand(record)
+      case 'team.workflow.setState':
+        return setWorkflowStateCommand(record)
+      case 'team.workflow.list':
+        return listWorkflowsCommand(record)
+      case 'team.workflow.detail':
+        return workflowDetailCommand(record)
+      case 'team.workflow.delete':
+        return deleteWorkflowCommand(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }

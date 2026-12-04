@@ -55,6 +55,12 @@ export type TeamErrorCode =
   | 'groupDepthExceeded'
   // conflict：工作流运行中拒绝编辑或重复启动
   | 'workflowRunning'
+  // refused：工作流校验（PA-21 #150）
+  | 'invalidWorkflowId'
+  | 'invalidWorkflowName'
+  | 'invalidWorkflowStep'
+  | 'workflowNotFound'
+  | 'workflowStepLimitReached'
   // unavailable：数据库连接或健康检查不可用
   | 'databaseUnavailable'
   // unavailable：迁移失败（旧数据导入拒绝启动）
@@ -100,6 +106,11 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidLayout: 'refused',
   groupDepthExceeded: 'refused',
   workflowRunning: 'conflict',
+  invalidWorkflowId: 'refused',
+  invalidWorkflowName: 'refused',
+  invalidWorkflowStep: 'refused',
+  workflowNotFound: 'missing',
+  workflowStepLimitReached: 'refused',
   databaseUnavailable: 'unavailable',
   migrationFailed: 'unavailable',
   unavailable: 'unavailable',

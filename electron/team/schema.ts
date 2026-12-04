@@ -328,6 +328,38 @@ CREATE TABLE IF NOT EXISTS channel_reads (
 );
 `
 
+/**
+ * PA-21 Workflow 定义与步骤 CRUD。workflows 表存定义，workflow_steps 存线性步骤。
+ * 步骤是 teammate 或 approval 类型；teammate 步骤可覆盖 model/provider。
+ * 与编排图完全隔离：workflow 是顺序步骤且输出传递，编排图是 trigger-only 画布。
+ */
+const MIGRATION_V11 = `
+CREATE TABLE IF NOT EXISTS workflows (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active', 'paused')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workflows_team ON workflows(team_id, created_at);
+
+CREATE TABLE IF NOT EXISTS workflow_steps (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('teammate', 'approval')),
+  teammate_id TEXT,
+  model_override TEXT,
+  provider_override TEXT,
+  instruction TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(workflow_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_steps_workflow ON workflow_steps(workflow_id, position);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -368,6 +400,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 10,
     up: (db) => db.exec(MIGRATION_V10),
+  },
+  {
+    version: 11,
+    up: (db) => db.exec(MIGRATION_V11),
   },
 ]
 
