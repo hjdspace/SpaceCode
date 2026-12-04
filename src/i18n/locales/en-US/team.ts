@@ -27,6 +27,12 @@ export default {
   channelNoMessages: 'No messages yet',
   channelUnreadBadge: '{count} unread',
   channelMembersRemain: '+{count} more',
+  channelLoadOlder: 'Load earlier messages',
+  channelLoadingOlder: 'Loading…',
+  channelEmptyTitle: 'Start the channel conversation',
+  channelEmptyDesc: 'Mention @a teammate in #{name} to trigger their response. Teammates you don\'t @ won\'t be triggered.',
+  channelComposerPlaceholder: 'Message #{name} — @ a teammate to trigger them',
+  channelMentionHint: 'Will trigger: {names}',
   status: {
     idle: 'Idle',
     working: 'Working',

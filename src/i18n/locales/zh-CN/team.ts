@@ -27,6 +27,12 @@ export default {
   channelNoMessages: '暂无消息',
   channelUnreadBadge: '{count} 条未读',
   channelMembersRemain: '等 {count} 人',
+  channelLoadOlder: '加载更早的消息',
+  channelLoadingOlder: '加载中…',
+  channelEmptyTitle: '开始频道对话',
+  channelEmptyDesc: '在 #{name} 中 @ 一个队友来触发其发言。未被 @ 的队友不会被触发。',
+  channelComposerPlaceholder: '发消息到 #{name}，@ 队友来触发其发言',
+  channelMentionHint: '将触发：{names}',
   status: {
     idle: '空闲',
     working: '工作中',

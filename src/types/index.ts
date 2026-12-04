@@ -231,6 +231,16 @@ export interface MessageMetadata {
   genUiSubmission?: GenuiCardSubmissionMeta
   /** 跨队友交接消息列表（PA-11）：折叠块渲染来自其他队友的 Mailbox 投递。 */
   handoffMessages?: HandoffEntry[]
+  /** 频道消息作者 ID（PA-19 #148）：频道消息携带的作者标识。 */
+  authorId?: string
+  /** 频道消息作者类型（PA-19 #148）：human / agent / coordinator。 */
+  authorKind?: string
+  /** 频道 ID（PA-19 #148）：标识消息所属频道。 */
+  channelId?: string
+  /** 频道消息序号（PA-19 #148）：频道内单调递增。 */
+  seq?: number
+  /** 频道消息回复目标（PA-19 #148）：被回复消息的 id。 */
+  replyToMessageId?: string | null
 }
 
 export type ProcessStatus = 'none' | 'starting' | 'active' | 'idle' | 'suspended' | 'exited'

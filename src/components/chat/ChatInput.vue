@@ -381,6 +381,8 @@ const emit = defineEmits<{
   'open-skills': []
   stop: []
   'scroll-to-latest': []
+  /** 输入框文本变化时触发，宿主可据此追踪草稿内容（如频道 @ mention hint） */
+  input: [text: string]
 }>()
 
 const props = withDefaults(defineProps<{
@@ -478,6 +480,9 @@ const {
   insertPastedTextWithMarkers,
   hasContent: editorHasContent, handleSlashTriggerDeletion, handleBackspaceChip,
 } = editor
+
+// 输入框文本变化通知宿主（如频道会话视图追踪 @ mention 草稿）
+watch(inputText, (text) => emit('input', text))
 
 // Prompt stash
 const promptStash = usePromptStash()
