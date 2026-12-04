@@ -6,8 +6,9 @@
  * 的 `noWait`：命令位 `sleep`、shell 自带超时 > 30 秒、作业输出阻塞等待 > 5 秒。
  *
  * 这里只做**识别**（纯函数）；拒绝由 routerRunner 在权限请求处执行，并计入健康。
- * 不与引擎工具面裁剪重复：`allowedTools: []` 已经把工具池清空，本守卫是第二道
- * 防线 —— 万一引擎没有按启动参数裁剪（能力边界），Router 也不会静默获得等待能力。
+ * 不与引擎工具面裁剪重复：`allowedTools: ROUTER_READ_ONLY_TOOLS`（PA-14 / #143）
+ * 已经只保留只读工具，本守卫是第二道防线 —— 万一引擎没有按启动参数裁剪（能力
+ * 边界），Router 也不会静默获得等待能力。
  */
 
 export type SuperAgentRouterNoWaitRule = 'sleep' | 'shellTimeout' | 'jobWait'

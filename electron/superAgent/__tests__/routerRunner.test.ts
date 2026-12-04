@@ -29,6 +29,7 @@ import {
 } from '../routerRunner'
 import { wrapSuperAgentHostContext } from '@/shared/promptEnvelope'
 import { createFakeBridge, routeFence } from './fakeBridge'
+import { ROUTER_READ_ONLY_TOOLS } from '../routerToolWhitelist'
 
 const REPO = '/repo/a'
 const SESSION = 'router-session'
@@ -103,8 +104,9 @@ describe('createSuperAgentRouterRunner message', () => {
       cwd: REPO,
       permissionMode: 'default',
       appendSystemPrompt: SUPER_AGENT_ROUTER_ROLE_PROMPT,
-      // 全部工具从引擎工具池移除：Router 只说话不出手，不借 plan 引入冲突的工作流
-      allowedTools: [],
+      // 只读白名单工具面（PA-14 / #143）：Read/Grep/Glob/LS 可用，
+      // 写工具与命令执行从引擎池移除。Router 能核实事实但不能改代码。
+      allowedTools: ROUTER_READ_ONLY_TOOLS,
       // 不继承全局启用的 MCP（#95：per-session 投影）
       disableMcp: true,
       // Worker/Router 不继承无条件的 AskUserQuestion 指引（设计 §3.2 第 3 条）
@@ -682,7 +684,7 @@ describe('createSuperAgentRouterRunner tool guard', () => {
     expect(failures).toEqual(['routerNoWait'])
   })
 
-  it('denies every other tool request too, so writes and execution stay code-blocked', async () => {
+  it('denies write and execution tools that are outside the read-only whitelist', async () => {
     const { runner, fake, failures } = makeRunner()
     await runner.message({ text: '把按钮改成保存' })
     fake.emit(SESSION, 'permission_request', {
@@ -696,8 +698,46 @@ describe('createSuperAgentRouterRunner tool guard', () => {
       input: { command: 'npm run build' },
     })
 
+    // 白名单外的工具被拒绝并产生审计记录（PA-14 / #143）
     expect(fake.denied.map((denial) => denial.requestId)).toEqual(['req-write', 'req-bash'])
+    expect(fake.allowed).toHaveLength(0)
     expect(failures).toEqual(['routerToolNotAllowed', 'routerToolNotAllowed'])
+  })
+
+  it('allows read-only whitelist tools so the router can verify facts', async () => {
+    const { runner, fake, failures } = makeRunner()
+    await runner.message({ text: '看看 src/login.ts 里有什么' })
+    fake.emit(SESSION, 'permission_request', {
+      requestId: 'req-read',
+      toolName: 'Read',
+      input: { file_path: '/repo/src/login.ts' },
+    })
+    fake.emit(SESSION, 'permission_request', {
+      requestId: 'req-grep',
+      toolName: 'Grep',
+      input: { pattern: 'export' },
+    })
+
+    // 白名单内工具被放行，结果进入 Router 上下文（PA-14 / #143）
+    expect(fake.allowed.map((allowance) => allowance.requestId)).toEqual(['req-read', 'req-grep'])
+    expect(fake.denied).toHaveLength(0)
+    expect(failures).toHaveLength(0)
+  })
+
+  it('still runs the noWait guard on whitelisted tools', async () => {
+    // 白名单内工具不触发 noWait（Read/Grep/Glob/LS 不涉及等待），
+    // 但守卫逻辑保持不变：万一某个白名单工具触发了 noWait，仍按 routerNoWait 审计。
+    const { runner, fake, failures } = makeRunner()
+    await runner.message({ text: '等构建完成再汇报' })
+    fake.emit(SESSION, 'permission_request', {
+      requestId: 'req-read',
+      toolName: 'Read',
+      input: { file_path: '/repo/a.ts' },
+    })
+
+    // Read 是白名单工具，被放行
+    expect(fake.allowed).toHaveLength(1)
+    expect(failures).toHaveLength(0)
   })
 
   it('ignores permission requests that belong to another session', async () => {

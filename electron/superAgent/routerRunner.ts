@@ -4,10 +4,12 @@
  * 之前 Router 就是渲染端的一条普通聊天：走 turnStore、带全套写文件工具，
  * 于是"让它做事它自己就做了"。这里把它挪回主进程，并钉住两件事：
  *
- * 1. **不能自己干活** —— `allowedTools: []` 把全部工具从引擎工具池移除（设计 §3.2
- *    第 2 条）：Router 只需要说话与路由围栏，看文件/跑命令是 Worker 的活。不能用
- *    plan 模式兼任这道闸门：plan 注入的"禁止后台动作、必须 ExitPlanMode"与文本路由
- *    协议冲突，模型会把宿主建单也误判成自己执行后台任务。
+ * 1. **不能自己干活，但能核实事实** —— `allowedTools: ROUTER_READ_ONLY_TOOLS`
+ *    （PA-14 / #143）：只读白名单 Read/Grep/Glob/LS 可用，写工具与命令执行从引擎
+ *    工具池移除（设计 §3.2 第 2 条 + §F Router 只读工具面）。Router 能读文件核实
+ *    事实，但不能改代码或建执行副作用。不能用 plan 模式兼任这道闸门：plan 注入的
+ *    "禁止后台动作、必须 ExitPlanMode"与文本路由协议冲突，模型会把宿主建单也
+ *    误判成自己执行后台任务。
  * 2. **动手只能靠路由指令** —— 回复尾部的 ```super-agent:route 块由宿主解析：
  *    accept 逐条走 service.dispatch 落 Decision/Mandate，attach 落一张工单的
  *    人消息输入，retry 走 scheduler.retry 起新一代，stop 走停止命令；授权仍由
@@ -32,6 +34,7 @@ import {
 } from './routerActions'
 import { superAgentError } from './errors'
 import { inspectRouterToolCall } from './routerGuard'
+import { ROUTER_READ_ONLY_TOOLS, isRouterReadOnlyTool } from './routerToolWhitelist'
 import { wrapSuperAgentHostContext } from '@/shared/promptEnvelope'
 import type { SuperAgentEvalRouterTurn } from './evalDriver'
 import type { SuperAgentEngineBridge } from './engineBridge'
@@ -219,9 +222,11 @@ export function createSuperAgentRouterRunner(
       cwd: repoRoot,
       permissionMode: 'default' as const,
       appendSystemPrompt: SUPER_AGENT_ROUTER_ROLE_PROMPT,
-      // 全部工具移除：Router 只说话不出手（见文件头第 1 条）。claude-code 收
-      // `--tools ""`，pi 收 `--no-tools`（见 PiSessionProcess 的映射）。
-      allowedTools: [],
+      // 只读白名单工具面（PA-14 / #143）：Read/Grep/Glob/LS 可用，
+      // 写工具与命令执行从引擎池移除。Router 能核实事实但不能改代码。
+      // 与 routerGuard 的 noWait 检测互补：白名单内工具的 permission_request
+      // 被放行，白名单外工具被拒绝并产生 routerToolNotAllowed 审计。
+      allowedTools: [...ROUTER_READ_ONLY_TOOLS],
       // 不继承全局启用的 MCP：Router 看不到浏览器/电脑等外部工具（#95）。
       disableMcp: true,
       // 主聊天追加的 AskUserQuestion 指引在这里不适用：Router 不向人提问，
@@ -409,19 +414,32 @@ export function createSuperAgentRouterRunner(
       hooks.onStatusChanged(false)
       void pump()
     } else if (eventType === 'permission_request') {
-      // 第二道防线（#95）：`allowedTools: []` 已经清空工具池，但引擎能力边界不同
-      // （见 PiSessionProcess 的映射说明），万一仍漏出工具请求，就在这里代码拒绝。
-      // noWait 单独计一个健康码：睡着等结果会拖住所有新候选，必须能被看见。
+      // 第二道防线（#95 + PA-14 / #143）：`allowedTools: ROUTER_READ_ONLY_TOOLS` 在
+      // 引擎池层面只保留只读工具，但引擎能力边界不同（见 PiSessionProcess 映射），
+      // 万一仍漏出工具请求，就在这里代码判定：
+      //   1. 先检 noWait（routerGuard）：阻塞式等待拖住所有新候选，必须能被看见。
+      //   2. noWait 通过 → 检白名单（routerToolWhitelist）：白名单内工具放行，
+      //      结果进入 Router 上下文；白名单外工具拒绝并产生审计。
       const record = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : {}
       const requestId = typeof record.requestId === 'string' ? record.requestId : ''
       const toolName = typeof record.toolName === 'string' ? record.toolName : ''
       const violation = inspectRouterToolCall(toolName, record.input)
-      hooks.onFailure(violation ? 'routerNoWait' : 'routerToolNotAllowed')
-      if (requestId) {
-        const message = violation
-          ? `Router 不等待：${violation.detail}。请把等待改成路由说明，结果会作为新输入自动到达。`
-          : `Router 会话不执行工具（工具池已清空），${toolName || '该工具'} 请求已拒绝；请改用路由指令交 Worker 执行。`
-        void bridge.denyPermission(sessionId, requestId, message, { interrupt: false })
+      if (violation) {
+        hooks.onFailure('routerNoWait')
+        if (requestId) {
+          const message = `Router 不等待：${violation.detail}。请把等待改成路由说明，结果会作为新输入自动到达。`
+          void bridge.denyPermission(sessionId, requestId, message, { interrupt: false })
+        }
+      } else if (isRouterReadOnlyTool(toolName)) {
+        // 白名单内只读工具：放行，结果进入 Router 上下文（PA-14 / #143）
+        if (requestId) void bridge.allowPermission(sessionId, requestId)
+      } else {
+        // 白名单外工具：拒绝并审计
+        hooks.onFailure('routerToolNotAllowed')
+        if (requestId) {
+          const message = `Router 只读工具面不允许 ${toolName || '该工具'}；请改用路由指令交 Worker 执行。`
+          void bridge.denyPermission(sessionId, requestId, message, { interrupt: false })
+        }
       }
     }
   })
