@@ -138,6 +138,13 @@ export default {
   archiveLoading: 'Counting unfinished tickets…',
   requiredHint: 'Name and model are required.',
   saved: 'Saved',
+  handoff: {
+    messageFrom: 'Message from',
+    count: '{count} handed off',
+    deliveredTo: 'delivered',
+    expand: 'Expand handoff messages',
+    collapse: 'Collapse handoff messages',
+  },
   errors: {
     teamNotFound: 'Team not found',
     teammateNotFound: 'Teammate not found',

@@ -229,6 +229,8 @@ export interface MessageMetadata {
    * 气泡只渲染摘要。metadata 缺失时气泡退回原文，内容不会被折叠吞掉（票 04）。
    */
   genUiSubmission?: GenuiCardSubmissionMeta
+  /** 跨队友交接消息列表（PA-11）：折叠块渲染来自其他队友的 Mailbox 投递。 */
+  handoffMessages?: HandoffEntry[]
 }
 
 export type ProcessStatus = 'none' | 'starting' | 'active' | 'idle' | 'suspended' | 'exited'
@@ -246,6 +248,33 @@ export type SessionType = 'chat' | 'superAgent' | 'superAgentWorker' | 'teammate
 export type AgentColor = 'red' | 'blue' | 'green' | 'yellow' | 'purple' | 'orange' | 'pink' | 'cyan'
 
 export type TeammateStatus = 'running' | 'completed' | 'failed' | 'idle'
+
+/**
+ * 跨队友交接消息（PA-11）：在目标队友的 DM 中以折叠块呈现的 Mailbox 投递。
+ * 由 PA-10 的 Router 抄送 / Mailbox 投递逻辑写入 MessageMetadata.handoffMessages。
+ * UI 只渲染，不触发回复。
+ */
+export interface HandoffAttachment {
+  name: string
+  size: number
+  mimeType: string
+  path?: string
+}
+
+export interface HandoffEntry {
+  /** 来源队友名字 */
+  sourceName: string
+  /** 来源队友头像色（AgentColor 或自定义 CSS 颜色） */
+  sourceColor?: string
+  /** 投递时间（ms epoch） */
+  timestamp: number
+  /** 正文 */
+  body: string
+  /** 引用片段（可选，来自被回复的消息） */
+  quote?: string
+  /** 附件列表 */
+  attachments?: HandoffAttachment[]
+}
 
 export interface TeamContext {
   teamName: string

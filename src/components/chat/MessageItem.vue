@@ -109,6 +109,12 @@
           </div>
         </div>
 
+        <!-- 跨队友交接折叠块（PA-11）：来自 Mailbox 投递的消息以折叠块呈现 -->
+        <HandoffBlock
+          v-if="message.metadata?.handoffMessages?.length"
+          :entries="message.metadata.handoffMessages"
+        />
+
         <!-- 用户消息操作栏：回滚 + 编辑 + 复制（始终占据空间，hover 时淡入显示） -->
         <div
           v-if="message.role === 'user' && message.content && !isEditing"
@@ -196,6 +202,7 @@ import ReasoningCard from './ReasoningCard.vue'
 import ToolCallList from './ToolCallList.vue'
 import MessageMetadata from './MessageMetadata.vue'
 import FileAttachmentCard from './FileAttachmentCard.vue'
+import HandoffBlock from './HandoffBlock.vue'
 import { renderContentWithAttachments } from '@/utils/mention-chips'
 import { buildTodoMarker } from '@/shared/todoReference'
 import { useTodoStore } from '@/stores/todo'

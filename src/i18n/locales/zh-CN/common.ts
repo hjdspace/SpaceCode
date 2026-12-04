@@ -29,4 +29,6 @@ export default {
   hour: '小时',
   minute: '分钟',
   create: '创建',
+  open: '打开',
+  download: '下载',
 }

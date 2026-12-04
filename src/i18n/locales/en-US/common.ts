@@ -29,4 +29,6 @@ export default {
   hour: 'Hours',
   minute: 'Minutes',
   create: 'Create',
+  open: 'Open',
+  download: 'Download',
 }

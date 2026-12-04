@@ -137,6 +137,13 @@ export default {
   archiveLoading: '正在统计未完成工单…',
   requiredHint: '名字与模型为必填项。',
   saved: '已保存',
+  handoff: {
+    messageFrom: '消息来自',
+    count: '交接 {count} 条',
+    deliveredTo: '已送达',
+    expand: '展开交接消息',
+    collapse: '收起交接消息',
+  },
   errors: {
     teamNotFound: '找不到该团队',
     teammateNotFound: '找不到该队友',
