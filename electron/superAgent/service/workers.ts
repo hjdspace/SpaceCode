@@ -61,7 +61,7 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
   function applyDispatch(
     repoRoot: string,
     project: ProjectState,
-    command: SuperAgentDispatchCommand & { model?: string; resumeTicketId?: string },
+    command: SuperAgentDispatchCommand & { model?: string; resumeTicketId?: string; creator?: 'router' | 'desktop' },
   ): SuperAgentDispatchResult {
     const outcome = project.scheduler.dispatch({
       requestId: command.requestId,
@@ -74,6 +74,8 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
       actor: command.actor ?? 'desktop-user',
       contextPaths: command.contextPaths ?? [],
       attachments: command.attachments ?? [],
+      // PA-16 / #145：建单来源传递到领域层
+      creator: command.creator,
     })
     // T25 #97：显式 PR 引用建立 follows，后续 PR 评审/评论唤醒这张单。
     if (outcome.ticket.state !== 'ended') {

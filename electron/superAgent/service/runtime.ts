@@ -741,6 +741,8 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
             model: input.model,
             resumeTicketId: input.resumeTicketId,
             actor: 'router',
+            // PA-16 / #145：Router 建单路径标 creator='router'
+            creator: 'router',
           }),
         attach: (input) => applyRouterAttach(repoRoot, project, input),
         retry: (input) => applyRouterRetry(repoRoot, project, { ticketId: input.ticketId }),

@@ -119,6 +119,8 @@ export type SuperAgentErrorCode =
   | 'sourceConfigInvalid'
   | 'sourceCredentialsMissing'
   | 'sourceReadFailed'
+  // PA-16 / #145：越权建单 —— 只有 Router 能建 Ticket
+  | 'unauthorizedTicketCreation'
 
 export type SuperAgentErrorParams = Record<string, string | number>
 
@@ -201,6 +203,7 @@ const ERROR_CATEGORIES: Record<SuperAgentErrorCode, SuperAgentErrorCategory> = {
   sourceConfigInvalid: 'refused',
   sourceCredentialsMissing: 'missing',
   sourceReadFailed: 'unavailable',
+  unauthorizedTicketCreation: 'refused',
 }
 
 export const SUPER_AGENT_ERROR_CODES = Object.keys(ERROR_CATEGORIES) as SuperAgentErrorCode[]

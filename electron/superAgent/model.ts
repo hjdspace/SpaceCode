@@ -202,6 +202,12 @@ export interface SuperAgentTicket {
   /** review 超时提醒的持久水位；null 表示尚未提醒。 */
   reviewRemindedAt: string | null
   ended: SuperAgentTicketEnding | null
+  /**
+   * PA-16 / #145：建单来源标识。只有 'router' 和 'desktop' 是合法值；
+   * 'router' = Router 通过路由协议建单，'desktop' = 桌面直接派工。
+   * 旧工单重水化时缺失该字段补 'router'（不伪造历史队友）。
+   */
+  creator: 'router' | 'desktop'
 }
 
 export type SuperAgentAssignmentState = 'pending' | 'running' | 'ended' | 'interrupted'

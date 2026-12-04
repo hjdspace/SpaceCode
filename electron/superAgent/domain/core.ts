@@ -149,6 +149,11 @@ export function createDomainCore(options: SuperAgentDomainOptions = {}): DomainC
   }
   // #100：旧快照没有 Worker 指令审计列表时补空数组。
   if (!Array.isArray(state.workerActions)) state.workerActions = []
+  // PA-16 / #145：旧工单没有 creator 字段时补 'router'（不伪造历史队友）。
+  // 旧工单是迁移前由无名 Worker 建的，归属 Router 符合审计链完整要求。
+  for (const ticket of Object.values(state.tickets)) {
+    if (ticket.creator === undefined) ticket.creator = 'router'
+  }
   // 并行上限是可配置的全局安全阀：持久值高于当前上限时按上限收敛，避免设置
   // 调低后旧策略仍按原值调度。收敛只发生在装载时，不推进 seq（不是新事实）。
   if (state.executionPolicy.mode === 'parallel') {

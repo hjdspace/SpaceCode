@@ -6,6 +6,24 @@ import { idempotencyKey } from '../idempotency'
 import { superAgentTicketWorkerSessionId } from '../sessionId'
 import { latestAssignmentOf, waitsForPerson } from '../stage'
 import { canonical, type DomainCore } from './core'
+
+/**
+ * PA-16 / #145：合法的建单来源。只有 Router 和桌面直接派工能建 Ticket。
+ * 其他来源（如队友无人值守请求）必须升级给 Router，不能直接建单。
+ */
+const AUTHORIZED_CREATORS = new Set<'router' | 'desktop'>(['router', 'desktop'])
+
+/**
+ * PA-16 / #145：校验建单来源。非 router/desktop 的 creator 抛 unauthorizedTicketCreation。
+ * 返回经校验后的 creator 值（缺省 'desktop'）。
+ */
+function validateCreator(creator: 'router' | 'desktop' | undefined): 'router' | 'desktop' {
+  const resolved = creator ?? 'desktop'
+  if (!AUTHORIZED_CREATORS.has(resolved)) {
+    throw superAgentError('unauthorizedTicketCreation', { creator: String(creator) })
+  }
+  return resolved
+}
 import type {
   AddInputCommand,
   AddInputResult,
@@ -92,6 +110,8 @@ export function createTicketCommands(core: DomainCore) {
     key: string | null,
     fingerprint: string,
   ): CreateTicketResult {
+    // PA-16 / #145：越权建单在核心路径拦截 —— 队友不能直接建单，只能升级 Router。
+    const creator = validateCreator(input.creator)
     const at = atNow(input.at)
     const ticketId = newId('ticket')
     const threadId = input.trigger.threadIds[0] ?? newId('thread')
@@ -141,6 +161,7 @@ export function createTicketCommands(core: DomainCore) {
       undelivered: [],
       reviewRemindedAt: null,
       ended: null,
+      creator,
     }
 
     thread.subscriptions.push({ ticketId, attachedAt: at, contextOnly: false })
@@ -271,6 +292,7 @@ export function createTicketCommands(core: DomainCore) {
           at,
         },
         policyVersion: input.policyVersion,
+        creator: input.creator,
       },
       key,
       fingerprint,

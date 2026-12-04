@@ -97,6 +97,7 @@ export default {
     sourceCredentialsMissing:
       'Feishu app credentials are missing; fill in App ID and App Secret in IM settings',
     sourceReadFailed: 'Source read failed; retrying with backoff',
+    unauthorizedTicketCreation: 'Unauthorized ticket creation: only Router can create tickets; teammate requests must be escalated to Router',
     unknown: 'An unknown error occurred',
   },
   policy: {

@@ -66,6 +66,11 @@ export interface CreateTicketInput {
   strength?: SuperAgentMandateStrength
   basis?: SuperAgentMandateBasis
   at?: string
+  /**
+   * PA-16 / #145：建单来源。只有 'router' 和 'desktop' 是合法值；
+   * 缺省 'desktop'（桌面直接派工）。其他值抛 unauthorizedTicketCreation。
+   */
+  creator?: 'router' | 'desktop'
 }
 
 export interface CreateTicketResult {
@@ -88,6 +93,11 @@ export interface DispatchInput {
   repoRoot: string
   /** 工单目标描述；超预算部分由 Scheduler 落 Spill（见 context.ts）。 */
   text: string
+  /**
+   * PA-16 / #145：建单来源。只有 'router' 和 'desktop' 是合法值；
+   * 缺省 'desktop'（桌面直接派工）。其他值抛 unauthorizedTicketCreation。
+   */
+  creator?: 'router' | 'desktop'
   /**
    * Router 的路由说明（≤30 字）。
    *

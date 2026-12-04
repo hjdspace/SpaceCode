@@ -377,6 +377,8 @@ export function createEvalCommands(
       undelivered: [],
       reviewRemindedAt: null,
       ended: null,
+      // PA-16 / #145：Eval auto-accept 是 Router 的授权建单路径
+      creator: 'router',
     }
     for (const triggerId of triggerIds) {
       const trigger = state.triggers[triggerId]

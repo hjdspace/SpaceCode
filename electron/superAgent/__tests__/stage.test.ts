@@ -37,6 +37,7 @@ function makeTicket(overrides: Partial<SuperAgentTicket> = {}): SuperAgentTicket
     undelivered: [],
     reviewRemindedAt: null,
     ended: null,
+    creator: 'router',
     ...overrides,
   }
 }

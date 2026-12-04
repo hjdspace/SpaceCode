@@ -94,6 +94,7 @@ export default {
     sourceConfigInvalid: 'Source 配置不完整，已保持不轮询',
     sourceCredentialsMissing: '飞书应用凭据缺失，请在 IM 配置中填写 App ID 与 App Secret',
     sourceReadFailed: 'Source 读取失败，正在按退避策略重试',
+    unauthorizedTicketCreation: '越权建单：只有 Router 能创建工单，队友请求须升级给 Router',
     unknown: '发生未知错误',
   },
   policy: {
