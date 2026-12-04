@@ -7,19 +7,38 @@
  * publish 后经同一条投影事件回流，所以增删改后侧边栏实时更新，无需本地重放。
  * 非桌面桥接返回 unavailable / 空状态：降级为空名单，不抛错；信封之外的
  * 瞬时异常不缓存，下次挂载重试。
+ *
+ * PA-06 #135：投影同时携带侧边栏分组布局；布局命令（建组/改名/删除/移动）
+ * 走门面 `command`，成功后立即应用返回的布局（revision 单调守卫，过期响应
+ * 不回滚），失败把错误载荷交回调用方做本地化提示。
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '@/services/electronAPI'
-import type { TeammateSummary } from '@/shared/channels/team'
+import {
+  defaultTeamSidebarLayout,
+  type TeamCommand,
+  type TeamErrorPayload,
+  type TeamSidebarLayout,
+  type TeammateSummary,
+} from '@/shared/channels/team'
 
 export const useTeamStore = defineStore('team', () => {
   const teammates = ref<TeammateSummary[]>([])
+  const layout = ref<TeamSidebarLayout>(defaultTeamSidebarLayout())
   const loaded = ref(false)
   /** 已应用的领域水位；初始 -1 表示尚未见过任何投影。 */
   let appliedSeq = -1
+  /** 已应用的布局版本；布局命令响应与投影共用这条守卫。 */
+  let appliedRevision = -1
   let loading: Promise<void> | null = null
   let subscribed = false
+
+  function applyLayout(next: TeamSidebarLayout | undefined): void {
+    if (!next || next.revision < appliedRevision) return
+    appliedRevision = next.revision
+    layout.value = next
+  }
 
   function applyTeammates(seq: number, next: TeammateSummary[]): void {
     if (seq < appliedSeq) return
@@ -34,13 +53,18 @@ export const useTeamStore = defineStore('team', () => {
     if (!subscribed) {
       subscribed = true
       // 先订阅再拉快照：事件迟到也不丢，seq 守卫会把乱序的旧投影挡掉
-      api.team.onProjection((event) => applyTeammates(event.seq, event.teammates))
+      api.team.onProjection((event) => {
+        applyTeammates(event.seq, event.teammates)
+        applyLayout(event.layout)
+      })
     }
     loading = (async () => {
       try {
         const result = await api.team.state()
-        if (result.ok) applyTeammates(result.value.seq, result.value.teammates)
-        else loaded.value = true
+        if (result.ok) {
+          applyTeammates(result.value.seq, result.value.teammates)
+          applyLayout(result.value.layout)
+        } else loaded.value = true
       } catch (err) {
         // 信封之外的瞬时异常：不缓存失败，让下次挂载可以重试
         loading = null
@@ -54,10 +78,85 @@ export const useTeamStore = defineStore('team', () => {
     return teammates.value.find((teammate) => teammate.id === id)
   }
 
+  /** 布局命令统一收尾：成功应用返回布局，失败把稳定错误载荷交回调用方。 */
+  async function runLayoutCommand(
+    command: TeamCommand,
+  ): Promise<TeamErrorPayload | null> {
+    try {
+      const result = await api.team.command(command)
+      if (result.ok) {
+        // 布局命令的返回值就是新布局投影；防御性收窄，避免误吞其它命令返回值
+        const value = result.value as Partial<TeamSidebarLayout>
+        if (typeof value.revision === 'number' && Array.isArray(value.groups)) {
+          applyLayout(value as TeamSidebarLayout)
+        }
+        return null
+      }
+      return result.error
+    } catch (err) {
+      console.warn('[team] layout command failed:', err)
+      return {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+    }
+  }
+
+  function createGroup(
+    name: string,
+    parentId: string | null = null,
+  ): Promise<TeamErrorPayload | null> {
+    return runLayoutCommand({
+      type: 'team.layout.createGroup',
+      name,
+      parentId,
+    })
+  }
+
+  function renameGroup(
+    groupId: string,
+    name: string,
+  ): Promise<TeamErrorPayload | null> {
+    return runLayoutCommand({ type: 'team.layout.renameGroup', groupId, name })
+  }
+
+  function deleteGroup(groupId: string): Promise<TeamErrorPayload | null> {
+    return runLayoutCommand({ type: 'team.layout.deleteGroup', groupId })
+  }
+
+  function moveGroup(
+    groupId: string,
+    parentId: string | null,
+  ): Promise<TeamErrorPayload | null> {
+    return runLayoutCommand({ type: 'team.layout.moveGroup', groupId, parentId })
+  }
+
+  function moveMember(
+    memberId: string,
+    groupId: string | null,
+    beforeMemberId: string | null = null,
+  ): Promise<TeamErrorPayload | null> {
+    return runLayoutCommand({
+      type: 'team.layout.moveMember',
+      memberId,
+      groupId,
+      beforeMemberId,
+    })
+  }
+
   return {
     teammates,
+    layout,
     loaded,
     ensureLoaded,
     teammateById,
+    createGroup,
+    renameGroup,
+    deleteGroup,
+    moveGroup,
+    moveMember,
   }
 })

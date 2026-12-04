@@ -1,0 +1,457 @@
+<template>
+  <div
+    class="teammate-row-wrap"
+    :class="{
+      'is-dragging': dragging,
+      'is-drop-before': dropHover,
+    }"
+    :draggable="dragArmed"
+    @dragstart="onDragStart"
+    @dragover.prevent="onDragOver"
+    @dragleave="dropHover = false"
+    @drop.prevent="onDrop"
+    @dragend="onDragEnd"
+  >
+    <div class="row-drag-zone">
+      <button
+        class="row-grip"
+        type="button"
+        :title="t('team.groupDragHint')"
+        :aria-label="t('team.groupDragHint')"
+        @mousedown="armDrag"
+      >
+        <GripVertical :size="12" />
+      </button>
+    </div>
+    <button
+      class="teammate-row"
+      :class="{ active: appStore.activeCenterTab === tabIdOf(teammate) }"
+      :data-testid="`teammate-row-${teammate.id}`"
+      :aria-current="appStore.activeCenterTab === tabIdOf(teammate) ? 'true' : undefined"
+      :title="rowTitle(teammate)"
+      @click="appStore.openTeammateTab(teammate.id, teammate.name)"
+    >
+      <span class="teammate-avatar">
+        <TeammateAvatar
+          :seed="teammate.avatarSeed"
+          :hue="teammate.avatarHue"
+          :color="teammate.avatarColor"
+          :url="teammate.avatarUrl"
+          :shape="teammate.avatarShape"
+          :face="teammate.avatarFace"
+          :size="28"
+          :label="teammate.name"
+        />
+        <span
+          class="status-dot"
+          :class="`status-${teammate.status}`"
+          :title="t(`team.status.${teammate.status}`)"
+          aria-hidden="true"
+        ></span>
+      </span>
+      <span class="teammate-main">
+        <span class="teammate-heading">
+          <span class="teammate-name" dir="auto">{{ teammate.name }}</span>
+          <span v-if="teammate.title" class="role-badge" dir="auto">{{ teammate.title }}</span>
+        </span>
+        <span class="teammate-preview">{{ t('team.sidebarSummaryEmpty') }}</span>
+      </span>
+      <span class="teammate-meta">
+        <span class="teammate-time">{{ formatRelativeTime(teammate.updatedAt) }}</span>
+        <!-- 未读徽标占位：真实未读与等待状态由 PA-12 接入 -->
+      </span>
+    </button>
+    <button
+      ref="menuAnchor"
+      class="row-menu-btn"
+      type="button"
+      :title="t('team.groupMoveTo')"
+      :aria-label="t('team.groupMoveTo')"
+      :aria-expanded="menuOpen"
+      :data-testid="`teammate-move-btn-${teammate.id}`"
+      @click.stop="menuOpen = !menuOpen"
+    >
+      <FolderInput :size="13" />
+    </button>
+    <PopoverPanel :open="menuOpen" :anchor="menuAnchor" @close="menuOpen = false">
+      <div class="move-menu" role="menu">
+        <button
+          v-if="groups.length > 0"
+          class="menu-item"
+          type="button"
+          role="menuitem"
+          :class="{ current: currentGroupId === null }"
+          data-testid="move-to-ungrouped"
+          @click="moveTo(null)"
+        >
+          {{ t('team.groupUngrouped') }}
+        </button>
+        <div v-if="groups.length > 0" class="menu-divider" />
+        <button
+          v-for="entry in groups"
+          :key="entry.id"
+          class="menu-item"
+          type="button"
+          role="menuitem"
+          :class="{ current: entry.id === currentGroupId }"
+          :data-testid="`move-to-${entry.id}`"
+          @click="moveTo(entry.id)"
+        >
+          <span class="menu-item-indent" :style="{ width: `${entry.depth * 10}px` }" aria-hidden="true"></span>
+          {{ entry.name }}
+        </button>
+      </div>
+    </PopoverPanel>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { FolderInput, GripVertical } from 'lucide-vue-next'
+import PopoverPanel from '@/components/common/PopoverPanel.vue'
+import { useTeamStore } from '@/stores/team'
+import { useAppStore } from '@/stores/app'
+import { formatRelativeTime } from '@/utils/chat-list-utils'
+import { readDraggedTeammateId, teamMemberDndPayload } from '@/utils/teamSidebarDnd'
+import { flattenTeamGroups } from '@/utils/teamSidebarOrder'
+import type { TeammateSummary } from '@/shared/channels/team'
+import TeammateAvatar from './TeammateAvatar.vue'
+
+const props = defineProps<{
+  teammate: TeammateSummary
+}>()
+
+const { t } = useI18n()
+const teamStore = useTeamStore()
+const appStore = useAppStore()
+
+const menuOpen = ref(false)
+const menuAnchor = ref<HTMLElement | null>(null)
+const dragArmed = ref(false)
+const dragging = ref(false)
+const dropHover = ref(false)
+
+/** 该行当前所在分组；null = 未分组（根区）。 */
+const currentGroupId = computed<string | null>(
+  () => teamStore.layout.memberAssignments[props.teammate.id] ?? null,
+)
+
+/** 平铺后的分组列表（带深度缩进），供「移动到」菜单使用。 */
+const groups = computed(() => flattenTeamGroups(teamStore.layout.groups))
+
+function tabIdOf(teammate: TeammateSummary): string {
+  return `teammate-${teammate.id}`
+}
+
+function rowTitle(teammate: TeammateSummary): string {
+  const status = t(`team.status.${teammate.status}`)
+  return teammate.title ? `${teammate.name} · ${teammate.title} · ${status}` : `${teammate.name} · ${status}`
+}
+
+function onDragStart(event: DragEvent): void {
+  if (!dragArmed.value) {
+    event.preventDefault()
+    return
+  }
+  event.dataTransfer?.setData('text/plain', teamMemberDndPayload(props.teammate.id))
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+  dragging.value = true
+}
+
+/** 松手可能发生在把手之外（改主意了），只听把手自己的 mouseup 会让行永久保持可拖。 */
+function armDrag(): void {
+  dragArmed.value = true
+  window.addEventListener('mouseup', disarmDrag, { once: true })
+}
+
+function disarmDrag(): void {
+  dragArmed.value = false
+  window.removeEventListener('mouseup', disarmDrag)
+}
+
+function onDragOver(): void {
+  dropHover.value = true
+}
+
+/** 落在本行上 = 插到该行之前（同组锚点；主进程再校验）。 */
+function onDrop(event: DragEvent): void {
+  dropHover.value = false
+  const draggedId = readDraggedTeammateId(event)
+  if (!draggedId || draggedId === props.teammate.id) return
+  void teamStore.moveMember(draggedId, currentGroupId.value, props.teammate.id)
+}
+
+function onDragEnd(): void {
+  disarmDrag()
+  dragging.value = false
+}
+
+function moveTo(groupId: string | null): void {
+  menuOpen.value = false
+  if (groupId !== currentGroupId.value) {
+    void teamStore.moveMember(props.teammate.id, groupId)
+  }
+}
+
+onUnmounted(() => window.removeEventListener('mouseup', disarmDrag))
+</script>
+
+<style scoped lang="scss">
+@mixin reset-button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.teammate-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+  transition: background var(--transition-fast);
+
+  &:hover {
+    .row-grip,
+    .row-menu-btn {
+      opacity: 1;
+    }
+  }
+
+  &.is-dragging {
+    opacity: 0.35;
+  }
+
+  &.is-drop-before::before {
+    content: '';
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: -1px;
+    height: 2px;
+    border-radius: var(--radius-full);
+    background: var(--accent-primary);
+    z-index: 1;
+  }
+}
+
+.row-drag-zone {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.row-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 26px;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: grab;
+  transition: opacity var(--transition-fast);
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.teammate-row {
+  @include reset-button;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  text-align: left;
+  width: 100%;
+  transition: background var(--transition-fast), color var(--transition-fast);
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+  }
+
+  &.active {
+    background: var(--surface-glass-active);
+    color: var(--text-primary);
+  }
+}
+
+.row-menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  margin-right: 4px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+
+  &:hover {
+    background: var(--surface-glass);
+    color: var(--text-primary);
+  }
+}
+
+.teammate-avatar {
+  position: relative;
+  display: inline-flex;
+}
+
+// 状态点：颜色按 TeammateStatus 映射，明暗主题均走语义色变量
+.status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--bg-secondary);
+
+  &.status-idle {
+    background: var(--text-disabled);
+  }
+
+  &.status-working {
+    background: var(--success);
+  }
+
+  &.status-waiting {
+    background: var(--warning);
+  }
+
+  &.status-failed {
+    background: var(--error);
+  }
+
+  &.status-responded {
+    background: var(--accent-primary);
+  }
+
+  &.status-asleep {
+    background: var(--text-disabled);
+    opacity: 0.6;
+  }
+}
+
+.teammate-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.teammate-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.teammate-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.role-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--surface-glass);
+  border: 1px solid var(--surface-border);
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  max-width: 90px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.teammate-preview {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.teammate-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.teammate-time {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.move-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  min-width: 160px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+
+  &.current {
+    color: var(--accent-primary);
+    font-weight: 600;
+  }
+}
+
+.menu-item-indent {
+  flex-shrink: 0;
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--surface-border);
+}
+</style>

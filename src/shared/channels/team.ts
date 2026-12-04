@@ -22,6 +22,11 @@ export const TEAM_PREFIX = 'team:'
 /** teamId 的最大长度；超出视为越界参数。 */
 export const TEAM_ID_MAX_LENGTH = 128
 
+/** 侧边栏分组名的长度上限（PA-06）。 */
+export const TEAM_GROUP_NAME_MAX_LENGTH = 40
+/** 分组嵌套层数上限：根之下最多 3 层（PA-06）。 */
+export const TEAM_GROUP_MAX_DEPTH = 3
+
 /** Teammate 持久实体的状态；状态优先级（等待/工作/未读/空闲）在 PA-12 投影。 */
 export const TEAMMATE_STATUSES = [
   'idle',
@@ -122,12 +127,47 @@ export type TeammateTemplateSource = (typeof TEAMMATE_TEMPLATE_SOURCES)[number]
 /** 模板导入是快照：服务端复制字段，不保留对模板的引用。 */
 export type TeammateTemplateDraft = TeammateDraft & { source: TeammateTemplateSource }
 
+/**
+ * 侧边栏分组（PA-06）。嵌套通过 `parentId` 表达（null = 顶层）；
+ * 兄弟顺序由 `groups` 数组顺序决定。
+ */
+export interface TeamGroup {
+  id: string
+  name: string
+  parentId: string | null
+}
+
+/**
+ * 侧边栏布局投影：分组结构 + 成员归属 + 成员顺序。
+ * `memberAssignments` 的键为成员 ID（现为队友 ID，频道接入后同构复用），
+ * 无条目表示未分组。
+ */
+export interface TeamSidebarLayout {
+  /** 每次成功写入 +1；Renderer 据此丢弃过期响应。 */
+  revision: number
+  groups: TeamGroup[]
+  memberAssignments: Record<string, string>
+  /** 成员全局顺序；渲染时按分组过滤。 */
+  memberOrder: string[]
+}
+
+/** 持久化信封；version 不符按损坏回退默认布局。 */
+export interface TeamSidebarLayoutSnapshot extends TeamSidebarLayout {
+  version: 1
+}
+
+/** 空布局的统一构造：主进程默认值、Renderer 初值与非桌面降级共用同一形状。 */
+export function defaultTeamSidebarLayout(): TeamSidebarLayout {
+  return { revision: 0, groups: [], memberAssignments: {}, memberOrder: [] }
+}
+
 /** 团队状态投影。seq 是领域事件水位，Renderer 断档时据此重新拉取。 */
 export interface TeamState {
   seq: number
   asOf: number
   teams: TeamSummary[]
   teammates: TeammateSummary[]
+  layout: TeamSidebarLayout
 }
 
 export type TeamProjectionReason = 'snapshot' | 'changed'
@@ -191,6 +231,47 @@ export interface TeamTeammateImportCommand {
   template: TeammateTemplateDraft
 }
 
+/** 新建分组；parentId 缺省为顶层。 */
+export interface TeamLayoutCreateGroupCommand {
+  type: 'team.layout.createGroup'
+  teamId?: string
+  name: string
+  parentId?: string | null
+}
+
+/** 重命名分组。 */
+export interface TeamLayoutRenameGroupCommand {
+  type: 'team.layout.renameGroup'
+  teamId?: string
+  groupId: string
+  name: string
+}
+
+/** 删除分组：子分组与成员上移一层，成员与分组本身不删除。 */
+export interface TeamLayoutDeleteGroupCommand {
+  type: 'team.layout.deleteGroup'
+  teamId?: string
+  groupId: string
+}
+
+/** 把分组挂到新父级下（追加到该父级末尾）。 */
+export interface TeamLayoutMoveGroupCommand {
+  type: 'team.layout.moveGroup'
+  teamId?: string
+  groupId: string
+  parentId: string | null
+}
+
+/** 移动成员到分组；beforeMemberId 指定插入位置（缺省追加到目标分组末尾）。 */
+export interface TeamLayoutMoveMemberCommand {
+  type: 'team.layout.moveMember'
+  teamId?: string
+  memberId: string
+  /** null = 移出所有分组（未分组）。 */
+  groupId: string | null
+  beforeMemberId?: string | null
+}
+
 /** 后续域命令在此追加；门面是唯一分发入口。 */
 export type TeamCommand =
   | TeamStateCommand
@@ -199,8 +280,17 @@ export type TeamCommand =
   | TeamTeammateUpdateCommand
   | TeamTeammateArchiveCommand
   | TeamTeammateImportCommand
+  | TeamLayoutCreateGroupCommand
+  | TeamLayoutRenameGroupCommand
+  | TeamLayoutDeleteGroupCommand
+  | TeamLayoutMoveGroupCommand
+  | TeamLayoutMoveMemberCommand
 
-export type TeamCommandValue = TeamState | TeamHealthReport | TeammateSummary
+export type TeamCommandValue =
+  | TeamState
+  | TeamHealthReport
+  | TeammateSummary
+  | TeamSidebarLayout
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

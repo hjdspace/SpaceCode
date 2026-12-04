@@ -407,7 +407,7 @@ async function load(): Promise<void> {
 }
 
 function errorMessage(error: TeamErrorPayload): string {
-  return error.known ? t(error.i18nKey) : t('team.errors.unknown')
+  return error.known ? t(error.i18nKey, error.params) : t('team.errors.unknown')
 }
 
 function select(teammate: TeammateSummary): void {

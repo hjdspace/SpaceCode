@@ -14,6 +14,12 @@ import { reactive } from 'vue'
 const H = vi.hoisted(() => ({
   listeners: [] as Array<(event: Record<string, unknown>) => void>,
   teammates: [] as Array<Record<string, unknown>>,
+  layout: {
+    revision: 0,
+    groups: [] as Array<Record<string, unknown>>,
+    memberAssignments: {} as Record<string, string>,
+    memberOrder: [] as string[],
+  },
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -29,7 +35,7 @@ vi.mock('@/services/electronAPI', () => ({
     team: {
       state: vi.fn(async () => ({
         ok: true as const,
-        value: { seq: 1, asOf: 0, teams: [], teammates: H.teammates },
+        value: { seq: 1, asOf: 0, teams: [], teammates: H.teammates, layout: H.layout },
       })),
       onProjection: vi.fn((listener: (event: Record<string, unknown>) => void) => {
         H.listeners.push(listener)
@@ -37,6 +43,10 @@ vi.mock('@/services/electronAPI', () => ({
           H.listeners = H.listeners.filter((entry) => entry !== listener)
         }
       }),
+      command: vi.fn(async () => ({
+        ok: true as const,
+        value: H.layout,
+      })),
     },
   },
 }))
@@ -53,6 +63,7 @@ vi.mock('@/stores/app', () => ({
 }))
 
 import TeamSidebarSection from '../TeamSidebarSection.vue'
+import { api } from '@/services/electronAPI'
 
 function teammate(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -88,6 +99,13 @@ beforeEach(() => {
   setActivePinia(createPinia())
   H.listeners = []
   H.teammates = []
+  H.layout = {
+    revision: 0,
+    groups: [],
+    memberAssignments: {},
+    memberOrder: [],
+  }
+  localStorage.clear()
   // reactive：点击改 activeCenterTab 后选中态要即时反映
   appProbe.store = reactive({
     activeCenterTab: '',
@@ -149,5 +167,222 @@ describe('TeamSidebarSection', () => {
     await flushPromises()
 
     expect(rowOf(wrapper, 'tm-2').text()).toContain('Forge')
+  })
+})
+
+describe('TeamSidebarSection groups', () => {
+  function seedGroupedLayout(): void {
+    H.teammates = [teammate('tm-1', { name: 'Scout' }), teammate('tm-2', { name: 'Forge' })]
+    H.layout = {
+      revision: 1,
+      groups: [
+        { id: 'grp-1', name: 'Launch', parentId: null },
+        { id: 'grp-2', name: 'Rivals', parentId: 'grp-1' },
+      ],
+      memberAssignments: { 'tm-1': 'grp-1' },
+      memberOrder: ['tm-1', 'tm-2'],
+    }
+  }
+
+  function dataTransferOf(teammateId: string): { getData: (type: string) => string } {
+    return {
+      getData: (type: string) => (type === 'text/plain' ? `team-member:${teammateId}` : ''),
+    }
+  }
+
+  it('renders nested groups with members inside and ungrouped teammates at the root', async () => {
+    seedGroupedLayout()
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="group-grp-1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="group-grp-2"]').exists()).toBe(true)
+
+    // tm-1 在分组里；tm-2 未分组留在根区
+    expect(
+      wrapper.find('#group-body-grp-1 [data-testid="teammate-row-tm-1"]').exists(),
+    ).toBe(true)
+    expect(rowOf(wrapper, 'tm-2').exists()).toBe(true)
+    expect(
+      wrapper.find('#group-body-grp-1 [data-testid="teammate-row-tm-2"]').exists(),
+    ).toBe(false)
+
+    // 分组头显示名字与成员数；空分组显示可拖入提示
+    expect(wrapper.find('[data-testid="group-toggle-grp-1"]').text()).toContain('Launch')
+    expect(wrapper.find('[data-testid="group-toggle-grp-1"]').text()).toContain('1')
+    expect(wrapper.find('[data-testid="group-grp-2"] .group-empty').exists()).toBe(true)
+  })
+
+  it('collapses and expands a group on header click and persists the collapsed id', async () => {
+    seedGroupedLayout()
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    const toggle = wrapper.find('[data-testid="group-toggle-grp-1"]')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+
+    await toggle.trigger('click')
+
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    // v-show 折叠：组体不再显示
+    expect(
+      (wrapper.find('#group-body-grp-1').element as HTMLElement).style.display,
+    ).toBe('none')
+    // 折叠状态写进 localStorage（重启后恢复）
+    expect(JSON.parse(localStorage.getItem('spacecode:team-sidebar-collapsed:v1') ?? '[]')).toEqual(['grp-1'])
+
+    await toggle.trigger('click')
+
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(
+      (wrapper.find('#group-body-grp-1').element as HTMLElement).style.display,
+    ).toBe('')
+  })
+
+  it('creates a root group through the inline editor', async () => {
+    H.teammates = [teammate('tm-1', { name: 'Scout' })]
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="create-group-btn"]').trigger('click')
+    const editor = wrapper.find('[data-testid="group-create-input"]')
+    expect(editor.exists()).toBe(true)
+
+    await editor.setValue('Launch')
+    await editor.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(vi.mocked(api.team.command)).toHaveBeenCalledWith({
+      type: 'team.layout.createGroup',
+      name: 'Launch',
+      parentId: null,
+    })
+    // 成功后编辑器关闭
+    expect(wrapper.find('[data-testid="group-create-input"]').exists()).toBe(false)
+  })
+
+  it('renames a group through the header menu', async () => {
+    seedGroupedLayout()
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="group-menu-grp-1"]').trigger('click')
+    await wrapper.find('[data-testid="group-rename-menu-grp-1"]').trigger('click')
+
+    const editor = wrapper.find('[data-testid="group-rename-input-grp-1"]')
+    expect((editor.element as HTMLInputElement).value).toBe('Launch')
+
+    await editor.setValue('Launch Pad')
+    await editor.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(vi.mocked(api.team.command)).toHaveBeenCalledWith({
+      type: 'team.layout.renameGroup',
+      groupId: 'grp-1',
+      name: 'Launch Pad',
+    })
+  })
+
+  it('deletes a group through the header menu', async () => {
+    seedGroupedLayout()
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="group-menu-grp-1"]').trigger('click')
+    await wrapper.find('[data-testid="group-delete-grp-1"]').trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(api.team.command)).toHaveBeenCalledWith({
+      type: 'team.layout.deleteGroup',
+      groupId: 'grp-1',
+    })
+  })
+
+  it('cancels the group editor with Escape without sending a command', async () => {
+    H.teammates = [teammate('tm-1', { name: 'Scout' })]
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="create-group-btn"]').trigger('click')
+    const editor = wrapper.find('[data-testid="group-create-input"]')
+    await editor.setValue('Launch')
+    await editor.trigger('keydown', { key: 'Escape' })
+
+    expect(wrapper.find('[data-testid="group-create-input"]').exists()).toBe(false)
+    expect(vi.mocked(api.team.command)).not.toHaveBeenCalled()
+  })
+
+  it('drops a teammate onto a group body to move it into that group', async () => {
+    seedGroupedLayout()
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await wrapper.find('#group-body-grp-2').trigger('drop', {
+      dataTransfer: dataTransferOf('tm-2'),
+    })
+    await flushPromises()
+
+    expect(vi.mocked(api.team.command)).toHaveBeenCalledWith({
+      type: 'team.layout.moveMember',
+      memberId: 'tm-2',
+      groupId: 'grp-2',
+      beforeMemberId: null,
+    })
+  })
+
+  it('drops a teammate onto a member row to insert it before that row', async () => {
+    seedGroupedLayout()
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await rowOf(wrapper, 'tm-1').trigger('drop', {
+      dataTransfer: dataTransferOf('tm-2'),
+    })
+    await flushPromises()
+
+    expect(vi.mocked(api.team.command)).toHaveBeenCalledWith({
+      type: 'team.layout.moveMember',
+      memberId: 'tm-2',
+      groupId: 'grp-1',
+      beforeMemberId: 'tm-1',
+    })
+  })
+
+  it('moves a teammate via the row menu (non-drag path)', async () => {
+    seedGroupedLayout()
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="teammate-move-btn-tm-2"]').trigger('click')
+    const item = document.querySelector('[data-testid="move-to-grp-1"]')
+    expect(item).not.toBeNull()
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+
+    expect(vi.mocked(api.team.command)).toHaveBeenCalledWith({
+      type: 'team.layout.moveMember',
+      memberId: 'tm-2',
+      groupId: 'grp-1',
+      beforeMemberId: null,
+    })
+  })
+
+  it('disables creating a subgroup when the nesting depth limit is reached', async () => {
+    H.teammates = [teammate('tm-1', { name: 'Scout' })]
+    H.layout = {
+      revision: 1,
+      groups: [
+        { id: 'grp-1', name: 'Level 1', parentId: null },
+        { id: 'grp-2', name: 'Level 2', parentId: 'grp-1' },
+        { id: 'grp-3', name: 'Level 3', parentId: 'grp-2' },
+      ],
+      memberAssignments: { 'tm-1': 'grp-3' },
+      memberOrder: ['tm-1'],
+    }
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="group-add-grp-2"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="group-add-grp-3"]').attributes('disabled')).toBeDefined()
   })
 })

@@ -34,6 +34,13 @@ export type TeamErrorCode =
   | 'runNotStoppable'
   | 'approvalPending'
   | 'softLimitReached'
+  // missing：布局命令里的 groupId 合法但库里没有（PA-06）
+  | 'groupNotFound'
+  // refused：分组名校验（空 / 超长 / 重名）与布局结构校验（环等）（PA-06）
+  | 'invalidGroupName'
+  | 'invalidLayout'
+  // refused：分组嵌套超过层数上限（PA-06）
+  | 'groupDepthExceeded'
   // conflict：工作流运行中拒绝编辑或重复启动
   | 'workflowRunning'
   // unavailable：数据库连接或健康检查不可用
@@ -66,6 +73,10 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   runNotStoppable: 'refused',
   approvalPending: 'refused',
   softLimitReached: 'refused',
+  groupNotFound: 'missing',
+  invalidGroupName: 'refused',
+  invalidLayout: 'refused',
+  groupDepthExceeded: 'refused',
   workflowRunning: 'conflict',
   databaseUnavailable: 'unavailable',
   migrationFailed: 'unavailable',

@@ -3,78 +3,105 @@
     <div class="team-section-header">
       <span class="section-title">{{ t('team.sidebarSection') }}</span>
       <span v-if="activeTeammates.length > 0" class="section-count">{{ activeTeammates.length }}</span>
+      <button
+        class="section-add"
+        type="button"
+        :title="t('team.groupCreate')"
+        :aria-label="t('team.groupCreate')"
+        data-testid="create-group-btn"
+        @click="mode = mode === 'create' ? 'idle' : 'create'"
+      >
+        <Plus :size="12" />
+      </button>
     </div>
-    <p v-if="activeTeammates.length === 0" class="team-empty">{{ t('team.sidebarEmpty') }}</p>
-    <ul v-else class="teammate-list">
-      <li v-for="teammate in activeTeammates" :key="teammate.id">
-        <button
-          class="teammate-row"
-          :class="{ active: appStore.activeCenterTab === tabIdOf(teammate) }"
-          :data-testid="`teammate-row-${teammate.id}`"
-          :aria-current="appStore.activeCenterTab === tabIdOf(teammate) ? 'true' : undefined"
-          :title="rowTitle(teammate)"
-          @click="appStore.openTeammateTab(teammate.id, teammate.name)"
-        >
-          <span class="teammate-avatar">
-            <TeammateAvatar
-              :seed="teammate.avatarSeed"
-              :hue="teammate.avatarHue"
-              :color="teammate.avatarColor"
-              :url="teammate.avatarUrl"
-              :shape="teammate.avatarShape"
-              :face="teammate.avatarFace"
-              :size="28"
-              :label="teammate.name"
-            />
-            <span
-              class="status-dot"
-              :class="`status-${teammate.status}`"
-              :title="t(`team.status.${teammate.status}`)"
-              aria-hidden="true"
-            ></span>
-          </span>
-          <span class="teammate-main">
-            <span class="teammate-heading">
-              <span class="teammate-name" dir="auto">{{ teammate.name }}</span>
-              <span v-if="teammate.title" class="role-badge" dir="auto">{{ teammate.title }}</span>
-            </span>
-            <span class="teammate-preview">{{ t('team.sidebarSummaryEmpty') }}</span>
-          </span>
-          <span class="teammate-meta">
-            <span class="teammate-time">{{ formatRelativeTime(teammate.updatedAt) }}</span>
-            <!-- 未读徽标占位：真实未读与等待状态由 PA-12 接入 -->
-          </span>
-        </button>
-      </li>
-    </ul>
+    <p v-if="activeTeammates.length === 0 && rootGroups.length === 0" class="team-empty">
+      {{ t('team.sidebarEmpty') }}
+    </p>
+    <div
+      v-else
+      class="section-body"
+      :class="{ 'is-drop-target': rootDropHover }"
+      @dragover.prevent="rootDropHover = true"
+      @dragleave="rootDropHover = false"
+      @drop.prevent="onRootDrop"
+    >
+      <TeamGroupNameEditor
+        v-if="mode === 'create'"
+        :placeholder="t('team.groupNamePlaceholder')"
+        test-id="group-create-input"
+        @save="onCreateGroupSave"
+        @cancel="mode = 'idle'"
+      />
+      <ul class="group-list">
+        <li v-for="group in rootGroups" :key="group.id">
+          <TeamGroupNode :group="group" :depth="1" />
+        </li>
+      </ul>
+      <ul v-if="ungroupedTeammates.length > 0" class="teammate-list">
+        <li v-for="teammate in ungroupedTeammates" :key="teammate.id">
+          <TeammateSidebarRow :teammate="teammate" />
+        </li>
+      </ul>
+      <p v-else-if="rootGroups.length > 0" class="team-empty-inline">{{ t('team.groupUngroupedEmpty') }}</p>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Plus } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
-import { useAppStore } from '@/stores/app'
-import { formatRelativeTime } from '@/utils/chat-list-utils'
+import { readDraggedTeammateId } from '@/utils/teamSidebarDnd'
+import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
 import type { TeammateSummary } from '@/shared/channels/team'
-import TeammateAvatar from './TeammateAvatar.vue'
+import TeamGroupNameEditor from './TeamGroupNameEditor.vue'
+import TeamGroupNode from './TeamGroupNode.vue'
+import TeammateSidebarRow from './TeammateSidebarRow.vue'
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
-const appStore = useAppStore()
+
+const mode = ref<'idle' | 'create'>('idle')
+const rootDropHover = ref(false)
 
 /** 归档队友留在历史里（PA-07 工单交接），但不再出现在活跃名单上。 */
 const activeTeammates = computed<TeammateSummary[]>(() =>
   teamStore.teammates.filter((teammate) => teammate.archivedAt === null),
 )
 
-function tabIdOf(teammate: TeammateSummary): string {
-  return `teammate-${teammate.id}`
+const groupedMemberIds = computed(
+  () => new Set(Object.keys(teamStore.layout.memberAssignments)),
+)
+
+/** 顶层分组（按数组顺序 = 保存顺序）。 */
+const rootGroups = computed(() =>
+  teamStore.layout.groups.filter((group) => group.parentId === null),
+)
+
+/** 未分组队友，按全局成员顺序渲染。 */
+const ungroupedTeammates = computed<TeammateSummary[]>(() =>
+  sortTeammatesByLayoutOrder(
+    activeTeammates.value.filter(
+      (teammate) => !groupedMemberIds.value.has(teammate.id),
+    ),
+    teamStore.layout.memberOrder,
+  ),
+)
+
+async function onCreateGroupSave(name: string): Promise<void> {
+  mode.value = 'idle'
+  const error = await teamStore.createGroup(name, null)
+  if (error) mode.value = 'create'
 }
 
-function rowTitle(teammate: TeammateSummary): string {
-  const status = t(`team.status.${teammate.status}`)
-  return teammate.title ? `${teammate.name} · ${teammate.title} · ${status}` : `${teammate.name} · ${status}`
+/** 落在根区（分组之外的空白）= 移回未分组。 */
+function onRootDrop(event: DragEvent): void {
+  rootDropHover.value = false
+  const draggedId = readDraggedTeammateId(event)
+  if (!draggedId) return
+  const currentGroup = teamStore.layout.memberAssignments[draggedId] ?? null
+  if (currentGroup !== null) void teamStore.moveMember(draggedId, null)
 }
 
 onMounted(() => {
@@ -83,13 +110,6 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
-@mixin reset-button {
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-family: inherit;
-}
-
 .team-sidebar-section {
   display: flex;
   flex-direction: column;
@@ -117,145 +137,56 @@ onMounted(() => {
   }
 }
 
+.section-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+
+  &:hover {
+    background: var(--surface-glass);
+    color: var(--text-primary);
+  }
+}
+
 .team-empty {
   padding: 0 12px 6px;
   font-size: 11.5px;
   color: var(--text-muted);
 }
 
+.team-empty-inline {
+  padding: 2px 12px 4px;
+  font-size: 10.5px;
+  color: var(--text-disabled);
+}
+
+.section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: var(--radius-md);
+  transition: box-shadow var(--transition-fast), background var(--transition-fast);
+
+  &.is-drop-target {
+    box-shadow: inset 0 0 0 1.5px var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 6%, transparent);
+  }
+}
+
+.group-list,
 .teammate-list {
   list-style: none;
   display: flex;
   flex-direction: column;
   gap: 1px;
-}
-
-.teammate-row {
-  @include reset-button;
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  gap: 9px;
-  align-items: center;
-  padding: 6px 8px;
-  border-radius: var(--radius-md);
-  color: var(--text-secondary);
-  text-align: left;
-  width: 100%;
-  transition: background var(--transition-fast), color var(--transition-fast);
-
-  &:hover {
-    background: var(--surface-glass-hover);
-    color: var(--text-primary);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--accent-primary);
-    outline-offset: -2px;
-  }
-
-  &.active {
-    background: var(--surface-glass-active);
-    color: var(--text-primary);
-  }
-}
-
-.teammate-avatar {
-  position: relative;
-  display: inline-flex;
-}
-
-// 状态点：颜色按 TeammateStatus 映射，明暗主题均走语义色变量
-.status-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 2px solid var(--bg-secondary);
-
-  &.status-idle {
-    background: var(--text-disabled);
-  }
-
-  &.status-working {
-    background: var(--success);
-  }
-
-  &.status-waiting {
-    background: var(--warning);
-  }
-
-  &.status-failed {
-    background: var(--error);
-  }
-
-  &.status-responded {
-    background: var(--accent-primary);
-  }
-
-  &.status-asleep {
-    background: var(--text-disabled);
-    opacity: 0.6;
-  }
-}
-
-.teammate-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.teammate-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.teammate-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.role-badge {
-  flex: none;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--surface-glass);
-  border: 1px solid var(--surface-border);
-  padding: 1px 6px;
-  border-radius: var(--radius-full);
-  max-width: 90px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.teammate-preview {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.teammate-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-
-.teammate-time {
-  font-size: 10px;
-  color: var(--text-muted);
-  white-space: nowrap;
 }
 </style>

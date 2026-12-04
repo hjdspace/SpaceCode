@@ -54,6 +54,7 @@ export class TeamDatabaseError extends Error {
 export type TeamTable =
   | 'teams'
   | 'teammates'
+  | 'team_layout'
   | 'legacy_imports'
   | 'import_quarantine'
   | 'tickets'

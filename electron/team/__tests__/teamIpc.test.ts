@@ -91,7 +91,13 @@ describe('registerTeamIPCHandlers', () => {
 
     expect(state).toEqual({
       ok: true,
-      value: { seq: 0, asOf: expect.any(Number), teams: [], teammates: [] },
+      value: {
+        seq: 0,
+        asOf: expect.any(Number),
+        teams: [],
+        teammates: [],
+        layout: { revision: 0, groups: [], memberAssignments: {}, memberOrder: [] },
+      },
     })
     if (!health.ok) throw new Error(`unexpected health error: ${health.error.code}`)
     expect(health.value).toMatchObject({ ok: true, schemaVersion: expect.any(Number) })

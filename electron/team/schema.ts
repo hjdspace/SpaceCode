@@ -164,6 +164,18 @@ ALTER TABLE teammates ADD COLUMN avatar_shape TEXT;
 ALTER TABLE teammates ADD COLUMN avatar_face TEXT;
 `
 
+/**
+ * PA-06 侧边栏分组布局：每个团队一行版本化 JSON 快照。
+ * 读取时做严格形状校验，损坏回退默认布局（version 信封在 snapshot_json 内）。
+ */
+const MIGRATION_V5 = `
+CREATE TABLE IF NOT EXISTS team_layout (
+  team_id TEXT PRIMARY KEY,
+  snapshot_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -180,6 +192,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 4,
     up: (db) => db.exec(MIGRATION_V4),
+  },
+  {
+    version: 5,
+    up: (db) => db.exec(MIGRATION_V5),
   },
 ]
 

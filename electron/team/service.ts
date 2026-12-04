@@ -19,6 +19,13 @@ import {
 } from './errors'
 import { DEFAULT_TEAM_ID, DEFAULT_TEAM_NAME } from './constants'
 import {
+  normalizeTeamGroupName,
+  readTeamSidebarLayout,
+  teamGroupDepth,
+  teamSubtreeHeight,
+  writeTeamSidebarLayout,
+} from './layout'
+import {
   archiveTeammateRow,
   defaultTeammateAvatarSeed,
   findTeammateRow,
@@ -31,13 +38,16 @@ import {
   updateTeammateRow,
 } from './teammates'
 import {
+  TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
   type TeamCommandValue,
   type TeamHealthReport,
   type TeamProjectionEvent,
   type TeamProjectionReason,
+  type TeamSidebarLayout,
   type TeamState,
   type TeamSummary,
+  type TeamGroup,
   type TeammateSummary,
 } from '@/shared/channels/team'
 
@@ -46,6 +56,8 @@ export interface CreateTeamServiceOptions {
   now?: () => Date
   /** 测试注入稳定 ID；缺省使用随机 UUID。 */
   newTeammateId?: () => string
+  /** 测试注入稳定分组 ID；缺省使用随机 UUID。 */
+  newGroupId?: () => string
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -97,6 +109,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const { db } = options
   const now = options.now ?? (() => new Date())
   const newTeammateId = options.newTeammateId ?? (() => randomUUID())
+  const newGroupId = options.newGroupId ?? (() => randomUUID())
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
 
@@ -124,12 +137,17 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return withDatabase(() => listTeammateRows(db.connection, teamId))
   }
 
+  function readLayout(teamId: string): TeamSidebarLayout {
+    return withDatabase(() => readTeamSidebarLayout(db.connection, teamId))
+  }
+
   function buildState(teamId?: string): TeamState {
     return {
       seq,
       asOf: now().getTime(),
       teams: readTeams(teamId),
       teammates: readTeammates(teamId),
+      layout: readLayout(teamId ?? DEFAULT_TEAM_ID),
     }
   }
 
@@ -252,6 +270,179 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return insertTeammate(record.teamId, template)
   }
 
+  /** 布局写命令的收尾：落库、广播、回读已修复布局。 */
+  function commitLayout(
+    teamId: string,
+    next: TeamSidebarLayout,
+  ): TeamSidebarLayout {
+    withDatabase(() =>
+      writeTeamSidebarLayout(db.connection, teamId, next, now().toISOString()),
+    )
+    publish('changed')
+    return readLayout(teamId)
+  }
+
+  function renameLayoutGroup(record: Record<string, unknown>): TeamSidebarLayout {
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const layout = readLayout(teamId)
+    const group = requireLayoutGroup(layout, record.groupId)
+    const name = normalizeTeamGroupName(record.name, layout.groups, group.id)
+    const next: TeamSidebarLayout = {
+      ...layout,
+      revision: layout.revision + 1,
+      groups: layout.groups.map((entry) =>
+        entry.id === group.id ? { ...entry, name } : entry,
+      ),
+    }
+    return commitLayout(teamId, next)
+  }
+
+  /** 删除分组：子分组与直接成员上移一层（顶层分组成员回未分组），成员本身不删。 */
+  function deleteLayoutGroup(record: Record<string, unknown>): TeamSidebarLayout {
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const layout = readLayout(teamId)
+    const group = requireLayoutGroup(layout, record.groupId)
+
+    const groups = layout.groups
+      .filter((entry) => entry.id !== group.id)
+      .map((entry) =>
+        entry.parentId === group.id ? { ...entry, parentId: group.parentId } : entry,
+      )
+    const memberAssignments: Record<string, string> = {}
+    for (const [memberId, groupId] of Object.entries(layout.memberAssignments)) {
+      if (groupId === group.id) {
+        if (group.parentId !== null) memberAssignments[memberId] = group.parentId
+      } else {
+        memberAssignments[memberId] = groupId
+      }
+    }
+    const next: TeamSidebarLayout = {
+      ...layout,
+      revision: layout.revision + 1,
+      groups,
+      memberAssignments,
+    }
+    return commitLayout(teamId, next)
+  }
+
+  function moveLayoutGroup(record: Record<string, unknown>): TeamSidebarLayout {
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const layout = readLayout(teamId)
+    const group = requireLayoutGroup(layout, record.groupId)
+
+    let parentId: string | null = null
+    if (record.parentId !== undefined && record.parentId !== null) {
+      const parent = requireLayoutGroup(layout, record.parentId)
+      if (parent.id === group.id) throw teamError('invalidLayout')
+      parentId = parent.id
+      const byId = new Map(layout.groups.map((entry) => [entry.id, entry] as const))
+      // 环：目标父级在自身的子孙链上（含直接子分组）
+      let cursor: TeamGroup | undefined = parent
+      while (cursor) {
+        if (cursor.id === group.id) throw teamError('invalidLayout')
+        cursor = cursor.parentId !== null ? byId.get(cursor.parentId) : undefined
+      }
+      // 深度：被移动子树挂到新父级后，最深点不得超过层数上限
+      const subtreeDepth = teamSubtreeHeight(group, byId)
+      if (teamGroupDepth(parent, byId) + subtreeDepth > TEAM_GROUP_MAX_DEPTH) {
+        throw teamError('groupDepthExceeded', { limit: TEAM_GROUP_MAX_DEPTH })
+      }
+    }
+
+    // 挂到新父级末尾：从原位移除，追加到数组尾部（兄弟顺序 = 数组相对顺序）
+    const groups = [
+      ...layout.groups.filter((entry) => entry.id !== group.id),
+      { ...group, parentId },
+    ]
+    const next: TeamSidebarLayout = {
+      ...layout,
+      revision: layout.revision + 1,
+      groups,
+    }
+    return commitLayout(teamId, next)
+  }
+
+  function moveLayoutMember(record: Record<string, unknown>): TeamSidebarLayout {
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const memberId = record.memberId
+    if (!isTeammateId(memberId)) throw teamError('invalidTeammateId')
+    const row = withDatabase(() => findTeammateRow(db.connection, teamId, memberId))
+    if (!row) throw teamError('teammateNotFound', { teammateId: memberId })
+
+    const layout = readLayout(teamId)
+    let groupId: string | null = null
+    if (record.groupId !== undefined && record.groupId !== null) {
+      groupId = requireLayoutGroup(layout, record.groupId).id
+    }
+
+    let beforeMemberId: string | null = null
+    const rawBefore = record.beforeMemberId
+    if (rawBefore !== undefined && rawBefore !== null) {
+      if (!isTeammateId(rawBefore)) throw teamError('invalidTeammateId')
+      const anchor = rawBefore
+      const beforeRow = withDatabase(() =>
+        findTeammateRow(db.connection, teamId, anchor),
+      )
+      if (!beforeRow) throw teamError('teammateNotFound', { teammateId: anchor })
+      // 锚点必须已在目标分组，否则插入位置无意义
+      const anchorGroup = layout.memberAssignments[anchor] ?? null
+      if (anchorGroup !== groupId) throw teamError('invalidLayout')
+      beforeMemberId = anchor
+    }
+
+    const memberAssignments = { ...layout.memberAssignments }
+    if (groupId === null) delete memberAssignments[memberId]
+    else memberAssignments[memberId] = groupId
+
+    const orderWithout = layout.memberOrder.filter((id) => id !== memberId)
+    const memberOrder =
+      beforeMemberId === null
+        ? [...orderWithout, memberId]
+        : orderWithout.flatMap((id) => (id === beforeMemberId ? [memberId, id] : [id]))
+
+    const next: TeamSidebarLayout = {
+      ...layout,
+      revision: layout.revision + 1,
+      memberAssignments,
+      memberOrder,
+    }
+    return commitLayout(teamId, next)
+  }
+
+  function requireLayoutGroup(
+    layout: TeamSidebarLayout,
+    groupId: unknown,
+  ): TeamGroup {
+    if (typeof groupId !== 'string' || groupId.trim() === '') {
+      throw teamError('groupNotFound')
+    }
+    const group = layout.groups.find((entry) => entry.id === groupId)
+    if (!group) throw teamError('groupNotFound', { groupId })
+    return group
+  }
+
+  function createLayoutGroup(record: Record<string, unknown>): TeamSidebarLayout {
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    const layout = readLayout(teamId)
+    const name = normalizeTeamGroupName(record.name, layout.groups)
+    let parentId: string | null = null
+    if (record.parentId !== undefined && record.parentId !== null) {
+      const parent = requireLayoutGroup(layout, record.parentId)
+      parentId = parent.id
+      const byId = new Map(layout.groups.map((group) => [group.id, group] as const))
+      // 新组深度 = 父组深度 + 1；超上限拒绝
+      if (teamGroupDepth(parent, byId) + 1 > TEAM_GROUP_MAX_DEPTH) {
+        throw teamError('groupDepthExceeded', { limit: TEAM_GROUP_MAX_DEPTH })
+      }
+    }
+    const next: TeamSidebarLayout = {
+      ...layout,
+      revision: layout.revision + 1,
+      groups: [...layout.groups, { id: newGroupId(), name, parentId }],
+    }
+    return commitLayout(teamId, next)
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -268,6 +459,16 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return archiveTeammate(record)
       case 'team.teammate.import':
         return importTeammate(record)
+      case 'team.layout.createGroup':
+        return createLayoutGroup(record)
+      case 'team.layout.renameGroup':
+        return renameLayoutGroup(record)
+      case 'team.layout.deleteGroup':
+        return deleteLayoutGroup(record)
+      case 'team.layout.moveGroup':
+        return moveLayoutGroup(record)
+      case 'team.layout.moveMember':
+        return moveLayoutMember(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }
