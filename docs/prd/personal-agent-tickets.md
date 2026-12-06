@@ -75,7 +75,7 @@
 - [x] 每条 issue 含「本 ticket 不做」，明确与相邻 ticket 的边界
 - [x] Spec、ADR 0021/0022、CONTEXT 已补充「引擎原生 Agent Team 与持久 Teammate 的命名边界」与「Factory 基础设施复用」两节
 - [x] UI 原型 `docs/prototypes/personal-agent-team.html` 已浏览器验收通过，作为 PA-05/11/18 的视觉基准
-- [ ] PA-27 负责在实现完成后再次核对文档与代码的一致性
+- [x] PA-27 负责在实现完成后再次核对文档与代码的一致性（见 `electron/team/__tests__/e2e-acceptance.test.ts` 的 documentation consistency 测试组）
 
 ## 已知风险（随 ticket 交付，不在某一条内单独解决）
 

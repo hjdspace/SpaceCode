@@ -660,10 +660,12 @@ watch(() => props.workflowId, (id) => {
 .form-input--depth {
   width: 64px;
   text-align: center;
+  appearance: textfield;
   -moz-appearance: textfield;
 
   &::-webkit-inner-spin-button,
   &::-webkit-outer-spin-button {
+    appearance: none;
     -webkit-appearance: none;
     margin: 0;
   }
