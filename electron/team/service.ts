@@ -98,6 +98,18 @@ import {
   updateWorkflowRow,
 } from './workflows'
 import {
+  createWorkflowRunRow,
+  getWorkflowRunRow,
+  isWorkflowRunIdValue,
+  listWorkflowRunRows,
+  updateWorkflowRunStateRow,
+} from './workflowRuns'
+import {
+  createWorkflowExecutor,
+  type WorkflowExecutor,
+  type WorkflowExecutorHooks,
+} from './workflowExecutor'
+import {
   ROUTER_TEAMMATE_ID,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
@@ -126,6 +138,7 @@ import {
   type ChannelTaskStatus,
   type ChannelTaskPath,
   type WorkflowSummary,
+  type WorkflowRunSummary,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -143,6 +156,15 @@ export interface CreateTeamServiceOptions {
   newChannelTaskId?: () => string
   /** 测试注入稳定 Workflow ID；缺省使用随机 UUID。 */
   newWorkflowId?: () => string
+  /** 测试注入稳定 Workflow Run ID；缺省使用随机 UUID。 */
+  newWorkflowRunId?: () => string
+  /**
+   * PA-22 #151：Workflow 执行器的 teammate 步骤运行器。
+   * 生产由上层注入真实引擎桥接；测试注入假。
+   * 缺省为 null —— 不注入时 start/run 命令只创建 Run 记录但不执行步骤
+   *（用于纯 CRUD 场景或尚未接入引擎的环境）。
+   */
+  stepRunner?: WorkflowExecutorHooks['runStep']
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -154,6 +176,8 @@ export interface TeamService {
   health(): TeamHealthReport
   /** 统一命令入口；未知命令返回 unknownCommand，形态非法返回 invalidCommand。 */
   execute(command: unknown): TeamCommandValue
+  /** 异步命令入口（workflow run/stop/retry/approve）；同步命令仍走 execute。 */
+  executeAsync(command: unknown): Promise<TeamCommandValue>
   /** 订阅投影变化；订阅时立即收到当前快照，返回退订函数。 */
   subscribe(listener: TeamProjectionListener): () => void
   /** 本轮命令落地后推进水位并广播；后续 ticket 的写命令在提交成功后调用。 */
@@ -199,6 +223,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newChannelId = options.newChannelId ?? (() => randomUUID())
   const newChannelTaskId = options.newChannelTaskId ?? (() => randomUUID())
   const newWorkflowId = options.newWorkflowId ?? (() => randomUUID())
+  const newWorkflowRunId = options.newWorkflowRunId ?? (() => randomUUID())
+  const stepRunner = options.stepRunner
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
 
@@ -1049,6 +1075,195 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return { deleted }
   }
 
+  // ── Workflow Run 命令（PA-22 #151） ────────────────────────────────────
+
+  /**
+   * 创建 Workflow Executor（惰性）。
+   * stepRunner 未注入时返回 null —— 只落 Run 记录不执行步骤。
+   */
+  function getExecutor(): WorkflowExecutor | null {
+    if (!stepRunner) return null
+    return createWorkflowExecutor({
+      db: db.connection,
+      now,
+      hooks: { runStep: stepRunner },
+    })
+  }
+
+  /**
+   * 启动工作流运行（PA-22 #151）。
+   * 冻结定义快照、创建 Run 记录与步骤，然后交给执行器推进。
+   * stepRunner 未注入时只创建 Run 记录（用于 CRUD 测试或未接入引擎的环境）。
+   */
+  async function startWorkflowRunCommand(record: Record<string, unknown>): Promise<WorkflowRunSummary> {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const workflow = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!workflow || workflow.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    if (workflow.state !== 'active') throw teamError('invalidWorkflowState')
+
+    // 冻结定义快照
+    const snapshotJson = JSON.stringify({
+      id: workflow.id,
+      name: workflow.name,
+      steps: workflow.steps.map((s) => ({
+        position: s.position,
+        kind: s.kind,
+        teammateId: s.teammateId,
+        modelOverride: s.modelOverride,
+        providerOverride: s.providerOverride,
+        instruction: s.instruction,
+      })),
+    })
+
+    // 从快照恢复步骤（而非从定义读取，确保快照隔离）
+    const snapshot = JSON.parse(snapshotJson) as {
+      steps: Array<{
+        kind: 'teammate' | 'approval'
+        teammateId: string | null
+        modelOverride: string | null
+        providerOverride: string | null
+        instruction: string
+      }>
+    }
+    const steps = normalizeWorkflowSteps(snapshot.steps)
+
+    const runId = newWorkflowRunId()
+    const at = now().toISOString()
+    withDatabase(() =>
+      createWorkflowRunRow(db.connection, {
+        id: runId,
+        teamId,
+        workflowId,
+        snapshotJson,
+        steps,
+        at,
+      }),
+    )
+    publish('changed')
+
+    // 交给执行器推进（如果有）
+    const executor = getExecutor()
+    if (executor) {
+      await executor.start(runId)
+      publish('changed')
+    }
+
+    return withDatabase(() => {
+      const updated = getWorkflowRunRow(db.connection, runId)
+      if (!updated) throw teamError('workflowRunNotFound', { runId })
+      return updated
+    })!
+  }
+
+  /** 停止工作流运行。 */
+  async function stopWorkflowRunCommand(record: Record<string, unknown>): Promise<WorkflowRunSummary> {
+    const runId = record.runId
+    if (!isWorkflowRunIdValue(runId)) throw teamError('invalidWorkflowRunId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const run = withDatabase(() => getWorkflowRunRow(db.connection, runId))
+    if (!run || run.teamId !== teamId) throw teamError('workflowRunNotFound', { runId })
+
+    const executor = getExecutor()
+    if (executor) {
+      await executor.stop(runId, record.reason as string | undefined)
+    } else {
+      withDatabase(() =>
+        updateWorkflowRunStateRow(db.connection, {
+          runId,
+          state: 'stopped',
+          endedAt: now().toISOString(),
+          failReason: (record.reason as string) ?? 'stopped by user',
+          at: now().toISOString(),
+        }),
+      )
+    }
+    publish('changed')
+    return withDatabase(() => {
+      const updated = getWorkflowRunRow(db.connection, runId)
+      if (!updated) throw teamError('workflowRunNotFound', { runId })
+      return updated
+    })!
+  }
+
+  /** 重试工作流运行。 */
+  async function retryWorkflowRunCommand(record: Record<string, unknown>): Promise<WorkflowRunSummary> {
+    const runId = record.runId
+    if (!isWorkflowRunIdValue(runId)) throw teamError('invalidWorkflowRunId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const run = withDatabase(() => getWorkflowRunRow(db.connection, runId))
+    if (!run || run.teamId !== teamId) throw teamError('workflowRunNotFound', { runId })
+
+    const executor = getExecutor()
+    if (executor) {
+      await executor.retry(runId)
+    } else {
+      // 无执行器时只重置状态
+      withDatabase(() =>
+        updateWorkflowRunStateRow(db.connection, {
+          runId,
+          state: 'pending',
+          endedAt: null,
+          failReason: null,
+          at: now().toISOString(),
+        }),
+      )
+    }
+    publish('changed')
+    return withDatabase(() => {
+      const updated = getWorkflowRunRow(db.connection, runId)
+      if (!updated) throw teamError('workflowRunNotFound', { runId })
+      return updated
+    })!
+  }
+
+  /** 回答审批步骤。 */
+  async function approveWorkflowRunCommand(record: Record<string, unknown>): Promise<WorkflowRunSummary> {
+    const runId = record.runId
+    if (!isWorkflowRunIdValue(runId)) throw teamError('invalidWorkflowRunId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const run = withDatabase(() => getWorkflowRunRow(db.connection, runId))
+    if (!run || run.teamId !== teamId) throw teamError('workflowRunNotFound', { runId })
+
+    const response = record.response
+    if (response !== 'approved' && response !== 'rejected') {
+      throw teamError('invalidApprovalResponse')
+    }
+    const note = typeof record.note === 'string' ? record.note : undefined
+
+    const executor = getExecutor()
+    if (executor) {
+      await executor.approve(runId, response, note)
+    }
+    publish('changed')
+    return withDatabase(() => {
+      const updated = getWorkflowRunRow(db.connection, runId)
+      if (!updated) throw teamError('workflowRunNotFound', { runId })
+      return updated
+    })!
+  }
+
+  /** 列出工作流运行历史。 */
+  function listWorkflowRunsCommand(record: Record<string, unknown>): WorkflowRunSummary[] {
+    const teamId = resolveWriteTeamId(record.teamId, true)
+    const workflowId =
+      typeof record.workflowId === 'string' && record.workflowId.trim().length > 0
+        ? record.workflowId
+        : undefined
+    return withDatabase(() => listWorkflowRunRows(db.connection, teamId, workflowId))
+  }
+
+  /** 读取单个运行详情。 */
+  function workflowRunDetailCommand(record: Record<string, unknown>): WorkflowRunSummary {
+    const runId = record.runId
+    if (!isWorkflowRunIdValue(runId)) throw teamError('invalidWorkflowRunId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const run = withDatabase(() => getWorkflowRunRow(db.connection, runId))
+    if (!run || run.teamId !== teamId) throw teamError('workflowRunNotFound', { runId })
+    return run
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -1126,8 +1341,32 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return workflowDetailCommand(record)
       case 'team.workflow.delete':
         return deleteWorkflowCommand(record)
+      // ── Workflow Run 命令（PA-22 #151） ──
+      case 'team.workflow.run.list':
+        return listWorkflowRunsCommand(record)
+      case 'team.workflow.run.detail':
+        return workflowRunDetailCommand(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
+    }
+  }
+
+  /** 异步命令分发（workflow run/stop/retry/approve）。 */
+  async function executeAsync(command: unknown): Promise<TeamCommandValue> {
+    const type = readCommandType(command)
+    const record = command as Record<string, unknown>
+    switch (type) {
+      case 'team.workflow.run':
+        return startWorkflowRunCommand(record)
+      case 'team.workflow.run.stop':
+        return stopWorkflowRunCommand(record)
+      case 'team.workflow.run.retry':
+        return retryWorkflowRunCommand(record)
+      case 'team.workflow.run.approve':
+        return approveWorkflowRunCommand(record)
+      default:
+        // 同步命令走 execute
+        return execute(command)
     }
   }
 
@@ -1154,6 +1393,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     state,
     health,
     execute,
+    executeAsync,
     subscribe,
     publish,
   }

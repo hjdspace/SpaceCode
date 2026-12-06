@@ -360,6 +360,56 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
 CREATE INDEX IF NOT EXISTS idx_workflow_steps_workflow ON workflow_steps(workflow_id, position);
 `
 
+/**
+ * PA-22 Workflow Run：一次工作流运行的完整记录。
+ *
+ * - `workflow_runs` 存 Run 级状态与定义快照（snapshot_json 冻结启动时定义）。
+ * - `workflow_run_steps` 存每个步骤的执行状态与产出。
+ * - Run 与 Ticket 关联（一次 Run = 一张 Ticket）；每个 Step 关联一个 Assignment。
+ * - 与编排图完全隔离；snapshot 在启动时写入，运行中编辑定义不影响在跑的 Run。
+ */
+const MIGRATION_V12 = `
+CREATE TABLE IF NOT EXISTS workflow_runs (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
+  ticket_id TEXT,
+  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','running','awaiting_approval','completed','stopped','failed')),
+  current_step INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  fail_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_team ON workflow_runs(team_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow ON workflow_runs(workflow_id, created_at);
+
+CREATE TABLE IF NOT EXISTS workflow_run_steps (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('teammate', 'approval')),
+  teammate_id TEXT,
+  model_override TEXT,
+  provider_override TEXT,
+  instruction TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','running','completed','failed','skipped','awaiting_approval','approved','rejected')),
+  output_summary TEXT,
+  output_ref TEXT,
+  assignment_id TEXT,
+  approval_response TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  fail_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(run_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_run_steps_run ON workflow_run_steps(run_id, position);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -404,6 +454,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 11,
     up: (db) => db.exec(MIGRATION_V11),
+  },
+  {
+    version: 12,
+    up: (db) => db.exec(MIGRATION_V12),
   },
 ]
 

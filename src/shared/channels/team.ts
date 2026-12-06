@@ -687,6 +687,124 @@ export interface TeamWorkflowDeleteCommand {
   workflowId: string
 }
 
+// ── Workflow Run 常量（PA-22 #151） ─────────────────────────────────────
+
+/** Workflow Run 状态。 */
+export const TEAM_WORKFLOW_RUN_STATES = [
+  'pending',
+  'running',
+  'awaiting_approval',
+  'completed',
+  'stopped',
+  'failed',
+] as const
+export type WorkflowRunState = (typeof TEAM_WORKFLOW_RUN_STATES)[number]
+
+/** Workflow Run 步骤状态。 */
+export const TEAM_WORKFLOW_RUN_STEP_STATES = [
+  'pending',
+  'running',
+  'completed',
+  'failed',
+  'skipped',
+  'awaiting_approval',
+  'approved',
+  'rejected',
+] as const
+export type WorkflowRunStepState = (typeof TEAM_WORKFLOW_RUN_STEP_STATES)[number]
+
+/** Workflow Run 步骤投影。 */
+export interface WorkflowRunStepSummary {
+  id: string
+  runId: string
+  position: number
+  /** 快照中的步骤定义（冻结）。 */
+  kind: WorkflowStepKind
+  teammateId: string | null
+  modelOverride: string | null
+  providerOverride: string | null
+  instruction: string
+  /** 该步骤的执行状态。 */
+  state: WorkflowRunStepState
+  /** 该步骤的产出摘要（teammate 步骤完成后填入）。 */
+  outputSummary: string | null
+  /** 该步骤产出引用（路径或 URI，供后续步骤按需读取）。 */
+  outputRef: string | null
+  /** Assignment ID（teammate 步骤关联的 Super Agent 工单执行）。 */
+  assignmentId: string | null
+  /** 审批回答（approval 步骤被人回答后填入）。 */
+  approvalResponse: string | null
+  startedAt: string | null
+  endedAt: string | null
+  /** 失败或跳过原因。 */
+  failReason: string | null
+}
+
+/** Workflow Run 投影。 */
+export interface WorkflowRunSummary {
+  id: string
+  teamId: string
+  workflowId: string
+  /** 启动时的定义快照（JSON 文本，冻结）。 */
+  snapshotJson: string
+  /** 关联的 Ticket ID（一次 Run = 一张 Ticket）。 */
+  ticketId: string | null
+  state: WorkflowRunState
+  /** 当前执行到的步骤位置（0-based）。 */
+  currentStep: number
+  steps: WorkflowRunStepSummary[]
+  startedAt: string
+  endedAt: string | null
+  /** 失败或停止原因。 */
+  failReason: string | null
+}
+
+/** 启动工作流运行。 */
+export interface TeamWorkflowRunStartCommand {
+  type: 'team.workflow.run'
+  teamId?: string
+  workflowId: string
+}
+
+/** 停止工作流运行。 */
+export interface TeamWorkflowRunStopCommand {
+  type: 'team.workflow.run.stop'
+  teamId?: string
+  runId: string
+}
+
+/** 重试工作流运行（从失败的步骤重新开始）。 */
+export interface TeamWorkflowRunRetryCommand {
+  type: 'team.workflow.run.retry'
+  teamId?: string
+  runId: string
+}
+
+/** 回答审批步骤。 */
+export interface TeamWorkflowRunApproveCommand {
+  type: 'team.workflow.run.approve'
+  teamId?: string
+  runId: string
+  /** approved 或 rejected。 */
+  response: 'approved' | 'rejected'
+  /** 可选附加说明。 */
+  note?: string
+}
+
+/** 列出工作流运行历史。 */
+export interface TeamWorkflowRunListCommand {
+  type: 'team.workflow.run.list'
+  teamId?: string
+  workflowId?: string
+}
+
+/** 读取单个运行详情。 */
+export interface TeamWorkflowRunDetailCommand {
+  type: 'team.workflow.run.detail'
+  teamId?: string
+  runId: string
+}
+
 /** 后续域命令在此追加；门面是唯一分发入口。 */
 
 /** DM 消息批量落库（PA-09）。按 (sessionId, messageId) upsert：流式收尾重复写只落一份。 */
@@ -827,6 +945,12 @@ export type TeamCommand =
   | TeamWorkflowListCommand
   | TeamWorkflowDetailCommand
   | TeamWorkflowDeleteCommand
+  | TeamWorkflowRunStartCommand
+  | TeamWorkflowRunStopCommand
+  | TeamWorkflowRunRetryCommand
+  | TeamWorkflowRunApproveCommand
+  | TeamWorkflowRunListCommand
+  | TeamWorkflowRunDetailCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -852,6 +976,8 @@ export type TeamCommandValue =
   | WorkflowSummary
   | WorkflowSummary[]
   | { deleted: boolean }
+  | WorkflowRunSummary
+  | WorkflowRunSummary[]
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

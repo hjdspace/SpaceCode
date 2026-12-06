@@ -62,6 +62,13 @@ export type TeamErrorCode =
   | 'invalidWorkflowState'
   | 'workflowNotFound'
   | 'workflowStepLimitReached'
+  // missing: workflow run 未找到（PA-22 #151）
+  | 'workflowRunNotFound'
+  // refused: workflow run 校验（PA-22 #151）
+  | 'invalidWorkflowRunId'
+  | 'invalidWorkflowRunState'
+  | 'workflowRunNotRetryable'
+  | 'invalidApprovalResponse'
   // unavailable：数据库连接或健康检查不可用
   | 'databaseUnavailable'
   // unavailable：迁移失败（旧数据导入拒绝启动）
@@ -113,6 +120,11 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidWorkflowState: 'refused',
   workflowNotFound: 'missing',
   workflowStepLimitReached: 'refused',
+  workflowRunNotFound: 'missing',
+  invalidWorkflowRunId: 'refused',
+  invalidWorkflowRunState: 'refused',
+  workflowRunNotRetryable: 'refused',
+  invalidApprovalResponse: 'refused',
   databaseUnavailable: 'unavailable',
   migrationFailed: 'unavailable',
   unavailable: 'unavailable',
