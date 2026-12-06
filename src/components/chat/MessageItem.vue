@@ -1,7 +1,7 @@
 <template>
   <div
     class="message-item"
-    :class="[message.role, { notification: isTaskNotification, im: presentation === 'im' }]"
+    :class="[message.role, { notification: isTaskNotification, im: isIm }]"
     @mouseenter="handleMouseEnter"
     @mouseleave="handleMouseLeave"
   >
@@ -20,7 +20,7 @@
       </div>
 
       <template v-else>
-        <div v-if="presentation !== 'im'" class="message-header">
+        <div v-if="!isIm" class="message-header">
           <span class="role-label">{{ message.metadata?.authorName || (message.role === 'user' ? t('chat.you') : message.role === 'system' ? 'System' : t('chat.claude')) }}</span>
           <span class="timestamp">{{ formatTime(message.timestamp) }}</span>
         </div>
@@ -58,14 +58,14 @@
         
         <!-- 思考过程（IM 展示模式剥掉：Router 气泡流不给人看推理） -->
         <ReasoningCard
-          v-if="message.reasoning && presentation !== 'im'"
+          v-if="message.reasoning && !isIm"
           :reasoning="message.reasoning"
           :is-thinking="reasoningIsThinking(message)"
         />
         
         <!-- 工具调用（IM 展示模式剥掉） -->
         <ToolCallList
-          v-if="message.toolCalls?.length && presentation !== 'im'"
+          v-if="message.toolCalls?.length && !isIm"
           :tool-calls="message.toolCalls"
           :session-id="props.sessionId"
           :readonly="props.readonly"
@@ -126,7 +126,7 @@
           <!-- 回滚/编辑依赖主聊天的 turnStore 通路，IM 视图没有接线：
                在这里出现就是死按钮，只留复制。 -->
           <button
-            v-if="canRewind !== false && presentation !== 'im'"
+            v-if="canRewind !== false && !isIm"
             class="action-button"
             :title="t('chat.rewind')"
             :aria-label="t('chat.rewind')"
@@ -135,7 +135,7 @@
             <RotateCcw :size="13" />
           </button>
           <button
-            v-if="!readonly && presentation !== 'im'"
+            v-if="!readonly && !isIm"
             class="action-button"
             :title="t('chat.editMessage')"
             :aria-label="t('chat.editMessage')"
@@ -155,7 +155,7 @@
         </div>
         
         <!-- 元数据（token/模型/用时）：IM 展示模式剥掉 -->
-        <MessageMetadata v-if="message.role === 'assistant' && message.metadata && presentation !== 'im'" :metadata="message.metadata" />
+        <MessageMetadata v-if="message.role === 'assistant' && message.metadata && !isIm" :metadata="message.metadata" />
 
         <!-- 工作台快捷入口: 识别输出中的 localhost/URL/本地 HTML/Markdown -->
         <div v-if="workbenchTargets.length" class="workbench-hint-bar">
@@ -227,10 +227,13 @@ const props = defineProps<{
   readonly?: boolean
   /**
    * 展示模式（由 MessageList 下传；只减展示面，不换渲染器）。
-   * `im` = Super Agent Router 气泡流：剥掉推理、工具卡与 token/模型统计。
+   * - `im` = Super Agent Router 气泡流：剥掉推理、工具卡与 token/模型统计。
+   * - `im-rich` = 队友 DM 气泡流：同为气泡外观，工具与权限卡由 AgentTimeline 保留。
    */
-  presentation?: 'im'
+  presentation?: 'im' | 'im-rich'
 }>()
+
+const isIm = computed(() => props.presentation === 'im' || props.presentation === 'im-rich')
 
 const emit = defineEmits<{
   toolSubmit: [messageId: string, toolId: string, updatedInput: Record<string, unknown>]

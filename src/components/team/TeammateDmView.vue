@@ -1,5 +1,25 @@
 <template>
   <div class="teammate-dm-view" :data-testid="`teammate-dm-${teammateId}`">
+    <!-- 顶部身份区：与频道一致，头像 + 名字 + 角色 + 绑定目录 -->
+    <div v-if="teammate" class="dm-header" data-testid="teammate-dm-header">
+      <TeammateAvatar
+        :seed="teammate.avatarSeed"
+        :hue="teammate.avatarHue"
+        :color="teammate.avatarColor"
+        :url="teammate.avatarUrl"
+        :shape="teammate.avatarShape"
+        :face="teammate.avatarFace"
+        :size="28"
+        :label="teammate.name"
+      />
+      <span class="dm-header-name" dir="auto">{{ teammate.name }}</span>
+      <span v-if="teammate.title" class="dm-header-title" dir="auto">{{ teammate.title }}</span>
+      <span v-if="workingDirectory" class="dm-header-directory" :title="workingDirectory">
+        <Folder :size="12" aria-hidden="true" />
+        <span>{{ shortDirectory }}</span>
+      </span>
+    </div>
+
     <!-- 归档队友（PA-07 遗留验收项）：DM 转只读 —— 横幅说明 + 只读消息流，不渲染输入框 -->
     <div v-if="archived" class="dm-archived-banner" data-testid="teammate-dm-archived-banner">
       <Archive :size="14" aria-hidden="true" />
@@ -24,9 +44,27 @@
         :loading="isLoading"
         :session-id="dmSessionId"
         :readonly="archived"
+        presentation="im-rich"
+        :assistant-author-name="teammate?.name"
         @tool-submit="handleToolSubmit"
         @tool-skip="handleToolSkip"
-      />
+      >
+        <template #message-avatar="{ message }">
+          <TeammateAvatar
+            v-if="message.role === 'assistant' && teammate"
+            :seed="teammate.avatarSeed"
+            :hue="teammate.avatarHue"
+            :color="teammate.avatarColor"
+            :url="teammate.avatarUrl"
+            :shape="teammate.avatarShape"
+            :face="teammate.avatarFace"
+            :size="30"
+            :label="teammate.name"
+          />
+          <User v-else-if="message.role === 'user'" :size="16" />
+          <Bot v-else :size="16" />
+        </template>
+      </MessageList>
     </div>
 
     <!-- 空闲挂起提示：进程已停、上下文保留，发送即自动恢复（OpenBot 占位链同款信息量） -->
@@ -55,7 +93,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Archive } from 'lucide-vue-next'
+import { Archive, Bot, Folder, User } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
 import { useTeamDmStore } from '@/stores/teamDm'
 import { useChatSessionStore } from '@/stores/chatSession'
@@ -63,6 +101,7 @@ import { useTurnStore } from '@/stores/turn'
 import { useSettingsStore } from '@/stores/settings'
 import { buildOutgoingMessage } from '@/lib/composer-outgoing'
 import TeammateDmPlaceholder from './TeammateDmPlaceholder.vue'
+import TeammateAvatar from './TeammateAvatar.vue'
 import MessageList from '../chat/MessageList.vue'
 import ChatInput, { type AllAttachments, type SendOptions } from '../chat/ChatInput.vue'
 
@@ -100,6 +139,14 @@ const isLoading = computed(() =>
 const workingDirectory = computed(() =>
   teammate.value?.directoryBindings[0] ?? session.value?.workingDirectory ?? undefined,
 )
+
+/** 头部目录 chip 只显示末级目录，完整路径放在 title 里。 */
+const shortDirectory = computed(() => {
+  const dir = workingDirectory.value
+  if (!dir) return ''
+  const parts = dir.replace(/\\/g, '/').split('/')
+  return parts[parts.length - 1] || dir
+})
 
 const composerPlaceholder = computed(() =>
   t('team.dmComposerPlaceholder', { name: teammate.value?.name ?? t('team.navTitle') }),
@@ -252,6 +299,52 @@ async function handleToolSkip(messageId: string, toolId: string) {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+
+.dm-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+
+  .dm-header-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .dm-header-title {
+    font-size: 12px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dm-header-directory {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--surface-glass);
+    border: 1px solid var(--surface-border);
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* 与频道一致的 IM 气泡列宽：工具/权限卡需要比默认 720px 更宽的落点 */
+.teammate-dm-view :deep(.messages-container.im) {
+  max-width: 1120px;
+  width: 100%;
 }
 
 .dm-archived-banner {

@@ -72,7 +72,7 @@ export interface TimelineBuildContext {
   messages: Message[]
   dialogs?: ExtensionDialog[]
   mode?: 'design'
-  presentation?: 'im'
+  presentation?: 'im' | 'im-rich'
   loading?: boolean
   /** 已异步解析完毕的特殊工具卡（按工具名索引） */
   specialComponents: Record<string, Component>

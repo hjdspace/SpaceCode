@@ -1,8 +1,8 @@
 <template>
-  <div class="agent-timeline" :class="{ im: presentation === 'im' }">
+  <div class="agent-timeline" :class="{ im: isIm }">
     <!-- Timeline header with avatar（IM 气泡流不挂角色头，见设计 §10.2） -->
     <AgentTimelineHeader
-      v-if="presentation !== 'im'"
+      v-if="!isIm"
       :overall-status="overallStatus"
       :status-label="statusLabel"
       :timer-text="timerText"
@@ -244,13 +244,13 @@
 
             <!-- Text event -->
             <template v-else-if="item.event!.type === 'text'">
-              <div v-if="presentation === 'im' && messages[0]?.metadata?.authorName" class="im-author-row">
+              <div v-if="isIm && imAuthorName" class="im-author-row">
                 <span class="im-author-avatar">
                   <slot name="message-avatar" :message="messages[0]">
                     <Bot :size="16" />
                   </slot>
                 </span>
-                <span class="im-author-name">{{ messages[0].metadata.authorName }}</span>
+                <span class="im-author-name">{{ imAuthorName }}</span>
                 <span class="im-author-time">{{ formatMessageTime(messages[0].timestamp) }}</span>
               </div>
               <div class="event-text-content">
@@ -386,7 +386,7 @@
 
     <!-- 用时汇总条：复用 TurnSummaryBar 组件（IM 展示模式不显示 token/模型统计） -->
     <TurnSummaryBar
-      v-if="presentation !== 'im'"
+      v-if="!isIm"
       :metadata="finalMetadata"
       :reasoning-duration-ms="reasoningDurationMs"
       :loading="overallStatus === 'running'"
@@ -478,11 +478,23 @@ const props = defineProps<{
   readonly?: boolean
   /**
    * 展示模式（只减展示面，不换渲染器）：
-   * `im` = Super Agent Router 的气泡流 —— 只留正文与错误，剥掉推理、工具事件、
-   * 模型/token 统计与汇总条，并摘掉 Router 与宿主之间的建单协议块。
+   * - `im` = Super Agent Router 的气泡流 —— 只留正文与错误，剥掉推理、工具事件、
+   *   模型/token 统计与汇总条，并摘掉 Router 与宿主之间的建单协议块。
+   * - `im-rich` = 队友 DM 的气泡流 —— 保留作者头像/名字与工具、权限卡，
+   *   只把正文换成气泡外观（DM 是执行面，工具问答不能消失）。
    */
-  presentation?: 'im'
+  presentation?: 'im' | 'im-rich'
+  /**
+   * IM 模式下助手作者名。单助手宿主（Router / 队友 DM）直接传入；
+   * 频道这类多作者消息仍按消息 metadata.authorName 逐条取。
+   */
+  assistantAuthorName?: string
 }>()
+
+const isIm = computed(() => props.presentation === 'im' || props.presentation === 'im-rich')
+const imAuthorName = computed(
+  () => props.messages[0]?.metadata?.authorName || props.assistantAuthorName || '',
+)
 
 const expandedEvents = reactive<Record<string, boolean>>({})
 

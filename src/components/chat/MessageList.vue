@@ -7,7 +7,7 @@
       :jump-handler="scrollToMessageId"
     />
     <div class="message-list" ref="listRef" :class="{ 'has-messages': props.messages.length > 0 || props.loading || !!props.heldMessage }">
-      <div class="messages-container" :class="{ im: props.presentation === 'im' }">
+      <div class="messages-container" :class="{ im: isIm }">
         <div v-if="props.messages.length === 0 && !props.loading && !props.heldMessage" class="empty-state">
           <MessageSquare :size="48" />
           <p>{{ t('chat.startConversation') }}</p>
@@ -63,6 +63,7 @@
               :turn-start-time="turnStartTime"
               :mode="mode === 'design' ? 'design' : undefined"
               :presentation="props.presentation"
+              :assistant-author-name="props.assistantAuthorName"
               @tool-submit="(tId, ans) => emit('toolSubmit', item.group!.id, tId, ans)"
               @tool-skip="(tId) => emit('toolSkip', item.group!.id, tId)"
             >
@@ -88,7 +89,7 @@
             <slot name="assistant-group" :group="item.group!" />
           </div>
           <CurrentTurnChangeCard
-            v-else-if="mode !== 'design' && item.type === 'turn-card' && presentation !== 'im'"
+            v-else-if="mode !== 'design' && item.type === 'turn-card' && !isIm"
             :card-data="item.card!"
             class="turn-change-card-wrapper"
           />
@@ -237,9 +238,16 @@ const props = defineProps<{
    * - `im`：Super Agent 的 Router 气泡流 —— 不显示推理折叠、工具卡片、
    *   token/模型统计与本轮改动汇总；Router 与宿主之间的建单协议块也剥掉。
    *   正文仍走同一套 Markdown 渲染，避免两种视图的排版漂移。
+   * - `im-rich`：队友 DM 的气泡流 —— 保留工具与权限卡（DM 是执行面），
+   *   只把正文换成 IM 气泡外观。
    * - 不传：主聊天原样渲染。
    */
-  presentation?: 'im'
+  presentation?: 'im' | 'im-rich'
+  /**
+   * IM 模式下单助手宿主的作者名（Router / 队友 DM）。
+   * 多作者（频道）仍逐条读 message.metadata.authorName。
+   */
+  assistantAuthorName?: string
   /**
    * 被路由扣住的首消息：只在宿主会话里出现，不落盘、不发送。
    * 渲染在时间线里（首条消息位置），候选卡紧随其后。
@@ -265,8 +273,9 @@ interface DisplayItem {
 
 // 只有 IM 宿主使用消息级插槽时才拆分；单条消息内的流式事件仍由 AgentTimeline 合并。
 const slots = useSlots()
+const isIm = computed(() => props.presentation === 'im' || props.presentation === 'im-rich')
 const splitAssistantMessages = computed(() =>
-  props.presentation === 'im' && (!!slots['assistant-message'] || !!slots['message-avatar']),
+  isIm.value && (!!slots['assistant-message'] || !!slots['message-avatar']),
 )
 
 // ========== 优化1: 消息分组计算缓存 (类似useMemo) ==========

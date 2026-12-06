@@ -111,9 +111,19 @@
           :loading="isLoading"
           :session-id="routerSessionId"
           presentation="im"
+          :assistant-author-name="t('team.routerName')"
           @tool-submit="handleToolSubmit"
           @tool-skip="handleToolSkip"
         >
+          <template #message-avatar="{ message }">
+            <TeammateAvatar
+              v-if="message.role === 'assistant'"
+              seed="router"
+              :size="30"
+              :label="t('team.routerName')"
+            />
+            <User v-else :size="16" />
+          </template>
           <template #assistant-message="{ message }">
             <div v-if="cardsForMessage(message).length" class="ticket-cards" data-testid="super-agent-tickets">
               <TicketTimelineEntry
@@ -204,7 +214,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { HeartPulse, Settings, Sparkles } from 'lucide-vue-next'
+import { HeartPulse, Settings, Sparkles, User } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useSettingsStore } from '@/stores/settings'
 import { useChatSessionStore } from '@/stores/chatSession'
@@ -219,6 +229,7 @@ import type {
 } from '@/shared/channels/superAgent'
 import type { SuperAgentReviewReminderItem } from '@/stores/superAgent'
 import MessageList from '../chat/MessageList.vue'
+import TeammateAvatar from '../team/TeammateAvatar.vue'
 import ChatInput, { type AllAttachments, type SendOptions } from '../chat/ChatInput.vue'
 import AgentContextRow from './AgentContextRow.vue'
 import SuperAgentHealth from './SuperAgentHealth.vue'

@@ -153,4 +153,25 @@ describe('AgentTimeline IM 展示模式', () => {
     expect(plain.classes()).not.toContain('im')
     expect(plain.find('.timeline-header').exists()).toBe(true)
   })
+
+  it('im-rich 保留工具与推理（DM 是执行面），并显示助手作者行', () => {
+    const wrapper = mount(AgentTimeline, {
+      props: {
+        messages: [routerTurn()],
+        loading: false,
+        presentation: 'im-rich',
+        assistantAuthorName: 'Scout',
+      },
+      global: { stubs: STUBS },
+    })
+
+    // 气泡外观：与 im 同一套排版，不挂角色头
+    expect(wrapper.classes()).toContain('im')
+    expect(wrapper.find('.timeline-header').exists()).toBe(false)
+    // 执行面不能丢：推理与工具仍在
+    expect(wrapper.findAllComponents({ name: 'ReasoningCard' }).length).toBeGreaterThan(0)
+    expect(wrapper.findAll('.tool-group').length).toBeGreaterThan(0)
+    // 单助手宿主用传入的作者名，不必逐条塞 metadata
+    expect(wrapper.find('.im-author-name').text()).toBe('Scout')
+  })
 })

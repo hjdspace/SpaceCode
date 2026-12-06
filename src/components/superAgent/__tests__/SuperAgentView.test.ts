@@ -532,6 +532,8 @@ describe('SuperAgentView router conversation wiring', () => {
     await flushPromises()
 
     expect(wrapper.findComponent(MessageList).props('presentation')).toBe('im')
+    // Router 是单助手宿主：宿主直接给出作者名，气泡上方才能显示头像+名字
+    expect(wrapper.findComponent(MessageList).props('assistantAuthorName')).toBe('team.routerName')
     wrapper.unmount()
   })
 

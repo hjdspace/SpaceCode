@@ -127,7 +127,7 @@ function mountView(teammateId: string) {
         ChatInput: true,
         // MessageList 桩掉自动滚动（jsdom 无 scrollTo）：测试只读 props，不验布局
         MessageList: {
-          props: ['messages', 'loading', 'sessionId', 'readonly'],
+          props: ['messages', 'loading', 'sessionId', 'readonly', 'presentation', 'assistantAuthorName'],
           template: '<div class="message-list-stub" />',
         },
         MessageItem: true,
@@ -298,6 +298,9 @@ describe('TeammateDmView', () => {
     const messageList = wrapper.findComponent(MessageList)
     expect(messageList.exists()).toBe(true)
     expect(messageList.props('messages').map((m: { id: string }) => m.id)).toEqual(['m-1'])
+    // 与频道同一套 IM 气泡页：助手带头像与作者名
+    expect(messageList.props('presentation')).toBe('im-rich')
+    expect(messageList.props('assistantAuthorName')).toBe('Scout')
     // 有更早的一页：「加载更早」入口可见
     expect(wrapper.find('[data-testid="dm-load-older"]').exists()).toBe(true)
 
