@@ -1002,6 +1002,10 @@ export const teamNamespace = defineNamespace({
       req: [] as unknown as [command: TeamCommand],
       res: null as unknown as TeamResult<TeamCommandValue>,
     },
+    commandAsync: {
+      req: [] as unknown as [command: TeamCommand],
+      res: null as unknown as TeamResult<TeamCommandValue>,
+    },
   },
   events: {
     onProjection: {

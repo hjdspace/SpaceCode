@@ -47,6 +47,16 @@ const invokeApi = createRendererApi(
         known: true,
       },
     }),
+    commandAsync: () => ({
+      ok: false as const,
+      error: {
+        code: 'unavailable',
+        category: 'unavailable' as const,
+        i18nKey: 'team.errors.unavailable',
+        params: {},
+        known: true,
+      },
+    }),
   },
 )
 

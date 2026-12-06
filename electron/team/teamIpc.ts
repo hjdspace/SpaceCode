@@ -44,5 +44,12 @@ export function registerTeamIPCHandlers(service: TeamService): void {
     state: (teamId) => toResult(() => service.state(teamId)),
     health: () => toResult(() => service.health()),
     command: (command) => toResult(() => service.execute(command)),
+    commandAsync: async (command) => {
+      try {
+        return { ok: true, value: await service.executeAsync(command) }
+      } catch (err) {
+        return { ok: false, error: serializeTeamError(err) }
+      }
+    },
   })
 }
