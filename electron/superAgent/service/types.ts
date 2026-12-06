@@ -25,6 +25,7 @@ import { SuperAgentBackgroundJobs } from '../backgroundJobs'
 import { SuperAgentRouterRunner } from '../routerRunner'
 import { SuperAgentEvalDriver } from '../evalDriver'
 import type { SuperAgentEngineBridge } from '../engineBridge'
+import type { SuperAgentTeammateRosterEntry } from '../prompts'
 
 export interface ProjectState {
   seq: number
@@ -181,6 +182,12 @@ export interface SuperAgentServiceOptions {
     config: SuperAgentSourcesConfig,
     context: { repoRoot: string },
   ) => ExternalSource[]
+  /**
+   * 队友名册提供者（PA 后续）：Router 每轮人消息尾部注入 [队友名册]，
+   * 让它知道有哪些助手、各自擅长什么。返回空数组表示无队友（所有工单
+   * 由默认 Worker 执行）。缺省时返回空数组。
+   */
+  teammateProvider?: () => SuperAgentTeammateRosterEntry[]
 }
 
 /** T09 #79：workerMessage 的投递请求（Executor 接入前接缝为 null）。 */

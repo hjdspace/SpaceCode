@@ -66,6 +66,7 @@ import {
 import { createSuperAgentService, type SuperAgentService } from './service'
 import type { SuperAgentEngineBridge } from './engineBridge'
 import { superAgentError } from './errors'
+import type { SuperAgentTeammateRosterEntry } from './prompts'
 
 const SUPER_AGENT_EVENTS = eventChannels(superAgentNamespace.events, SUPER_AGENT_PREFIX)
 
@@ -431,6 +432,8 @@ export function createBroadcastingSuperAgentService(
     bridge?: SuperAgentEngineBridge
     /** 并行上限的可配置安全阀（设置 gui-settings.json）；缺省 10。 */
     parallelMaxWorkersCap?: () => number
+    /** 队友名册提供者：让 Router 知道有哪些助手可用。 */
+    teammateProvider?: () => SuperAgentTeammateRosterEntry[]
   } = {},
 ): SuperAgentService {
   return createSuperAgentService({
@@ -438,6 +441,7 @@ export function createBroadcastingSuperAgentService(
     userDataDir: options.userDataDir,
     bridge: options.bridge,
     parallelMaxWorkersCap: options.parallelMaxWorkersCap,
+    teammateProvider: options.teammateProvider,
     onHealthChanged: broadcastHealthChanged,
     onRouterStatusChanged: broadcastRouterStatus,
     onWorkerUpdated: broadcastWorkerUpdated,

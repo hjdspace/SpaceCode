@@ -143,6 +143,11 @@ export interface SuperAgentRouterRunnerOptions {
      * 返回空串表示本轮不注入。不放 system 说明 —— 那会打没前缀缓存。
      */
     statusContext?(): string
+    /**
+     * 队友名册（每轮注入到人消息尾部，与 [工单快照] 并列）。
+     * 返回空串表示本轮不注入（例如队友列表未加载）。
+     */
+    teammateRoster?(): string
     sourceRequests?(requestId: string): SuperAgentRouterSource[]
   }
 }
@@ -465,6 +470,7 @@ export function createSuperAgentRouterRunner(
     const hostContext = wrapSuperAgentHostContext([
       SUPER_AGENT_ROUTER_ROLE_PROMPT,
       hooks.statusContext?.() ?? '',
+      hooks.teammateRoster?.() ?? '',
       sources,
     ])
     return [input.text, hostContext].filter(Boolean).join('\n\n')

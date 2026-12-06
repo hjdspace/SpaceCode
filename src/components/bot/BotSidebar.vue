@@ -1,6 +1,6 @@
 <template>
   <aside class="bot-sidebar">
-    <!-- 顶部：标题 + 搜索 + 返回 -->
+    <!-- 顶部：标题 + 搜索 + 新建按钮（参考 openbot SidebarTopbar + SidebarSearch） -->
     <div class="bot-sidebar-header">
       <div class="header-top">
         <h2 class="header-title">{{ t('sidebar.botView.title') }}</h2>
@@ -13,25 +13,57 @@
           <ArrowLeft :size="16" />
         </button>
       </div>
-      <!-- 搜索 -->
-      <div class="search-bar">
-        <Search :size="13" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          class="search-input"
-          :placeholder="t('sidebar.botView.sidebar.search')"
-          :aria-label="t('sidebar.botView.sidebar.search')"
-          @keyup.escape="searchQuery = ''"
-        />
-        <button
-          v-if="searchQuery"
-          class="search-clear"
-          :aria-label="t('common.cancel')"
-          @click="searchQuery = ''"
-        >
-          <X :size="11" />
-        </button>
+      <!-- 搜索 + 新建按钮行（openbot SidebarSearch 布局） -->
+      <div class="search-row">
+        <div class="search-bar">
+          <Search :size="13" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="search-input"
+            :placeholder="t('sidebar.botView.sidebar.search')"
+            :aria-label="t('sidebar.botView.sidebar.search')"
+            @keyup.escape="searchQuery = ''"
+          />
+          <button
+            v-if="searchQuery"
+            class="search-clear"
+            :aria-label="t('common.cancel')"
+            @click="searchQuery = ''"
+          >
+            <X :size="11" />
+          </button>
+        </div>
+        <!-- 新建按钮：下拉菜单（openbot SidebarSearch 的 + 按钮） -->
+        <div class="new-menu-wrap" ref="newMenuWrap">
+          <button
+            class="new-button"
+            :title="t('sidebar.botView.sidebar.newMenu')"
+            :aria-label="t('sidebar.botView.sidebar.newMenu')"
+            aria-haspopup="menu"
+            :aria-expanded="newMenuOpen"
+            @click="toggleNewMenu"
+          >
+            <Plus :size="16" />
+          </button>
+          <Transition name="dropdown">
+            <div v-if="newMenuOpen" class="new-menu" role="menu">
+              <button class="new-menu-item" role="menuitem" @click="handleNewAgent">
+                <Bot :size="14" />
+                <span>{{ t('sidebar.botView.sidebar.newAgent') }}</span>
+              </button>
+              <button class="new-menu-item" role="menuitem" @click="handleNewChannel">
+                <Hash :size="14" />
+                <span>{{ t('sidebar.botView.sidebar.newChannel') }}</span>
+              </button>
+              <div class="new-menu-divider" />
+              <button class="new-menu-item" role="menuitem" @click="handleNewFolder">
+                <FolderPlus :size="14" />
+                <span>{{ t('sidebar.botView.sidebar.newFolder') }}</span>
+              </button>
+            </div>
+          </Transition>
+        </div>
       </div>
     </div>
 
@@ -60,12 +92,20 @@
       <div class="sidebar-section">
         <div class="section-label">
           <span>{{ t('sidebar.botView.sidebar.agents') }}</span>
-          <button class="section-add" :title="t('sidebar.botView.sidebar.addAgent')" @click="$emit('add-agent')">
+        </div>
+        <!-- 空状态引导（参考 openbot SidebarEmptyState） -->
+        <div v-if="sortedTeammates.length === 0 && !searchQuery" class="empty-state">
+          <div class="empty-state-icon">
+            <UserPlus :size="20" />
+          </div>
+          <p class="empty-state-text">{{ t('sidebar.botView.sidebar.emptyAgentsHint') }}</p>
+          <button class="empty-state-action" @click="handleNewAgent">
             <Plus :size="12" />
+            <span>{{ t('sidebar.botView.sidebar.newAgent') }}</span>
           </button>
         </div>
-        <p v-if="filteredTeammates.length === 0" class="section-empty">
-          {{ t('sidebar.botView.sidebar.emptyAgents') }}
+        <p v-else-if="filteredTeammates.length === 0 && searchQuery" class="section-empty">
+          {{ t('sidebar.botView.sidebar.noSearchResult') }}
         </p>
         <button
           v-for="tm in filteredTeammates"
@@ -90,6 +130,7 @@
           <span class="row-main">
             <span class="row-name" dir="auto">{{ tm.name }}</span>
             <span v-if="tm.title" class="row-role" dir="auto">{{ tm.title }}</span>
+            <span v-else-if="teammateTicketInfo(tm.id)" class="row-preview">{{ teammateTicketInfo(tm.id) }}</span>
           </span>
           <span v-if="teammateBadge(tm.id) > 0" class="unread-badge">{{ teammateBadge(tm.id) }}</span>
         </button>
@@ -99,12 +140,9 @@
       <div v-if="channels.length > 0" class="sidebar-section">
         <div class="section-label">
           <span>{{ t('sidebar.botView.sidebar.channels') }}</span>
-          <button class="section-add" :title="t('sidebar.botView.sidebar.addChannel')" @click="$emit('add-channel')">
-            <Plus :size="12" />
-          </button>
         </div>
         <p v-if="filteredChannels.length === 0" class="section-empty">
-          {{ t('sidebar.botView.sidebar.emptyChannels') }}
+          {{ t('sidebar.botView.sidebar.noSearchResult') }}
         </p>
         <button
           v-for="ch in filteredChannels"
@@ -129,6 +167,9 @@
         <div class="section-label">
           <span>{{ t('sidebar.botView.sidebar.tickets') }}</span>
         </div>
+        <p v-if="filteredTickets.length === 0" class="section-empty">
+          {{ t('sidebar.botView.sidebar.noSearchResult') }}
+        </p>
         <button
           v-for="card in filteredTickets"
           :key="card.ticketId"
@@ -150,7 +191,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useTeamStore } from '@/stores/team'
@@ -160,12 +201,9 @@ import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
 import type { TeammateSummary, ChannelSidebarItem } from '@/shared/channels/team'
 import type { SuperAgentTicketCard } from '@/shared/channels/superAgent'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
-import { ArrowLeft, Search, X, Plus, Hash, Ticket as TicketIcon } from 'lucide-vue-next'
+import { ArrowLeft, Search, X, Plus, Hash, Ticket as TicketIcon, Bot, UserPlus, FolderPlus } from 'lucide-vue-next'
 
-defineEmits<{
-  'add-agent': []
-  'add-channel': []
-}>()
+const emit = defineEmits(['addAgent', 'addChannel', 'addFolder'])
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -176,11 +214,52 @@ const superAgentStore = useSuperAgentStore()
 const searchQuery = ref('')
 const selectedKind = ref<'router' | 'teammate' | 'channel' | 'ticket'>('router')
 const selectedId = ref<string>('')
+const newMenuOpen = ref(false)
+const newMenuWrap = ref<HTMLElement | null>(null)
 
 // ── 数据加载 ──
 onMounted(() => {
   void teamStore.ensureLoaded()
   void channelStore.ensureLoaded()
+})
+
+// ── 新建菜单（参考 openbot SidebarSearch 的 DropdownMenu）──
+function toggleNewMenu() {
+  newMenuOpen.value = !newMenuOpen.value
+}
+
+function closeNewMenu() {
+  newMenuOpen.value = false
+}
+
+function handleNewAgent() {
+  closeNewMenu()
+  emit('addAgent')
+}
+
+function handleNewChannel() {
+  closeNewMenu()
+  emit('addChannel')
+}
+
+function handleNewFolder() {
+  closeNewMenu()
+  emit('addFolder')
+}
+
+// 点击外部关闭下拉菜单
+function handleClickOutside(e: MouseEvent) {
+  if (newMenuWrap.value && !newMenuWrap.value.contains(e.target as Node)) {
+    closeNewMenu()
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', handleClickOutside)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleClickOutside)
 })
 
 // ── Router ──
@@ -245,14 +324,24 @@ const filteredTickets = computed(() => {
   )
 })
 
-// ── 队友状态与徽标（简化版，复用 team DM 的投影逻辑）──
+// ── 队友状态与徽标 ──
 function teammateState(_id: string): 'idle' | 'working' | 'waiting' {
-  // 简化：无运行中工单时 idle，有工单时 working
-  return 'idle'
+  // 检查该队友是否有正在执行的工单
+  const hasActiveTicket = ticketCards.value.some(
+    (card) => card.state === 'working' || card.state === 'preparing',
+  )
+  return hasActiveTicket ? 'working' : 'idle'
 }
 
 function teammateBadge(_id: string): number {
   return 0
+}
+
+/** 队友行的工单预览文本 */
+function teammateTicketInfo(_teammateId: string): string | null {
+  // 当前工单卡片没有直接关联 teammateId 字段
+  // 后续可通过 workerSessionId → teammateId 映射来补全
+  return null
 }
 
 // ── 频道预览与徽标 ──
@@ -359,7 +448,16 @@ function selectTicket(ticketId: string, title: string) {
   }
 }
 
+// ── 搜索行：搜索框 + 新建按钮并排（参考 openbot SidebarSearch）──
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 2px;
+}
+
 .search-bar {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -416,6 +514,100 @@ function selectTicket(ticketId: string, title: string) {
   }
 }
 
+// ── 新建按钮 + 下拉菜单（参考 openbot SidebarSearch 的 + 按钮）──
+.new-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.new-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  color: #fff;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+
+  &:hover {
+    background: var(--accent-primary-hover, var(--accent-primary));
+    transform: scale(1.08);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+.new-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  z-index: 100;
+}
+
+.new-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+
+  & > svg {
+    flex-shrink: 0;
+    color: var(--text-muted);
+  }
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+
+    & > svg {
+      color: var(--accent-primary);
+    }
+  }
+}
+
+.new-menu-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--surface-border);
+}
+
+// ── 下拉动画 ──
+.dropdown-enter-active,
+.dropdown-leave-active {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.dropdown-enter-from,
+.dropdown-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
 .bot-sidebar-body {
   flex: 1;
   overflow-y: auto;
@@ -443,29 +635,59 @@ function selectTicket(ticketId: string, title: string) {
   text-transform: uppercase;
 }
 
-.section-add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-
-  &:hover {
-    background: var(--surface-glass);
-    color: var(--text-primary);
-  }
-}
-
 .section-empty {
   padding: 4px 8px;
   font-size: 11.5px;
   color: var(--text-muted);
+}
+
+// ── 空状态引导（参考 openbot SidebarEmptyState）──
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 8px 12px;
+}
+
+.empty-state-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass);
+  color: var(--accent-primary);
+}
+
+.empty-state-text {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 1.5;
+}
+
+.empty-state-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 12px;
+  border: 1px solid var(--accent-primary);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+
+  &:hover {
+    background: var(--accent-primary);
+    color: var(--bg-elevated);
+  }
 }
 
 .sidebar-row {

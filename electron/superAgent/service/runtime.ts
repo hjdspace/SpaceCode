@@ -39,7 +39,7 @@ import { createSuperAgentExecutor, isSuperAgentHandoffReport } from '../executor
 import { createSuperAgentBackgroundJobs, readBackgroundOutputTail, SuperAgentBackgroundJob, SuperAgentBackgroundTimeout } from '../backgroundJobs'
 import { createSuperAgentRouterRunner } from '../routerRunner'
 import { createSuperAgentEvalDriver } from '../evalDriver'
-import { renderSuperAgentRouterEvent, renderSuperAgentRouterStatusContext, renderSuperAgentRouteRejected, superAgentStageLabel } from '../prompts'
+import { renderSuperAgentRouterEvent, renderSuperAgentRouterStatusContext, renderSuperAgentRouteRejected, renderSuperAgentTeammateRoster, superAgentStageLabel } from '../prompts'
 import { createSuperAgentSessionStatusQuery } from '../sessionStatusQuery'
 import { superAgentRouterEngineSessionId, superAgentTicketWorkerSessionId } from '../sessionId'
 import type { ProjectState, SuperAgentServiceOptions, SuperAgentShutdownResult, SuperAgentWorkerDeliverer } from './types'
@@ -789,6 +789,12 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
         statusContext: () => {
           project.projector.sync()
           return renderSuperAgentRouterStatusContext(statusQuery.statusQuery())
+        },
+        // 队友名册：让 Router 知道有哪些助手可用。缺省返回空（无队友）。
+        teammateRoster: () => {
+          const provider = options.teammateProvider
+          if (!provider) return ''
+          return renderSuperAgentTeammateRoster(provider())
         },
       },
     })

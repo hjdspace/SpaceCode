@@ -5,8 +5,6 @@
       <!-- Bot UI 全屏接管模式：替换整个三栏布局 -->
       <BotLayout
         v-if="appStore.botViewActive"
-        @add-agent="handleAddAgent"
-        @add-channel="handleAddChannel"
       />
       <template v-else>
         <Sidebar
@@ -502,15 +500,7 @@ async function handleOpenChangelog() {
   }
 }
 
-// ── Bot UI 事件处理 ──
-function handleAddAgent() {
-  appStore.showAgentManager = true
-}
-
-function handleAddChannel() {
-  // 频道创建入口：复用 Agent 管理器（后续可独立频道创建弹窗）
-  appStore.showAgentManager = true
-}
+// ── Bot UI 事件处理已移至 BotLayout 内部弹窗 ──
 
 onUnmounted(() => {
   window.removeEventListener('open-skills-manager', handleOpenSkillsManager)

@@ -80,6 +80,7 @@ import {
 } from './superAgent/superAgentIpc'
 import type { SuperAgentService } from './superAgent/service'
 import { defaultSuperAgentEngineBridge } from './superAgent/engineBridge'
+import { truncateTeammateInstructions, type SuperAgentTeammateRosterEntry } from './superAgent/prompts'
 import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize'
 import { TeamDatabaseError } from './team/database'
 import { createTeamService } from './team/service'
@@ -389,6 +390,24 @@ app.whenReady().then(async () => {
     // 并行上限可配置：每次求值都读最新 gui-settings.json，设置改动即时生效
     parallelMaxWorkersCap: () =>
       normalizeSuperAgentMaxWorkers(readGuiSettingsSync()?.superAgentMaxWorkers),
+    // 队友名册提供者：从团队 SQLite 读取活跃队友列表，注入到 Router 每轮人消息尾部。
+    // Router 据此知道"有哪些助手可用"，避免"Router 不清楚已有助手"的问题。
+    teammateProvider: teamStorage
+      ? () => {
+          try {
+            const { listTeammateRows } = require('./team/teammates') as typeof import('./team/teammates')
+            const teammates = listTeammateRows(teamStorage!.db.connection, undefined)
+            return teammates.map((tm): SuperAgentTeammateRosterEntry => ({
+              id: tm.id,
+              name: tm.name,
+              title: tm.title,
+              instructionsPreview: truncateTeammateInstructions(tm.instructions),
+            }))
+          } catch {
+            return []
+          }
+        }
+      : undefined,
   })
   registerSuperAgentIPCHandlers(superAgentService)
   info('Startup', 'Super Agent IPC handlers registered')
