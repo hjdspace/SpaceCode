@@ -364,6 +364,8 @@ export interface ChannelSummary {
   name: string
   purpose: string
   directories: string[]
+  /** 频道自动协调者；历史频道缺省为 null。 */
+  coordinatorId?: string | null
   archivedAt: string | null
   createdAt: string
   updatedAt: string
@@ -388,6 +390,7 @@ export interface TeamChannelCreateCommand {
   name: string
   purpose?: string
   directories?: string[]
+  coordinatorId?: string | null
 }
 
 /** 归档频道（归档后不可再发消息，历史仍可读）。 */

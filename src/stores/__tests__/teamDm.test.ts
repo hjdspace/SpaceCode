@@ -124,6 +124,18 @@ describe('teamDm store', () => {
     expect(sessionStore.getSession(first.id)?.systemPrompt).toBe('新指令')
   })
 
+  it('keeps a channel work thread separate from the teammate personal DM', async () => {
+    const { teamDm } = await freshStores()
+
+    const personal = await teamDm.ensureDmSession(teammate())
+    const channel = await teamDm.ensureDmSession(teammate(), 'channel-ops')
+
+    expect(channel.id).not.toBe(personal.id)
+    expect(teamDm.dmSessionByTeammate('tm-scout')?.id).toBe(personal.id)
+    expect(teamDm.dmSessionByTeammate('tm-scout', 'channel-ops')?.id).toBe(channel.id)
+    expect(channel.dmChannelId).toBe('channel-ops')
+  })
+
   it('keeps the DM away from the main chat current session', async () => {
     const { sessionStore, teamDm } = await freshStores()
     const main = sessionStore.createSession('Main chat', 'D:/repo', 'main-1')

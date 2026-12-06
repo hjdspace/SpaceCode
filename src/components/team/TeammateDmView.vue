@@ -7,7 +7,7 @@
     </div>
 
     <!-- 就绪空态（OpenBot AgentChatEmptyState 式）：身份卡 + 首条消息才 spawn -->
-    <TeammateDmPlaceholder v-if="showEmptyState" :teammate-id="teammateId" />
+    <TeammateDmPlaceholder v-if="showEmptyState" :teammate-id="teammateId" @select="handleQuickStart" />
 
     <div v-else class="dm-messages">
       <!-- 历史分页（PA-09）：SQLite 里还有更早的一页时提供入口 -->
@@ -173,6 +173,10 @@ async function handleSend(content: string, attachments: AllAttachments, options?
   } catch (error) {
     console.error('[TeammateDmView] send failed:', error)
   }
+}
+
+function handleQuickStart(prompt: string) {
+  void handleSend(prompt, { files: [], images: [] })
 }
 
 async function handleStop() {

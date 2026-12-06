@@ -200,8 +200,8 @@ CREATE INDEX IF NOT EXISTS idx_assignment_transfers_assignment ON assignment_tra
 `
 
 /**
- * PA-09 DM 消息。`conversations` 一行 = 一个队友的 DM（会话 id 由 teammateId
- * 派生，1:1）；`messages` 的 payload_json 是渲染所需的完整 Message 投影
+ * PA-09 DM 消息。`conversations` 一行 = 一个队友的一条 DM 会话（会话 id
+ * 由入口范围派生）；`messages` 的 payload_json 是渲染所需的完整 Message 投影
  * （工具卡 / 权限卡 / 时间线字段都在里面），UNIQUE(conversation_id, message_id)
  * 把流式收尾的重复写入变成 upsert —— 最终内容只落一份。seq 是单调递增的
  * 插入序号，作为分页锚点保证「按时间稳定、不重复不丢」。
@@ -485,6 +485,27 @@ CREATE INDEX IF NOT EXISTS idx_workflow_trigger_log_workflow ON workflow_trigger
 CREATE INDEX IF NOT EXISTS idx_workflow_trigger_log_source_run ON workflow_trigger_log(source_run_id);
 `
 
+/**
+ * v15：频道 DM 为同一队友使用独立会话 id。旧表的唯一约束
+ * `UNIQUE(team_id, teammate_id)` 会拒绝第二个频道会话，导致 appendMessages
+ * 返回 invalidCommand。保留数据并重建表，改为允许一个队友拥有多个会话。
+ */
+const MIGRATION_V15 = `
+CREATE TABLE conversations_v15 (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  teammate_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO conversations_v15(id, team_id, teammate_id, created_at, updated_at)
+  SELECT id, team_id, teammate_id, created_at, updated_at FROM conversations;
+DROP TABLE conversations;
+ALTER TABLE conversations_v15 RENAME TO conversations;
+CREATE INDEX IF NOT EXISTS idx_conversations_team_teammate
+  ON conversations(team_id, teammate_id);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -541,6 +562,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 14,
     up: (db) => db.exec(MIGRATION_V14),
+  },
+  {
+    version: 15,
+    up: (db) => db.exec(MIGRATION_V15),
   },
 ]
 

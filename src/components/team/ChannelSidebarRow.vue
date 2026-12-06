@@ -21,25 +21,7 @@
     @keydown.space.prevent="handleClick"
   >
     <!-- 成员头像堆叠 -->
-    <span class="channel-avatar-stack" aria-hidden="true">
-      <span
-        v-for="(member, index) in visibleMembers"
-        :key="member.memberId"
-        class="stacked-avatar"
-        :style="{ zIndex: visibleMembers.length - index }"
-      >
-        <TeammateAvatar
-          :seed="`channel-member:${member.memberId}`"
-          :size="20"
-          :label="member.memberId"
-        />
-      </span>
-      <span
-        v-if="remainderCount > 0"
-        class="avatar-remainder"
-        data-testid="avatar-remainder"
-      >+{{ remainderCount }}</span>
-    </span>
+    <ChannelAvatar :members="item.members" :size="46" :max-avatars="maxAvatars" layout="cluster" />
     <!-- 频道信息 -->
     <span class="channel-main">
       <span class="channel-heading">
@@ -75,8 +57,8 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useChannelStore } from '@/stores/channel'
-import type { ChannelSidebarItem, ChannelMemberSummary } from '@/shared/channels/team'
-import TeammateAvatar from './TeammateAvatar.vue'
+import type { ChannelSidebarItem } from '@/shared/channels/team'
+import ChannelAvatar from './ChannelAvatar.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -84,7 +66,7 @@ const props = withDefaults(
     /** 头像堆叠的最大显示数量；超出显示余数。 */
     maxAvatars?: number
   }>(),
-  { maxAvatars: 4 },
+  { maxAvatars: 3 },
 )
 
 const { t } = useI18n()
@@ -93,16 +75,6 @@ const channelStore = useChannelStore()
 
 const tabId = computed(() => `channel-${props.item.channel.id}`)
 const isActive = computed(() => appStore.activeCenterTab === tabId.value)
-
-/** 可见的成员列表（截断到 maxAvatars）。 */
-const visibleMembers = computed<ChannelMemberSummary[]>(() =>
-  props.item.members.slice(0, props.maxAvatars),
-)
-
-/** 超出 maxAvatars 的成员数。 */
-const remainderCount = computed(() =>
-  Math.max(0, props.item.members.length - props.maxAvatars),
-)
 
 /** 最后消息的预览文案：无消息时显示占位。 */
 const previewText = computed(() => {
@@ -168,45 +140,6 @@ function handleClick(): void {
   &.active {
     background: var(--surface-glass-active);
     color: var(--text-primary);
-  }
-}
-
-// 成员头像堆叠
-.channel-avatar-stack {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-
-  .stacked-avatar {
-    margin-left: -6px;
-    border-radius: 50%;
-    border: 2px solid var(--bg-secondary);
-    transition: transform var(--transition-fast);
-
-    &:first-child {
-      margin-left: 0;
-    }
-  }
-
-  .channel-row:hover .stacked-avatar {
-    transform: translateY(-1px);
-  }
-
-  .avatar-remainder {
-    margin-left: -4px;
-    font-size: 9px;
-    font-weight: 600;
-    color: var(--text-muted);
-    background: var(--surface-glass);
-    border: 2px solid var(--bg-secondary);
-    border-radius: var(--radius-full);
-    padding: 0 4px;
-    min-width: 18px;
-    height: 20px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
   }
 }
 

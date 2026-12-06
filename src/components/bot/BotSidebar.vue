@@ -151,9 +151,7 @@
           :class="{ active: selectedKind === 'channel' && selectedId === ch.channel.id }"
           @click="selectChannel(ch.channel.id, ch.channel.name)"
         >
-          <span class="row-avatar channel-icon">
-            <Hash :size="16" />
-          </span>
+          <ChannelAvatar :members="ch.members" :size="46" :max-avatars="3" layout="cluster" />
           <span class="row-main">
             <span class="row-name">{{ ch.channel.name }}</span>
             <span class="row-preview">{{ channelPreview(ch) }}</span>
@@ -201,7 +199,8 @@ import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
 import type { TeammateSummary, ChannelSidebarItem } from '@/shared/channels/team'
 import type { SuperAgentTicketCard } from '@/shared/channels/superAgent'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
-import { ArrowLeft, Search, X, Plus, Hash, Ticket as TicketIcon, Bot, UserPlus, FolderPlus } from 'lucide-vue-next'
+import ChannelAvatar from '../team/ChannelAvatar.vue'
+import { ArrowLeft, Search, X, Plus, Ticket as TicketIcon, Bot, UserPlus, FolderPlus, Hash } from 'lucide-vue-next'
 
 const emit = defineEmits(['addAgent', 'addChannel', 'addFolder'])
 
@@ -212,8 +211,20 @@ const channelStore = useChannelStore()
 const superAgentStore = useSuperAgentStore()
 
 const searchQuery = ref('')
-const selectedKind = ref<'router' | 'teammate' | 'channel' | 'ticket'>('router')
-const selectedId = ref<string>('')
+const selectedKind = computed<'router' | 'teammate' | 'channel' | 'ticket'>(() => {
+  const tab = appStore.activeCenterTab
+  if (tab.startsWith('teammate-') && tab !== 'teammate-router') return 'teammate'
+  if (tab.startsWith('channel-')) return 'channel'
+  if (tab.startsWith('worker:')) return 'ticket'
+  return 'router'
+})
+const selectedId = computed(() => {
+  const tab = appStore.activeCenterTab
+  if (selectedKind.value === 'teammate') return tab.slice('teammate-'.length)
+  if (selectedKind.value === 'channel') return tab.slice('channel-'.length)
+  if (selectedKind.value === 'ticket') return tab.slice('worker:'.length)
+  return ''
+})
 const newMenuOpen = ref(false)
 const newMenuWrap = ref<HTMLElement | null>(null)
 
@@ -371,26 +382,18 @@ function ticketStateLabel(card: SuperAgentTicketCard): string {
 
 // ── 选择操作 ──
 function selectRouter() {
-  selectedKind.value = 'router'
-  selectedId.value = ''
   appStore.openRouterTab()
 }
 
 function selectTeammate(id: string, name: string) {
-  selectedKind.value = 'teammate'
-  selectedId.value = id
   appStore.openTeammateTab(id, name)
 }
 
 function selectChannel(id: string, name: string) {
-  selectedKind.value = 'channel'
-  selectedId.value = id
   appStore.openChannelTab(id, name)
 }
 
 function selectTicket(ticketId: string, title: string) {
-  selectedKind.value = 'ticket'
-  selectedId.value = ticketId
   appStore.openWorkerTab(ticketId, title)
 }
 </script>
@@ -723,6 +726,10 @@ function selectTicket(ticketId: string, title: string) {
   display: inline-flex;
 }
 
+.channel-row {
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+}
+
 .status-dot {
   position: absolute;
   right: -2px;
@@ -782,17 +789,6 @@ function selectTicket(ticketId: string, title: string) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.channel-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  background: var(--surface-glass);
-  color: var(--text-muted);
 }
 
 .ticket-row {

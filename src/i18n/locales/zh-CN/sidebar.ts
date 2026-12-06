@@ -95,6 +95,7 @@ export default {
       selected: '已选',
       searchMembers: '搜索队友…',
       noTeammates: '暂无可选队友',
+      coordinator: '频道协调者',
       create: '创建频道',
       creating: '创建中…',
     },

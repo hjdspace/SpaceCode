@@ -89,6 +89,15 @@
                 </span>
               </button>
             </div>
+
+            <label class="coordinator-field">
+              <span class="field-label">{{ t('sidebar.botView.createChannel.coordinator') }}</span>
+              <select v-model="coordinatorId" class="field-input" :disabled="selectedTeammates.length === 0">
+                <option v-for="tm in selectedTeammates" :key="tm.id" :value="tm.id">
+                  {{ tm.name }}{{ tm.title ? ` · ${tm.title}` : '' }}
+                </option>
+              </select>
+            </label>
           </div>
         </div>
 
@@ -139,6 +148,7 @@ const channelName = ref('')
 const channelPurpose = ref('')
 const memberSearch = ref('')
 const selectedMembers = reactive(new Set<string>())
+const coordinatorId = ref<string | null>(null)
 const creating = ref(false)
 const errorText = ref('')
 
@@ -155,6 +165,10 @@ const filteredTeammates = computed(() => {
   )
 })
 
+const selectedTeammates = computed(() =>
+  teammates.value.filter((teammate) => selectedMembers.has(teammate.id)),
+)
+
 const canCreate = computed(() => channelName.value.trim().length > 0 && selectedMembers.size > 0)
 
 onMounted(() => {
@@ -164,8 +178,10 @@ onMounted(() => {
 function toggleMember(id: string) {
   if (selectedMembers.has(id)) {
     selectedMembers.delete(id)
+    if (coordinatorId.value === id) coordinatorId.value = selectedTeammates.value[0]?.id ?? null
   } else {
     selectedMembers.add(id)
+    if (!coordinatorId.value) coordinatorId.value = id
   }
 }
 
@@ -183,6 +199,7 @@ async function create() {
       type: 'team.channel.create',
       name: channelName.value.trim(),
       purpose: channelPurpose.value.trim() || undefined,
+      coordinatorId: coordinatorId.value,
     }
     const createResult = await api.team.command(createCmd)
     if (!createResult.ok) {

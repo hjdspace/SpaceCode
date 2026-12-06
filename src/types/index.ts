@@ -233,6 +233,7 @@ export interface MessageMetadata {
   handoffMessages?: HandoffEntry[]
   /** 频道消息作者 ID（PA-19 #148）：频道消息携带的作者标识。 */
   authorId?: string
+  authorName?: string
   /** 频道消息作者类型（PA-19 #148）：human / agent / coordinator。 */
   authorKind?: string
   /** 频道 ID（PA-19 #148）：标识消息所属频道。 */
@@ -359,6 +360,8 @@ export interface Session {
    * 归档队友据此把 DM 转只读（PA-07 遗留验收项）。
    */
   dmTeammateId?: string
+  /** Channel-scoped teammate work session. Null/undefined means a personal DM. */
+  dmChannelId?: string | null
   /** 用户在当前会话中选择的模型（来自输入框下拉框）。 */
   model?: string
   /**

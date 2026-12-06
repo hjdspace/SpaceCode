@@ -103,6 +103,32 @@ afterEach(() => {
 })
 
 describe('ChatInput · 待办引用注入', () => {
+  it('shows channel teammate suggestions for @ and inserts the selected name', async () => {
+    const wrapper = mountInput({
+      enableTeammateMentions: true,
+      teammateMentions: [
+        { id: 'tm-scout', name: 'Scout', title: 'Research' },
+        { id: 'tm-forge', name: 'Forge', title: 'Engineering' },
+      ],
+    })
+    const editor = editorEl(wrapper)
+    editor.textContent = '@Sc'
+    const range = document.createRange()
+    range.selectNodeContents(editor)
+    range.collapse(false)
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    await wrapper.find('.inline-editor').trigger('input')
+    await flushPromises()
+
+    expect(wrapper.findAll('.teammate-mention-option')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Scout')
+    expect(wrapper.text()).not.toContain('Engineering')
+
+    await wrapper.find('.teammate-mention-option').trigger('mousedown')
+    expect(editor.textContent).toBe('@Scout ')
+  })
+
   it('面板推来的 todo 变成编辑器里的 chip，正文带 marker', async () => {
     todoStore.todos = [todo()]
     const wrapper = mountInput()

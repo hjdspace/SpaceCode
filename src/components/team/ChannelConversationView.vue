@@ -2,7 +2,7 @@
   <div class="channel-conversation-view" :data-testid="`channel-conversation-${channelId}`">
     <!-- 频道头部：频道名 + 用途 + 绑定目录 -->
     <div class="channel-header" data-testid="channel-conversation-header">
-      <Hash :size="16" aria-hidden="true" />
+      <ChannelAvatar :members="channelItem?.members ?? []" :size="28" :max-avatars="2" />
       <span class="channel-header-name" dir="auto">{{ channelName }}</span>
       <span v-if="channelPurpose" class="channel-header-purpose" dir="auto">{{ channelPurpose }}</span>
       <span v-if="boundDirectory" class="channel-header-directory" :title="boundDirectory">
@@ -38,27 +38,73 @@
         :loading="loading"
         :readonly="false"
         :session-id="channelSessionId"
+        presentation="im"
         @tool-submit="handleToolSubmit"
         @tool-skip="handleToolSkip"
-      />
-    </div>
-
-    <!-- 频道任务区（PA-20 #149） -->
-    <div v-if="channelTasks.length > 0" class="channel-tasks-section" data-testid="channel-tasks-section">
-      <div class="channel-tasks-header">
-        <CheckSquare :size="12" aria-hidden="true" />
-        <span>{{ t('team.channelTasksTitle') }}</span>
-      </div>
-      <ChannelTaskCard
-        v-for="task in channelTasks"
-        :key="task.id"
-        :task="task"
-        @open-ticket="handleOpenTicket"
-      />
+      >
+        <template #message-avatar="{ message }">
+          <TeammateAvatar
+            v-if="teammateForMessage(message)"
+            :seed="teammateForMessage(message)!.avatarSeed"
+            :hue="teammateForMessage(message)!.avatarHue"
+            :color="teammateForMessage(message)!.avatarColor"
+            :url="teammateForMessage(message)!.avatarUrl"
+            :shape="teammateForMessage(message)!.avatarShape"
+            :face="teammateForMessage(message)!.avatarFace"
+            :size="30"
+            :label="teammateForMessage(message)!.name"
+          />
+          <User v-else-if="message.role === 'user'" :size="16" />
+          <Bot v-else :size="16" />
+        </template>
+      </MessageList>
     </div>
 
     <!-- 输入区域 -->
     <div class="channel-composer-wrapper">
+      <div
+        v-if="activeChannelTeammates.length > 0"
+        class="channel-activity"
+        data-testid="channel-activity"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="channel-activity-avatars" aria-hidden="true">
+          <TeammateAvatar
+            v-for="teammate in activeChannelTeammates"
+            :key="teammate.id"
+            :seed="teammate.avatarSeed"
+            :hue="teammate.avatarHue"
+            :color="teammate.avatarColor"
+            :url="teammate.avatarUrl"
+            :shape="teammate.avatarShape"
+            :face="teammate.avatarFace"
+            :size="24"
+            :label="teammate.name"
+          />
+        </span>
+        <span>{{ t('team.channelAgentsWorking', { names: activeChannelTeammateNames }) }}</span>
+      </div>
+      <details
+        v-if="failedChannelTasks.length > 0"
+        :key="channelId"
+        class="channel-task-attention"
+        data-testid="channel-tasks-section"
+      >
+        <summary class="channel-task-attention-title">
+          <span class="channel-task-attention-label">
+            <CheckSquare :size="14" aria-hidden="true" />
+            <span>{{ t('team.channelTasksNeedsAttention', { count: failedChannelTasks.length }) }}</span>
+          </span>
+          <ChevronDown :size="14" class="channel-task-chevron" aria-hidden="true" />
+        </summary>
+        <ChannelTaskCard
+          v-for="task in failedChannelTasks"
+          :key="task.id"
+          :task="task"
+          @open-ticket="handleOpenTicket"
+        />
+      </details>
       <!-- @ 提及提示条 -->
       <div v-if="mentionHint" class="mention-hint" data-testid="mention-hint">
         <AtSign :size="12" aria-hidden="true" />
@@ -72,6 +118,9 @@
         :working-directory="effectiveDirectory"
         :show-work-gallery-action="false"
         :draft-scope="'none'"
+        appearance="im"
+        :enable-teammate-mentions="true"
+        :teammate-mentions="channelTeammateMentions"
         @send="handleSend"
         @stop="handleStop"
         @input="handleDraftInput"
@@ -87,7 +136,8 @@
  * 功能：
  * - 复用 MessageList 渲染频道消息（富块与 DM 一致）
  * - 输入框发消息到频道
- * - @ 某队友才触发其发言；未 @ 任何队友时没有队友被触发
+ * - 未 @ 队友时由协调者回复并分发给其他频道成员
+ * - @ 队友时只触发被提及的队友
  * - 频道绑定目录作为默认工作目录；未绑定时回退队友目录
  * - 频道历史注入有预算上限，不无限拼接
  *
@@ -97,24 +147,27 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Hash, Folder, AtSign, CheckSquare } from 'lucide-vue-next'
+import { Bot, Hash, User, Folder, AtSign, CheckSquare } from 'lucide-vue-next'
 import { useChannelStore } from '@/stores/channel'
 import { useTeamStore } from '@/stores/team'
 import { useTeamDmStore } from '@/stores/teamDm'
 import { parseMentions } from '@/utils/channelMention'
 import { buildChannelHistoryContext } from '@/utils/channelHistoryBudget'
+import { assignmentsForChannelMembers } from '@/lib/channelRouting'
 import type { TeammateSummary, ChannelMessageSummary } from '@/shared/channels/team'
 import type { Message } from '@/types'
 import type { AllAttachments, SendOptions } from '../chat/ChatInput.vue'
 import MessageList from '../chat/MessageList.vue'
 import ChatInput from '../chat/ChatInput.vue'
 import ChannelTaskCard from './ChannelTaskCard.vue'
+import ChannelAvatar from './ChannelAvatar.vue'
+import TeammateAvatar from './TeammateAvatar.vue'
 
 const props = defineProps<{
   channelId: string
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const channelStore = useChannelStore()
 const teamStore = useTeamStore()
 const teamDm = useTeamDmStore()
@@ -149,9 +202,31 @@ const effectiveDirectory = computed(() => {
   return undefined
 })
 
+const channelTeammateMentions = computed(() => {
+  const memberIds = new Set(
+    channelItem.value?.members.filter((member) => member.role === 'agent').map((member) => member.memberId) ?? [],
+  )
+  return teamStore.teammates
+    .filter((teammate) => teammate.archivedAt === null && memberIds.has(teammate.id))
+    .map(({ id, name, title }) => ({ id, name, title }))
+})
+
+const channelTeammates = computed(() => channelTeammateMentions.value
+  .map(({ id }) => teamStore.teammateById(id))
+  .filter((teammate): teammate is TeammateSummary => !!teammate))
+
 // ── 消息 ────────────────────────────────────────────────────────────────
 
-const messages = computed(() => channelStore.getMessages(props.channelId))
+const messages = computed(() => channelStore.getMessages(props.channelId).map((message) => {
+  const authorId = message.metadata?.authorId
+  const authorName = typeof authorId === 'string'
+    ? teamStore.teammateById(authorId)?.name
+    : undefined
+  const resolvedAuthorName = authorName ?? (message.metadata?.authorKind === 'coordinator' ? t('team.routerName') : undefined)
+  return resolvedAuthorName
+    ? { ...message, metadata: { ...message.metadata, authorName: resolvedAuthorName } }
+    : message
+}))
 const loading = computed(() => channelStore.isLoadingMessages(props.channelId))
 const hasOlder = computed(() => channelStore.hasOlderHistory(props.channelId))
 const loadingOlder = computed(() => channelStore.isLoadingMessages(props.channelId) && hasOlder.value)
@@ -172,7 +247,7 @@ const draftText = ref('')
 
 /** 被解析出的 @ 队友 ID 列表 */
 const mentionedTeammateIds = computed(() =>
-  parseMentions(draftText.value, teamStore.teammates),
+  parseMentions(draftText.value, channelTeammates.value),
 )
 
 /** @ 提及提示文案：展示被触发的队友名 */
@@ -196,6 +271,154 @@ function handleDraftInput(text: string) {
 // ── 频道任务（PA-20 #149） ──────────────────────────────────────────────
 
 const channelTasks = computed(() => channelStore.getTasks(props.channelId))
+const activeChannelTeammateIds = ref<string[]>([])
+const activeChannelTeammates = computed(() => {
+  const assigneeIds = new Set(channelTasks.value
+    .filter((task) => task.status === 'running')
+    .map((task) => task.assigneeId))
+  activeChannelTeammateIds.value.forEach((id) => assigneeIds.add(id))
+  return [...assigneeIds]
+    .map((id) => teamStore.teammateById(id))
+    .filter((teammate): teammate is TeammateSummary => !!teammate)
+})
+const activeChannelTeammateNames = computed(() => activeChannelTeammates.value
+  .map(({ name }) => name)
+  .join(locale.value === 'zh-CN' ? '、' : ', '))
+const failedChannelTasks = computed(() => channelTasks.value.filter((task) => task.status === 'failed'))
+
+function teammateForMessage(message: Message): TeammateSummary | undefined {
+  const authorId = message.metadata?.authorId
+  return typeof authorId === 'string' ? teamStore.teammateById(authorId) : undefined
+}
+
+interface ActiveChannelRun {
+  channelId: string
+  sourceMessageId?: string
+  cancelled: boolean
+  activeTeammateIds: Set<string>
+}
+
+let activeRun: ActiveChannelRun | null = null
+
+interface CoordinatorAssignment {
+  teammateId: string
+  title: string
+  task: string
+}
+
+interface CoordinatorPlan {
+  assignments: CoordinatorAssignment[]
+  reply: string
+}
+
+function parseCoordinatorPlan(response: string, eligibleIds: Set<string>): CoordinatorPlan | null {
+  const fenced = response.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
+  const objectText = fenced ?? response.slice(response.indexOf('{'), response.lastIndexOf('}') + 1)
+  if (!objectText.trim()) return null
+
+  try {
+    const value = JSON.parse(objectText) as Partial<CoordinatorPlan>
+    if (!Array.isArray(value.assignments) || typeof value.reply !== 'string') return null
+    const assignedIds = new Set<string>()
+    const assignments = value.assignments.flatMap((item) => {
+      if (
+        !item ||
+        typeof item.teammateId !== 'string' ||
+        !eligibleIds.has(item.teammateId) ||
+        assignedIds.has(item.teammateId) ||
+        typeof item.task !== 'string' ||
+        !item.task.trim()
+      ) return []
+      assignedIds.add(item.teammateId)
+      const title = typeof item.title === 'string' && item.title.trim()
+        ? item.title.trim()
+        : item.task.trim().split('\n')[0]?.slice(0, 200) ?? ''
+      return [{ teammateId: item.teammateId, title, task: item.task.trim() }]
+    })
+    return { assignments, reply: value.reply.trim() }
+  } catch {
+    return null
+  }
+}
+
+function channelCoordinatorPrompt(text: string, history: string, members: TeammateSummary[]): string {
+  return [
+    'You coordinate requests in a shared channel. Decide which members have expertise that materially helps with this request.',
+    'Return only JSON with this shape: {"assignments":[{"teammateId":"...","title":"...","task":"..."}],"reply":"..."}.',
+    'Assign only members whose expertise is relevant. Do not assign everyone by default. If the user explicitly asks every member to answer or asks what everyone can do, assign every other member.',
+    'For a greeting, an unclear request, or a request you can answer yourself, leave assignments empty and answer in reply. Do not answer on behalf of assigned members.',
+    'Use only teammate IDs from the roster. Keep each task focused on that member’s contribution.',
+    `Channel: ${channelName.value}`,
+    `Purpose: ${channelPurpose.value || '(none)'}`,
+    `Roster: ${JSON.stringify(members.map(({ id, name, title, instructions }) => ({ id, name, title, instructions })))}`,
+    `Request: ${text}`,
+    history ? `Recent channel messages:\n${history}` : '',
+  ].filter(Boolean).join('\n\n')
+}
+
+async function dispatchTeammateTask(
+  teammate: TeammateSummary,
+  taskText: string,
+  taskTitle: string,
+  sourceMessageId: string,
+  history: string,
+): Promise<string | null> {
+  const run = activeRun
+  const task = await channelStore.assignTask(
+    run?.channelId ?? props.channelId,
+    taskTitle,
+    taskText,
+    teammate.id,
+    'local-user',
+    false,
+    sourceMessageId,
+  )
+  if (task) await channelStore.updateTaskStatus(run?.channelId ?? props.channelId, task.id, run?.cancelled ? 'cancelled' : 'running')
+  if (run?.cancelled) return null
+  try {
+    const context = [
+      `You are responding to a task assigned to you in the ${channelName.value} channel.`,
+      `Task: ${taskText}`,
+      history ? `Recent channel messages:\n${history}` : '',
+      'Reply with your result for the channel. Do not claim that another teammate has completed work.',
+    ].filter(Boolean).join('\n\n')
+    const reply = await sendChannelDm(teammate, context, taskText)
+    if (task) {
+      await channelStore.updateTaskStatus(
+        run?.channelId ?? props.channelId,
+        task.id,
+        run?.cancelled ? 'cancelled' : reply ? 'completed' : 'failed',
+      )
+    }
+    return reply
+  } catch (error) {
+    if (task) {
+      await channelStore.updateTaskStatus(
+        run?.channelId ?? props.channelId,
+        task.id,
+        run?.cancelled ? 'cancelled' : 'failed',
+      )
+    }
+    if (run?.cancelled) return null
+    throw error
+  }
+}
+
+async function sendChannelDm(
+  teammate: TeammateSummary,
+  content: string,
+  userMessageContent: string,
+): Promise<string | null> {
+  const run = activeRun
+  run?.activeTeammateIds.add(teammate.id)
+  activeChannelTeammateIds.value = [...(run?.activeTeammateIds ?? [])]
+  try {
+    return await teamDm.sendDmMessage(teammate, content, userMessageContent, undefined, run?.channelId)
+  } finally {
+    run?.activeTeammateIds.delete(teammate.id)
+    activeChannelTeammateIds.value = [...(run?.activeTeammateIds ?? [])]
+  }
+}
 
 /** 打开任务关联的工单（升级路径） */
 function handleOpenTicket(ticketId: string) {
@@ -217,6 +440,7 @@ watch(
   () => props.channelId,
   (newId, oldId) => {
     if (newId !== oldId) {
+      if (activeRun?.channelId === oldId) void handleStop()
       void channelStore.loadMessages(newId)
       void channelStore.markRead(newId)
       void channelStore.loadTasks(newId)
@@ -249,12 +473,12 @@ function handleLoadOlder() {
 /**
  * 发送消息到频道：
  * 1. 消息落库（人类用户身份）
- * 2. 解析 @ mentions → 触发被提及的队友
- * 3. 未 @ 任何队友时不触发任何队友
+ * 2. 未 @ 队友时由协调者分发给其他成员，并收集各自答复
+ * 3. @ 队友时只触发被提及的队友
  *
  * 验收标准：
- * - 未 @ 任何队友时没有队友被触发
- * - @ 一个队友只触发该队友，其他成员不动
+ * - 未 @ 队友时协调者和其他频道成员分别回复
+ * - @ 一个队友时只触发该队友，其他成员不动
  */
 async function handleSend(content: string, _attachments: AllAttachments, _options?: SendOptions) {
   const text = content.trim()
@@ -262,46 +486,109 @@ async function handleSend(content: string, _attachments: AllAttachments, _option
 
   sending.value = true
   draftText.value = ''
+  const run: ActiveChannelRun = {
+    channelId: props.channelId,
+    cancelled: false,
+    activeTeammateIds: new Set(),
+  }
+  activeRun = run
 
   try {
     // 1. 消息落库
-    const sent = await channelStore.sendMessage(props.channelId, text)
-    if (!sent) return
+    const sourceMessage = await channelStore.sendMessage(run.channelId, text)
+    if (!sourceMessage) return
+    run.sourceMessageId = sourceMessage.id
+    if (run.cancelled) return
 
-    // 2. 解析 @ mentions
-    const mentionIds = parseMentions(text, teamStore.teammates)
-
-    // 3. 未 @ 任何队友 → 不触发
-    if (mentionIds.length === 0) return
-
-    // 4. 为每个被 @ 的队友构建上下文并发送
+    // 2. 解析频道成员提及。显式提及按指定队友分配，其余消息交给协调者路由。
+    const mentionIds = parseMentions(text, channelTeammates.value)
     const historyCtx = buildChannelHistoryContext(
       messages.value.map(messageToSummary),
     )
 
-    for (const teammateId of mentionIds) {
-      const tm = teamStore.teammateById(teammateId)
-      if (!tm || tm.archivedAt) continue
+    const eligibleMembers = channelTeammates.value
 
-      // 通过 DM store 触发队友：把频道消息和上下文注入到队友的 DM 会话
-      const triggerMessage = historyCtx
-        ? `${text}\n\n${historyCtx}`
-        : text
-      await teamDm.sendDmMessage(
-        tm as TeammateSummary,
-        triggerMessage,
+    if (mentionIds.length === 0) {
+      const configuredCoordinatorId = channelItem.value?.channel.coordinatorId
+      const coordinator = eligibleMembers.find(({ id }) => id === configuredCoordinatorId) ?? eligibleMembers[0]
+      if (!coordinator) {
+        await channelStore.sendAgentMessage(
+          run.channelId,
+          t('team.channelCoordinatorUnavailable'),
+          'coordinator',
+          sourceMessage.id,
+        )
+        return
+      }
+
+      const coordinatorResponse = await sendChannelDm(
+        coordinator,
+        channelCoordinatorPrompt(text, historyCtx, eligibleMembers),
         text,
       )
+      if (run.cancelled) return
+      const plan = coordinatorResponse
+        ? parseCoordinatorPlan(coordinatorResponse, new Set(eligibleMembers.map(({ id }) => id)))
+        : null
+
+      const assignments = assignmentsForChannelMembers(
+        eligibleMembers,
+        coordinator.id,
+        plan?.assignments ?? [],
+      ).map((assignment) => ({
+        assignment,
+        teammate: teamStore.teammateById(assignment.teammateId),
+      })).filter((item): item is { assignment: CoordinatorAssignment; teammate: TeammateSummary } => !!item.teammate)
+      const coordinatorReply = plan?.reply || (plan ? '' : coordinatorResponse ?? '')
+      if (coordinatorReply.trim()) {
+        await channelStore.sendAgentMessage(run.channelId, coordinatorReply.trim(), coordinator.id, sourceMessage.id)
+      }
+      await Promise.allSettled(assignments.map(async ({ assignment, teammate }) => {
+        const reply = await dispatchTeammateTask(
+          teammate,
+          assignment.task,
+          assignment.title,
+          sourceMessage.id,
+          historyCtx,
+        )
+        if (reply && !run.cancelled) {
+          await channelStore.sendAgentMessage(run.channelId, reply, teammate.id, sourceMessage.id)
+        }
+      }))
+      return
     }
+
+    await Promise.allSettled(mentionIds.map(async (teammateId) => {
+      const teammate = eligibleMembers.find((member) => member.id === teammateId)
+      if (!teammate) return null
+      const reply = await dispatchTeammateTask(teammate, text, text.slice(0, 200), sourceMessage.id, historyCtx)
+      if (reply && !run.cancelled) {
+        await channelStore.sendAgentMessage(run.channelId, reply, teammate.id, sourceMessage.id)
+      }
+    }))
   } catch (err) {
-    console.error('[ChannelConversationView] send failed:', err)
+    if (!run.cancelled) console.error('[ChannelConversationView] send failed:', err)
   } finally {
+    if (activeRun === run) activeRun = null
     sending.value = false
   }
 }
 
 async function handleStop() {
-  // 频道消息发送是同步落库，无需中止；@ 触发的队友 DM 中止由各自的 DM store 管理
+  const run = activeRun
+  if (!run) return
+  run.cancelled = true
+  await Promise.all([...run.activeTeammateIds].map((teammateId) =>
+    teamDm.abortDm(teammateId, run.channelId),
+  ))
+  if (!run.sourceMessageId) return
+  const tasks = channelStore.getTasks(run.channelId).filter((task) =>
+    task.sourceMessageId === run.sourceMessageId &&
+    ['pending', 'assigned', 'running'].includes(task.status),
+  )
+  await Promise.all(tasks.map((task) =>
+    channelStore.updateTaskStatus(run.channelId, task.id, 'cancelled'),
+  ))
 }
 
 async function handleToolSubmit(
@@ -375,6 +662,23 @@ async function handleToolSkip(_messageId: string, _toolId: string) {
   overflow: hidden;
 }
 
+.channel-conversation-view :deep(.messages-container.im) {
+  max-width: 1120px;
+  width: 100%;
+}
+
+.channel-conversation-view :deep(.agent-timeline.im .event-text-content) {
+  max-width: min(100%, 900px);
+}
+
+.channel-author-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+}
+
 .channel-load-older {
   align-self: center;
   margin: 10px 0 2px;
@@ -423,26 +727,75 @@ async function handleToolSkip(_messageId: string, _toolId: string) {
   }
 }
 
-.channel-tasks-section {
+.channel-activity,
+.channel-task-attention {
   flex-shrink: 0;
-  padding: 0 16px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 200px;
-  overflow-y: auto;
+  margin: 0 16px 8px;
+}
 
-  .channel-tasks-header {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    margin-bottom: 2px;
+.channel-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.channel-activity-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.channel-activity-avatars :deep(.teammate-avatar + .teammate-avatar) {
+  margin-left: -7px;
+  border: 2px solid var(--bg-primary);
+}
+
+.channel-task-attention {
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  padding: 8px;
+}
+
+.channel-task-attention-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 2px 6px 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+
+  &::-webkit-details-marker {
+    display: none;
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+.channel-task-attention-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.channel-task-chevron {
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.channel-task-attention[open] .channel-task-chevron {
+  transform: rotate(180deg);
 }
 
 .channel-composer-wrapper {

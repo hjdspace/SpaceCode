@@ -755,11 +755,12 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const name = normalizeChannelName(record.name)
     const purpose = normalizeChannelPurpose(record.purpose)
     const directories = normalizeChannelDirectories(record.directories)
+    const coordinatorId = record.coordinatorId == null ? null : normalizeMemberId(record.coordinatorId)
     const teamId = resolveWriteTeamId(record.teamId, true)
     const id = newChannelId()
     const at = now().toISOString()
     const channel = withDatabase(() =>
-      createChannelRow(db.connection, { id, teamId, name, purpose, directories, at }),
+      createChannelRow(db.connection, { id, teamId, name, purpose, directories, coordinatorId, at }),
     )
     publish('changed')
     return channel

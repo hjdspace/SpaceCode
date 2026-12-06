@@ -2,7 +2,12 @@
   <div class="app-container" :data-theme="appStore.theme">
     <TitleBar @open-changelog="handleOpenChangelog" />
     <div class="main-content" ref="mainContent">
-      <!-- Bot UI 全屏接管模式：替换整个三栏布局 -->
+      <!-- Bot UI 模式：保留最左侧图标导航栏，右侧由 BotLayout 接管 -->
+      <Sidebar
+        v-if="appStore.botViewActive"
+        collapsed
+        :style="{ width: '48px' }"
+      />
       <BotLayout
         v-if="appStore.botViewActive"
       />

@@ -244,6 +244,15 @@
 
             <!-- Text event -->
             <template v-else-if="item.event!.type === 'text'">
+              <div v-if="presentation === 'im' && messages[0]?.metadata?.authorName" class="im-author-row">
+                <span class="im-author-avatar">
+                  <slot name="message-avatar" :message="messages[0]">
+                    <Bot :size="16" />
+                  </slot>
+                </span>
+                <span class="im-author-name">{{ messages[0].metadata.authorName }}</span>
+                <span class="im-author-time">{{ formatMessageTime(messages[0].timestamp) }}</span>
+              </div>
               <div class="event-text-content">
                 <MarkdownRenderer :content="item.event!.content" />
               </div>
@@ -411,7 +420,7 @@ import { extractEditParts } from '@/lib/editInput'
 import { errorHandler } from '@/services/errorHandler'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useTurnStore } from '@/stores/turn'
-import { Loader2, X, AlertCircle } from 'lucide-vue-next'
+import { Bot, Loader2, X, AlertCircle } from 'lucide-vue-next'
 import {
   createTimelineEventsBuilder,
   getFinalMetadataMessageId,
@@ -480,6 +489,10 @@ const expandedEvents = reactive<Record<string, boolean>>({})
 const sessionStore = useChatSessionStore()
 const turnStore = useTurnStore()
 const { t } = useI18n()
+
+function formatMessageTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
 
 function getPendingPermission(toolUseId: string) {
   return turnStore.getPendingPermissionForToolUse(toolUseId, props.sessionId)
@@ -1252,6 +1265,42 @@ function formatOutput(output: string): string {
     background: var(--bg-elevated);
     font-size: var(--text-md);
     line-height: 1.55;
+  }
+
+  .im-author-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 6px 2px;
+  }
+
+  .im-author-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--surface-glass);
+    color: var(--accent-primary);
+  }
+
+  .im-author-avatar :deep(.teammate-avatar) {
+    width: 28px !important;
+    height: 28px !important;
+  }
+
+  .im-author-name {
+    color: var(--text-primary);
+    font-size: var(--text-sm-plus);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .im-author-time {
+    color: var(--text-muted);
+    font-size: var(--text-2xs);
+    font-variant-numeric: tabular-nums;
   }
 }
 

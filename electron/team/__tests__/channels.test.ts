@@ -64,13 +64,14 @@ function makeService(db: TeamDatabase) {
 
 function createChannel(
   service: ReturnType<typeof makeService>,
-  options: { name?: string; purpose?: string; directories?: string[] },
+  options: { name?: string; purpose?: string; directories?: string[]; coordinatorId?: string },
 ): ChannelSummary {
   return service.execute({
     type: 'team.channel.create',
     name: options.name ?? 'general',
     ...(options.purpose !== undefined ? { purpose: options.purpose } : {}),
     ...(options.directories !== undefined ? { directories: options.directories } : {}),
+    ...(options.coordinatorId !== undefined ? { coordinatorId: options.coordinatorId } : {}),
   }) as ChannelSummary
 }
 
@@ -152,6 +153,17 @@ describe('PA-17 channel.create', () => {
 
     expect(channel.purpose).toBe('')
     expect(channel.directories).toEqual([])
+    expect(channel.coordinatorId).toBeNull()
+  })
+
+  it('persists the selected channel coordinator', () => {
+    const db = makeDatabase()
+    const service = makeService(db)
+
+    const channel = createChannel(service, { name: 'planning', coordinatorId: 'teammate-1' })
+    const detail = service.execute({ type: 'team.channel.detail', channelId: channel.id }) as ChannelSummary
+
+    expect(detail.coordinatorId).toBe('teammate-1')
   })
 
   it('rejects empty name', () => {
@@ -586,8 +598,8 @@ describe('PA-17 channel database schema', () => {
     ]))
   })
 
-  it('schema version is at least 9', () => {
+  it('schema version is at least 15', () => {
     const db = makeDatabase()
-    expect(db.schemaVersion).toBeGreaterThanOrEqual(9)
+    expect(db.schemaVersion).toBeGreaterThanOrEqual(15)
   })
 })

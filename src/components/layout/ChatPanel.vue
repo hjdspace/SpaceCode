@@ -27,8 +27,13 @@
       <TeammateDmView v-else-if="activeTeammateId && activeTeammateId !== 'router'" :teammate-id="activeTeammateId" />
     </div>
 
+    <!-- 频道会话与队友 DM 共用消息渲染与主聊天区域。 -->
+    <div v-if="channelViewMounted" v-show="isChannelTab" class="channel-view-wrapper">
+      <ChannelConversationView v-if="activeChannelId" :channel-id="activeChannelId" />
+    </div>
+
     <!-- Chat Content -->
-    <div v-show="!isTerminalTab && !isOrchestrationTab && !isFactoryTab && !isSuperAgentTab && !isTeammateTab" class="chat-content-wrapper">
+    <div v-show="!isTerminalTab && !isOrchestrationTab && !isFactoryTab && !isSuperAgentTab && !isTeammateTab && !isChannelTab" class="chat-content-wrapper">
       <ChatPanelHeader
         v-if="!compact"
         :title="currentSession?.title || t('common.newConversation')"
@@ -313,6 +318,7 @@ const FactoryView = defineAsyncComponent(() => import('../factory/FactoryView.vu
 const SuperAgentView = defineAsyncComponent(() => import('../superAgent/SuperAgentView.vue'))
 const TeammateDmView = defineAsyncComponent(() => import('../team/TeammateDmView.vue'))
 const RouterDmView = defineAsyncComponent(() => import('../team/RouterDmView.vue'))
+const ChannelConversationView = defineAsyncComponent(() => import('../team/ChannelConversationView.vue'))
 const RewindDialog = defineAsyncComponent(() => import('../chat/RewindDialog.vue'))
 const CodeRewindConfirmDialog = defineAsyncComponent(() => import('../chat/CodeRewindConfirmDialog.vue'))
 const MessageSelector = defineAsyncComponent(() => import('../chat/MessageSelector.vue'))
@@ -808,6 +814,22 @@ watch(isTeammateTab, (active) => {
 const activeTeammateId = computed(() => {
   const tab = props.paneTabId || appStore.activeCenterTab
   return tab.startsWith('teammate-') ? tab.slice('teammate-'.length) : null
+})
+
+const isChannelTab = computed(() => {
+  if (props.compact) return false
+  const tab = props.paneTabId || appStore.activeCenterTab
+  return tab.startsWith('channel-')
+})
+
+const channelViewMounted = ref(isChannelTab.value)
+watch(isChannelTab, (active) => {
+  if (active) channelViewMounted.value = true
+})
+
+const activeChannelId = computed(() => {
+  const tab = props.paneTabId || appStore.activeCenterTab
+  return tab.startsWith('channel-') ? tab.slice('channel-'.length) : null
 })
 
 // Defer xterm and PTY UI until the first terminal visit, then keep it mounted.
@@ -1641,6 +1663,38 @@ async function handleToolSkip(messageId: string, toolId: string) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.channel-view-wrapper {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: conversation-enter 180ms ease-out both;
+}
+
+.teammate-dm-wrapper {
+  animation: conversation-enter 180ms ease-out both;
+}
+
+@keyframes conversation-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .channel-view-wrapper,
+  .teammate-dm-wrapper {
+    animation: none;
+  }
 }
 
 .chat-content-wrapper {

@@ -21,10 +21,18 @@ function toHex(buffer: ArrayBuffer): string {
 }
 
 export async function teammateDmSessionId(teammateId: string): Promise<string> {
+  return deriveSessionId(`teamdm:${teammateId}`)
+}
+
+export async function teammateChannelSessionId(teammateId: string, channelId: string): Promise<string> {
+  return deriveSessionId(`team-channel:${channelId}:teammate:${teammateId}`)
+}
+
+async function deriveSessionId(key: string): Promise<string> {
   const digest = toHex(
     await crypto.subtle.digest(
       'SHA-1',
-      new TextEncoder().encode(`${NAMESPACE}:teamdm:${teammateId}`),
+      new TextEncoder().encode(`${NAMESPACE}:${key}`),
     ),
   ).slice(0, 32)
   return [

@@ -46,7 +46,11 @@
               @tool-skip="(mId, tId) => emit('toolSkip', mId, tId)"
               @rewind="(msg) => emit('rewind', msg)"
               @edit-resend="(msg, newContent) => emit('editResend', msg.id, newContent)"
-            />
+            >
+              <template #avatar="{ message }">
+                <slot name="message-avatar" :message="message" />
+              </template>
+            </MessageItem>
           </div>
           <!-- 助手消息：统一用 AgentTimeline（design 模式也复用，仅通过 mode prop 剥离设计专用标签） -->
           <div v-else-if="item.type === 'assistant-group'" :data-minimap-id="item.group!.messages[0]?.id" class="minimap-anchor">
@@ -61,7 +65,11 @@
               :presentation="props.presentation"
               @tool-submit="(tId, ans) => emit('toolSubmit', item.group!.id, tId, ans)"
               @tool-skip="(tId) => emit('toolSkip', item.group!.id, tId)"
-            />
+            >
+              <template #message-avatar="{ message }">
+                <slot name="message-avatar" :message="message" />
+              </template>
+            </AgentTimeline>
             <!-- design 模式：在 AgentTimeline 之后追加设计专用 block（od-card / question-form / next-steps） -->
             <DesignBlocks
               v-if="mode === 'design'"
@@ -257,7 +265,9 @@ interface DisplayItem {
 
 // 只有 IM 宿主使用消息级插槽时才拆分；单条消息内的流式事件仍由 AgentTimeline 合并。
 const slots = useSlots()
-const splitAssistantMessages = computed(() => props.presentation === 'im' && !!slots['assistant-message'])
+const splitAssistantMessages = computed(() =>
+  props.presentation === 'im' && (!!slots['assistant-message'] || !!slots['message-avatar']),
+)
 
 // ========== 优化1: 消息分组计算缓存 (类似useMemo) ==========
 // 使用输入数组引用 + 数组形态作为缓存键. 关键约束:

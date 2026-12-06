@@ -187,7 +187,27 @@ export const useChannelStore = defineStore('channel', () => {
     channelId: string,
     body: string,
     authorId: string = 'local-user',
-  ): Promise<boolean> {
+  ): Promise<ChannelMessageSummary | null> {
+    return persistMessage(channelId, body, authorId, 'human')
+  }
+
+  /** 将助手回复写入频道，并关联触发它的原消息。 */
+  async function sendAgentMessage(
+    channelId: string,
+    body: string,
+    authorId: string,
+    replyToMessageId: string,
+  ): Promise<ChannelMessageSummary | null> {
+    return persistMessage(channelId, body, authorId, 'agent', replyToMessageId)
+  }
+
+  async function persistMessage(
+    channelId: string,
+    body: string,
+    authorId: string,
+    authorKind: 'human' | 'agent',
+    replyToMessageId?: string,
+  ): Promise<ChannelMessageSummary | null> {
     const messageId = crypto.randomUUID()
     try {
       const result = await api.team.command({
@@ -195,8 +215,9 @@ export const useChannelStore = defineStore('channel', () => {
         channelId,
         messageId,
         authorId,
-        authorKind: 'human',
+        authorKind,
         body,
+        replyToMessageId,
       })
       if (result.ok) {
         const summary = result.value as ChannelMessageSummary
@@ -204,12 +225,12 @@ export const useChannelStore = defineStore('channel', () => {
         cache.messages.push(summaryToMessage(summary))
         // 刷新侧边栏投影（最后消息更新）
         void refresh()
-        return true
+        return summary
       }
-      return false
+      return null
     } catch (err) {
       console.warn('[channel] failed to send message:', err)
-      return false
+      return null
     }
   }
 
@@ -348,6 +369,7 @@ export const useChannelStore = defineStore('channel', () => {
     hasOlderHistory,
     isLoadingMessages,
     sendMessage,
+    sendAgentMessage,
     // 频道任务（PA-20 #149）
     taskCache,
     loadTasks,

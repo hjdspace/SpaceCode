@@ -24,6 +24,17 @@
         <h3>{{ t('team.dmPlaceholderTitle') }}</h3>
         <p>{{ teammate ? t('team.dmPlaceholderDesc', { name: teammate.name }) : t('team.sidebarEmpty') }}</p>
       </div>
+      <div v-if="teammate" class="quick-starts">
+        <button type="button" @click="emit('select', t('team.dmQuickStartPlan'))">
+          {{ t('team.dmQuickStartPlan') }}
+        </button>
+        <button type="button" @click="emit('select', t('team.dmQuickStartReview'))">
+          {{ t('team.dmQuickStartReview') }}
+        </button>
+        <button type="button" @click="emit('select', t('team.dmQuickStartAsk'))">
+          {{ t('team.dmQuickStartAsk') }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -41,6 +52,9 @@ import TeammateAvatar from './TeammateAvatar.vue'
 
 const props = defineProps<{
   teammateId: string
+}>()
+const emit = defineEmits<{
+  select: [prompt: string]
 }>()
 
 const { t } = useI18n()
@@ -139,6 +153,32 @@ onMounted(() => {
     font-size: 12.5px;
     line-height: 1.6;
     color: var(--text-muted);
+  }
+}
+
+.quick-starts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+
+  button {
+    padding: 7px 11px;
+    border: 1px solid var(--surface-border);
+    border-radius: var(--radius-full);
+    background: var(--surface-glass);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+
+    &:hover {
+      border-color: var(--accent-primary);
+      background: var(--surface-glass-hover);
+      color: var(--text-primary);
+    }
   }
 }
 </style>

@@ -184,7 +184,7 @@ import { X, Plus, Loader2, Sparkles } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
 import { useSettingsStore } from '@/stores/settings'
 import type { AgentDef } from '@/stores/agents'
-import type { TeamCommand, TeamErrorPayload, TeammateDraft } from '@/shared/channels/team'
+import type { TeamCommand, TeamErrorPayload, TeammateDraft, TeammateSummary } from '@/shared/channels/team'
 import {
   TEAMMATE_AVATAR_FACES,
   TEAMMATE_AVATAR_HUES,
@@ -198,7 +198,7 @@ import TeammateAvatar from '../team/TeammateAvatar.vue'
 
 const emit = defineEmits<{
   close: []
-  created: []
+  created: [teammate: TeammateSummary]
 }>()
 
 const { t, locale } = useI18n()
@@ -321,7 +321,7 @@ async function save() {
       errorText.value = errorMessage(result.error)
       return
     }
-    emit('created')
+    emit('created', result.value as TeammateSummary)
   } catch {
     errorText.value = t('team.errors.unknown')
   } finally {

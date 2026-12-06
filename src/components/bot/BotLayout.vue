@@ -11,14 +11,36 @@
     <!-- 左侧拖拽分隔条 -->
     <div class="bot-resize-handle" @mousedown="startSidebarResize" />
 
-    <!-- 中栏：主会话区（新建助手时内嵌显示，否则复用 SuperAgentView）-->
+    <!-- 中栏：个人助手、频道与 Router 共用主聊天路由。 -->
     <div class="bot-main">
       <CreateAgentModal
         v-if="showCreateAgent"
         @close="showCreateAgent = false"
         @created="handleAgentCreated"
       />
-      <SuperAgentView v-else />
+      <template v-else>
+        <nav class="bot-tabs" :aria-label="t('sidebar.botView.title')">
+          <div
+            v-for="tab in botTabs"
+            :key="tab.id"
+            class="bot-tab"
+            :class="{ active: appStore.activeCenterTab === tab.id }"
+          >
+            <button class="bot-tab-select" type="button" @click="appStore.activeCenterTab = tab.id">
+              <component :is="tab.icon" :size="14" aria-hidden="true" />
+              <span>{{ tab.label }}</span>
+            </button>
+            <button
+              v-if="tab.closable"
+              class="bot-tab-close"
+              :aria-label="t('common.close')"
+              type="button"
+              @click.stop="appStore.closeCenterTab(tab.id)"
+            ><X :size="12" /></button>
+          </div>
+        </nav>
+        <ChatPanel />
+      </template>
     </div>
 
     <!-- 右侧拖拽分隔条 -->
@@ -55,16 +77,20 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { X } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useResizablePanel } from '@/composables/useResizablePanel'
 import { useTeamStore } from '@/stores/team'
+import { useTeamDmStore } from '@/stores/teamDm'
 import { useChannelStore } from '@/stores/channel'
+import ChatPanel from '../layout/ChatPanel.vue'
 import BotSidebar from './BotSidebar.vue'
-import SuperAgentView from '../superAgent/SuperAgentView.vue'
 import CreateAgentModal from './CreateAgentModal.vue'
 import CreateChannelModal from './CreateChannelModal.vue'
 import CreateFolderModal from './CreateFolderModal.vue'
+import type { TeammateSummary } from '@/shared/channels/team'
 
 const InfoPanel = defineAsyncComponent({
   loader: () => import('../layout/InfoPanel.vue'),
@@ -72,17 +98,30 @@ const InfoPanel = defineAsyncComponent({
 })
 
 const appStore = useAppStore()
+const { t } = useI18n()
 const teamStore = useTeamStore()
+const teamDmStore = useTeamDmStore()
 const channelStore = useChannelStore()
+const botTabs = computed(() => appStore.centerTabs.filter(
+  (tab) => tab.id !== 'chat' || appStore.activeCenterTab === 'chat',
+))
+
+onMounted(() => {
+  if (!appStore.activeCenterTab || appStore.activeCenterTab === 'chat') {
+    appStore.openRouterTab()
+  }
+})
 
 // ── 弹窗状态 ──
 const showCreateAgent = ref(false)
 const showCreateChannel = ref(false)
 const showCreateFolder = ref(false)
 
-function handleAgentCreated() {
+async function handleAgentCreated(teammate: TeammateSummary) {
   showCreateAgent.value = false
-  void teamStore.ensureLoaded()
+  await teamStore.ensureLoaded()
+  await teamDmStore.ensureDmSession(teammate)
+  appStore.openTeammateTab(teammate.id, teammate.name)
 }
 
 function handleChannelCreated() {
@@ -151,6 +190,76 @@ function startSidebarResize(e: MouseEvent) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.bot-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  min-height: 42px;
+  padding: 0 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--surface-border);
+  background: var(--bg-secondary);
+}
+
+.bot-tab {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 220px;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+
+  &:hover {
+    color: var(--text-primary);
+    background: var(--surface-glass-hover);
+  }
+
+  &.active {
+    color: var(--text-primary);
+    border-bottom-color: var(--accent-primary);
+  }
+}
+
+.bot-tab-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 10px 0 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+
+  > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.bot-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-glass-active);
+    color: var(--text-primary);
+  }
 }
 
 .bot-resize-handle {

@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { openTeamDatabase, type TeamDatabase } from '../database'
+import { openTeamDatabase, TEAM_MIGRATIONS, type TeamDatabase } from '../database'
 import { createTeamService } from '../service'
 import { TeamDomainError, type TeamErrorCode } from '../errors'
 import type { TeamDmMessagePage } from '@/shared/channels/team'
@@ -111,7 +111,7 @@ describe('team.dm.appendMessages / team.dm.loadMessages', () => {
     expect(page.hasMore).toBe(false)
   })
 
-  it('registers the conversation once per teammate and rejects a session id claimed by another teammate', () => {
+  it('allows channel-scoped sessions for one teammate and rejects a session id claimed by another teammate', () => {
     const db = makeDatabase()
     const service = createTeamService({ db })
     append(service, [message()])
@@ -121,11 +121,42 @@ describe('team.dm.appendMessages / team.dm.loadMessages', () => {
     append(service, [message()])
     expect(db.count('conversations')).toBe(1)
 
-    // 同一会话 id 换队友：拒绝（会话 id 由 teammateId 派生，1:1）
+    // 同一队友可以有另一个频道范围会话。
+    append(service, [message()], {
+      sessionId: '22222222-3333-5444-8555-666666666666',
+    })
+    expect(db.count('conversations')).toBe(2)
+
+    // 同一会话 id 换队友：拒绝。
     expectTeamError(
       () => append(service, [message()], { teammateId: 'tm-other' }),
       'invalidCommand',
     )
+  })
+
+  it('migrates existing DM rows and allows additional channel sessions for the same teammate', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spacecode-team-dm-migration-'))
+    tempDirs.push(dir)
+    const oldDatabase = openTeamDatabase({
+      userDataDir: dir,
+      migrations: TEAM_MIGRATIONS.slice(0, 14),
+    })
+    const oldService = createTeamService({ db: oldDatabase })
+    const previousSessionId = '33333333-4444-5555-8666-777777777777'
+    append(oldService, [message({ content: 'Existing DM history' })], { sessionId: previousSessionId })
+    oldDatabase.close()
+
+    const upgradedDatabase = openTeamDatabase({ userDataDir: dir })
+    openDatabases.push(upgradedDatabase)
+    const upgradedService = createTeamService({ db: upgradedDatabase })
+    const channelSessionId = '44444444-5555-5666-8777-888888888888'
+    append(upgradedService, [message({ content: 'Channel reply' })], { sessionId: channelSessionId })
+
+    expect(loadPage(upgradedService, { sessionId: previousSessionId }).messages[0]?.content)
+      .toBe('Existing DM history')
+    expect(loadPage(upgradedService, { sessionId: channelSessionId }).messages[0]?.content)
+      .toBe('Channel reply')
+    expect(upgradedDatabase.count('conversations')).toBe(2)
   })
 
   it('upserts by message id: re-appending the same assistant message stores the final content exactly once', () => {

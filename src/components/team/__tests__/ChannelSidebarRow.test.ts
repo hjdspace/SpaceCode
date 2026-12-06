@@ -118,6 +118,7 @@ describe('ChannelSidebarRow', () => {
     expect(row.text()).toContain('Hello world')
     // avatar stack present
     expect(wrapper.find('.channel-avatar-stack').exists()).toBe(true)
+    expect(wrapper.find('.channel-avatar-stack').classes()).toContain('channel-avatar-cluster')
   })
 
   it('shows unread badge when unreadCount > 0', () => {
@@ -169,7 +170,7 @@ describe('ChannelSidebarRow', () => {
     expect(avatars.length).toBe(3)
     const remainder = wrapper.find('[data-testid="avatar-remainder"]')
     expect(remainder.exists()).toBe(true)
-    expect(remainder.text()).toContain('2')
+    expect(remainder.text()).toContain('1')
   })
 
   it('does not show remainder when member count is within maxAvatars', () => {
@@ -179,7 +180,7 @@ describe('ChannelSidebarRow', () => {
     })
 
     const avatars = wrapper.findAll('.stacked-avatar')
-    expect(avatars.length).toBe(3)
+    expect(avatars.length).toBe(2)
     expect(wrapper.find('[data-testid="avatar-remainder"]').exists()).toBe(false)
   })
 

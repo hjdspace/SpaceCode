@@ -95,8 +95,8 @@ function normalizeBeforeSeq(beforeSeq: unknown): number | undefined {
 }
 
 /**
- * 登记会话（首条消息时创建）。会话 id 由 teammateId 派生，1:1；
- * 同一会话 id 换队友、同队友换会话 id 都是协议错误，稳定拒绝而不是静默改写。
+ * 登记会话（首条消息时创建）。同一会话 id 只能绑定一个队友，
+ * 同一队友可以拥有多个入口范围不同的会话。
  */
 function ensureConversationRow(
   db: DatabaseType,
@@ -104,14 +104,11 @@ function ensureConversationRow(
 ): void {
   const { sessionId, teamId, teammateId, at } = options
   const byId = db
-    .prepare('SELECT teammate_id FROM conversations WHERE id = ?')
-    .get(sessionId) as { teammate_id: string } | undefined
-  if (byId && byId.teammate_id !== teammateId) throw teamError('invalidCommand')
-  const byTeammate = db
-    .prepare('SELECT id FROM conversations WHERE team_id = ? AND teammate_id = ?')
-    .get(teamId, teammateId) as { id: string } | undefined
-  if (byTeammate && byTeammate.id !== sessionId) throw teamError('invalidCommand')
-
+    .prepare('SELECT team_id, teammate_id FROM conversations WHERE id = ?')
+    .get(sessionId) as { team_id: string; teammate_id: string } | undefined
+  if (byId && (byId.teammate_id !== teammateId || byId.team_id !== teamId)) {
+    throw teamError('invalidCommand')
+  }
   db.prepare(
     `INSERT OR IGNORE INTO conversations(id, team_id, teammate_id, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?)`,

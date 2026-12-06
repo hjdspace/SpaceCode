@@ -227,11 +227,13 @@ function rowToChannelSummary(row: ChannelRow): ChannelSummary {
   let dirs: string[] = []
   let name = ''
   let purpose = ''
+  let coordinatorId: string | null = null
   try {
     const json = JSON.parse(row.channel_json) as unknown
     if (isRecord(json)) {
       if (typeof json.name === 'string') name = json.name
       if (typeof json.purpose === 'string') purpose = json.purpose
+      if (typeof json.coordinatorId === 'string') coordinatorId = json.coordinatorId
       if (Array.isArray(json.directories)) {
         dirs = json.directories.filter(
           (d): d is string => typeof d === 'string',
@@ -247,6 +249,7 @@ function rowToChannelSummary(row: ChannelRow): ChannelSummary {
     name,
     purpose,
     directories: dirs,
+    coordinatorId,
     archivedAt: row.archived_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -283,6 +286,7 @@ export interface CreateChannelOptions {
   name: string
   purpose: string
   directories: string[]
+  coordinatorId?: string | null
   at: string
 }
 
@@ -290,8 +294,8 @@ export function createChannelRow(
   db: DatabaseType,
   options: CreateChannelOptions,
 ): ChannelSummary {
-  const { id, teamId, name, purpose, directories, at } = options
-  const channelJson = JSON.stringify({ name, purpose, directories })
+  const { id, teamId, name, purpose, directories, coordinatorId = null, at } = options
+  const channelJson = JSON.stringify({ name, purpose, directories, coordinatorId })
   db.prepare(
     `INSERT INTO channels(id, team_id, channel_json, archived_at, created_at, updated_at)
      VALUES (?, ?, ?, NULL, ?, ?)`,

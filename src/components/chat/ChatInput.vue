@@ -2,6 +2,7 @@
   <div 
     ref="containerRef" 
     class="chat-input-container"
+    :class="{ 'is-im': appearance === 'im' }"
     @dragenter="handleDragEnter"
     @dragover="handleDragOver"
     @dragleave="handleDragLeave"
@@ -40,6 +41,36 @@
       @browse-files="handleBrowseFiles"
     />
 
+    <Teleport to="body">
+      <div
+        v-if="showTeammateMentionMenu"
+        class="teammate-mention-menu"
+        :style="teammateMentionMenuPosition"
+        role="listbox"
+        :aria-label="t('team.mentionSuggestions')"
+      >
+        <button
+          v-for="(teammate, index) in filteredTeammateMentions"
+          :key="teammate.id"
+          type="button"
+          class="teammate-mention-option"
+          :class="{ highlighted: index === highlightedTeammateMention }"
+          role="option"
+          :aria-selected="index === highlightedTeammateMention"
+          @mousedown.prevent="selectTeammateMention(teammate)"
+        >
+          <span class="teammate-mention-avatar"><AtSign :size="14" /></span>
+          <span class="teammate-mention-copy">
+            <span class="teammate-mention-name">{{ teammate.name }}</span>
+            <span v-if="teammate.title" class="teammate-mention-title">{{ teammate.title }}</span>
+          </span>
+        </button>
+        <div v-if="filteredTeammateMentions.length === 0" class="teammate-mention-empty">
+          {{ t('team.mentionNoMatches') }}
+        </div>
+      </div>
+    </Teleport>
+
     <!-- Pending Messages Bar（AI 回复期间的消息队列） -->
     <PendingQueueBar
       :messages="currentPendingMessages"
@@ -49,165 +80,169 @@
     />
 
     <div class="input-wrapper" :class="{ 'has-content': hasContent, 'is-sending': isSending, 'is-optimizing': isOptimizing, 'is-voice-active': voiceActive }">
-      <!-- 输入框上方悬浮行：任务/改动胶囊 + 回到最新消息按钮 -->
-      <ComposerFloatRow
-        v-if="(!compact || showStatusBar) || showScrollToLatest"
-        :session-id="sessionId"
-        :status-bar-visible="!compact || !!showStatusBar"
-        :scroll-to-latest-visible="!!showScrollToLatest"
-        :open-task-panel="!compact"
-        @scroll-to-latest="emit('scroll-to-latest')"
-      />
+      <div class="input-prelude">
+        <!-- 输入框上方悬浮行：任务/改动胶囊 + 回到最新消息按钮 -->
+        <ComposerFloatRow
+          v-if="(!compact || showStatusBar) || showScrollToLatest"
+          :session-id="sessionId"
+          :status-bar-visible="!compact || !!showStatusBar"
+          :scroll-to-latest-visible="!!showScrollToLatest"
+          :open-task-panel="!compact"
+          @scroll-to-latest="emit('scroll-to-latest')"
+        />
 
-      <!-- 引用文本附件条（选中文本浮条"添加到对话"） -->
-      <QuoteAttachmentsBar :quotes="attachedQuotes" @remove="removeQuoteAttachment" />
+        <!-- 引用文本附件条（选中文本浮条"添加到对话"） -->
+        <QuoteAttachmentsBar :quotes="attachedQuotes" @remove="removeQuoteAttachment" />
 
-      <!-- 上传/粘贴的文件附件：卡片位于输入框内、正文上方 -->
-      <ComposerFileAttachments
-        v-if="attachmentCards.length"
-        :files="attachmentCards"
-        @remove="removeAttachment"
-      />
+        <!-- 上传/粘贴的文件附件：卡片位于输入框内、正文上方 -->
+        <ComposerFileAttachments
+          v-if="attachmentCards.length"
+          :files="attachmentCards"
+          @remove="removeAttachment"
+        />
+      </div>
 
-      <!-- 文本输入区域 — contenteditable 支持内联 chip -->
-      <div class="textarea-wrapper" :class="{ 'has-optimize-btn': showActions }" @click="focusEditor">
+      <div class="input-entry-row">
+        <!-- 文本输入区域 — contenteditable 支持内联 chip -->
+        <div class="textarea-wrapper" :class="{ 'has-optimize-btn': showActions }" @click="focusEditor">
         <div
-          ref="editorRef"
-          class="inline-editor"
-          :contenteditable="isEditorEditable"
-          :data-placeholder="placeholder"
-          @input="handleEditorInput"
-          @keydown="handleEditorKeydown"
-          @click="handleEditorClick"
-          @paste="handleEditorPaste"
-          @focus="handleEditorFocus"
-          @blur="handleEditorBlur"
-        ></div>
-        <!-- 语音实时转写：纯文本追加在快照之后，不进入编辑器 DOM -->
-        <div v-if="voiceLiveTranscript" class="voice-live-transcript" aria-live="polite">{{ voiceLiveTranscript }}</div>
-        <!-- 提示词优化 shimmer 扫光层 -->
-        <div v-if="isOptimizing" class="optimize-shimmer" aria-hidden="true"></div>
-        <!-- Stash 提示浮层 -->
-        <Transition name="stash-fade">
-          <div v-if="showStashHint" class="stash-hint">
-            <Archive :size="14" />
-            <span>{{ t('chatInput.promptStashed') }}</span>
-          </div>
-        </Transition>
-        <!-- Steering 提示浮层 -->
-        <Transition name="stash-fade">
-          <div v-if="showSteerHint" class="steer-hint">
-            <Zap :size="14" />
-            <span>{{ t('chatInput.messageSteered') }}</span>
-          </div>
-        </Transition>
-        <!-- 思考开关生效时机 / 失败提示浮层 -->
-        <Transition name="stash-fade">
-          <div
-            v-if="thinkingHint"
-            class="steer-hint"
-            :class="{ 'steer-hint-error': thinkingHint.isError }"
-            role="status"
-            aria-live="polite"
-          >
-            <AlertTriangle v-if="thinkingHint.isError" :size="14" />
-            <Sparkles v-else :size="14" />
-            <span>{{ thinkingHint.text }}</span>
-          </div>
-        </Transition>
-        <!-- 提示词优化按钮 — 悬浮在输入区右上角 -->
-        <button
-          v-if="showActions"
-          class="optimize-btn"
-          :class="{ 'is-optimizing': isOptimizing }"
-          :disabled="isOptimizing || props.isSending || !hasContent"
-          :title="t('chatInput.optimizePrompt')"
-          @click.stop.prevent="handleOptimizePrompt"
-        >
-          <Loader2 v-if="isOptimizing" :size="16" class="spin" />
-          <Sparkles v-else :size="16" />
-        </button>
-      </div>
-
-      <!-- 语音输入提示：权限指引 / 无语音 / 安装进度与失败 -->
-      <div
-        v-if="voiceHintText"
-        class="voice-hint"
-        :class="{ 'is-error': voiceHint?.kind === 'error' }"
-        role="status"
-        aria-live="polite"
-      >
-        <AlertTriangle v-if="voiceHint?.kind === 'error'" :size="14" class="voice-hint-icon" />
-        <Mic v-else :size="14" class="voice-hint-icon" />
-        <span class="voice-hint-text">{{ voiceHintText }}</span>
-      </div>
-
-      <!-- 底部工具栏：+ 号、模型选择、发送按钮 -->
-      <div class="input-toolbar">
-        <div class="toolbar-left">
-          <!-- + 号按钮 -->
-          <button class="toolbar-btn add-btn" @click="handleAddClickAndLoadAgents" :title="t('chatInput.addAttachment')">
-            <Plus :size="18" />
-          </button>
-
-          <!-- 权限模式选择器 -->
-          <PermissionModeSelector
-            :model-value="permissionMode"
-            :session-id="editorSessionId"
-            @update:model-value="(mode: PermissionMode) => emit('update:permissionMode', mode)"
-          />
-
-          <button
-            v-if="showOpenProjectAction"
-            type="button"
-            class="toolbar-btn open-project-btn"
-            :title="t('chatInput.openProjectFolder')"
-            @click="handleOpenProjectFolder"
-          >
-            <FolderOpen :size="18" />
-          </button>
-
-          <!-- Work 模式：助手画廊入口（按需弹出）。宿主可通过 showWorkGalleryAction 隐藏 -->
-          <button
-            v-if="appStore.mode === 'work' && showWorkGalleryAction"
-            type="button"
-            class="toolbar-btn work-context-chip"
-            :title="t('work.galleryEntry')"
-            @click="appStore.showWorkGallery = true"
-          >
-            <LayoutGrid :size="15" />
-            <span class="chip-label">{{ t('work.galleryEntry') }}</span>
-          </button>
-
-          <!-- 模型选择器（下拉、推理深度、子菜单定位归 ModelPickerMenu） -->
-          <ModelPickerMenu :selector="modelSelector" />
-
-          <!-- Thinking 模式开关 -->
-          <div class="thinking-toggle-wrapper">
-            <button
-              class="toolbar-btn thinking-btn"
-              :class="{ active: thinkingEnabled }"
-              @click="toggleThinking"
-              :title="thinkingEnabled ? t('chatInput.thinkingOn') : t('chatInput.thinkingOff')"
-            >
-              <Brain :size="14" />
-            </button>
-          </div>
-
-          <!-- 提示词优化进行中提示 -->
-          <Transition name="optimize-hint">
-            <span v-if="isOptimizing" class="optimize-hint" role="status" aria-live="polite">
-              <Sparkles :size="12" class="optimize-hint-icon" />
-              <span class="optimize-hint-label">{{ t('chatInput.optimizing') }}</span>
-              <span class="optimize-hint-dots" aria-hidden="true">
-                <span></span><span></span><span></span>
-              </span>
-            </span>
+            ref="editorRef"
+            class="inline-editor"
+            :contenteditable="isEditorEditable"
+            :data-placeholder="placeholder"
+            @input="handleEditorInput"
+            @keydown="handleEditorKeydown"
+            @click="handleEditorClick"
+            @paste="handleEditorPaste"
+            @focus="handleEditorFocus"
+            @blur="handleEditorBlur"
+          ></div>
+          <!-- 语音实时转写：纯文本追加在快照之后，不进入编辑器 DOM -->
+          <div v-if="voiceLiveTranscript" class="voice-live-transcript" aria-live="polite">{{ voiceLiveTranscript }}</div>
+          <!-- 提示词优化 shimmer 扫光层 -->
+          <div v-if="isOptimizing" class="optimize-shimmer" aria-hidden="true"></div>
+          <!-- Stash 提示浮层 -->
+          <Transition name="stash-fade">
+            <div v-if="showStashHint" class="stash-hint">
+              <Archive :size="14" />
+              <span>{{ t('chatInput.promptStashed') }}</span>
+            </div>
           </Transition>
-
-          <!-- design 模式扩展 slot：TemplatePicker 等设计专用工具栏按钮 -->
-          <slot name="toolbar-extra"></slot>
+          <!-- Steering 提示浮层 -->
+          <Transition name="stash-fade">
+            <div v-if="showSteerHint" class="steer-hint">
+              <Zap :size="14" />
+              <span>{{ t('chatInput.messageSteered') }}</span>
+            </div>
+          </Transition>
+          <!-- 思考开关生效时机 / 失败提示浮层 -->
+          <Transition name="stash-fade">
+            <div
+              v-if="thinkingHint"
+              class="steer-hint"
+              :class="{ 'steer-hint-error': thinkingHint.isError }"
+              role="status"
+              aria-live="polite"
+            >
+              <AlertTriangle v-if="thinkingHint.isError" :size="14" />
+              <Sparkles v-else :size="14" />
+              <span>{{ thinkingHint.text }}</span>
+            </div>
+          </Transition>
+          <!-- 提示词优化按钮 — 悬浮在输入区右上角 -->
+          <button
+            v-if="showActions && appearance !== 'im'"
+            class="optimize-btn"
+            :class="{ 'is-optimizing': isOptimizing }"
+            :disabled="isOptimizing || props.isSending || !hasContent"
+            :title="t('chatInput.optimizePrompt')"
+            @click.stop.prevent="handleOptimizePrompt"
+          >
+            <Loader2 v-if="isOptimizing" :size="16" class="spin" />
+            <Sparkles v-else :size="16" />
+          </button>
         </div>
+
+        <!-- 语音输入提示：权限指引 / 无语音 / 安装进度与失败 -->
+        <div
+          v-if="voiceHintText"
+          class="voice-hint"
+          :class="{ 'is-error': voiceHint?.kind === 'error' }"
+          role="status"
+          aria-live="polite"
+        >
+          <AlertTriangle v-if="voiceHint?.kind === 'error'" :size="14" class="voice-hint-icon" />
+          <Mic v-else :size="14" class="voice-hint-icon" />
+          <span class="voice-hint-text">{{ voiceHintText }}</span>
+        </div>
+
+        <!-- 底部工具栏：+ 号、模型选择、发送按钮 -->
+        <div class="input-toolbar">
+          <div class="toolbar-left">
+            <!-- + 号按钮 -->
+            <button class="toolbar-btn add-btn" @click="handleAddClickAndLoadAgents" :title="t('chatInput.addAttachment')">
+              <Plus :size="18" />
+            </button>
+
+            <!-- 权限模式选择器 -->
+            <PermissionModeSelector
+              v-if="appearance !== 'im'"
+              :model-value="permissionMode"
+              :session-id="editorSessionId"
+              @update:model-value="(mode: PermissionMode) => emit('update:permissionMode', mode)"
+            />
+
+            <button
+              v-if="showOpenProjectAction"
+              type="button"
+              class="toolbar-btn open-project-btn"
+              :title="t('chatInput.openProjectFolder')"
+              @click="handleOpenProjectFolder"
+            >
+              <FolderOpen :size="18" />
+            </button>
+
+            <!-- Work 模式：助手画廊入口（按需弹出）。宿主可通过 showWorkGalleryAction 隐藏 -->
+            <button
+              v-if="appStore.mode === 'work' && showWorkGalleryAction"
+              type="button"
+              class="toolbar-btn work-context-chip"
+              :title="t('work.galleryEntry')"
+              @click="appStore.showWorkGallery = true"
+            >
+              <LayoutGrid :size="15" />
+              <span class="chip-label">{{ t('work.galleryEntry') }}</span>
+            </button>
+
+            <!-- 模型选择器（下拉、推理深度、子菜单定位归 ModelPickerMenu） -->
+            <ModelPickerMenu v-if="appearance !== 'im'" :selector="modelSelector" />
+
+            <!-- Thinking 模式开关 -->
+            <div v-if="appearance !== 'im'" class="thinking-toggle-wrapper">
+              <button
+                class="toolbar-btn thinking-btn"
+                :class="{ active: thinkingEnabled }"
+                @click="toggleThinking"
+                :title="thinkingEnabled ? t('chatInput.thinkingOn') : t('chatInput.thinkingOff')"
+              >
+                <Brain :size="14" />
+              </button>
+            </div>
+
+            <!-- 提示词优化进行中提示 -->
+            <Transition name="optimize-hint">
+              <span v-if="isOptimizing" class="optimize-hint" role="status" aria-live="polite">
+                <Sparkles :size="12" class="optimize-hint-icon" />
+                <span class="optimize-hint-label">{{ t('chatInput.optimizing') }}</span>
+                <span class="optimize-hint-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </span>
+              </span>
+            </Transition>
+
+            <!-- design 模式扩展 slot：TemplatePicker 等设计专用工具栏按钮 -->
+            <slot name="toolbar-extra"></slot>
+          </div>
 
         <!-- 右侧按钮组：语音输入 + 发送/停止 -->
         <div class="toolbar-right">
@@ -232,13 +267,14 @@
             <Square v-else :size="14" />
           </button>
         </div>
+        </div>
       </div>
     </div>
 
     <!-- Context Toolbar (Project / Git Branch) — code/work/design 模式均显示 -->
     <div class="context-toolbar-row">
       <!-- 宿主可整体替换为受控选择器（定时任务弹窗需要任务级工作空间而非全局项目） -->
-      <slot name="context-toolbar">
+      <slot v-if="appearance !== 'im'" name="context-toolbar">
         <ChatContextToolbar v-if="appStore.projectRoot || appStore.mode === 'work' || appStore.mode === 'design'" />
       </slot>
       <!-- 扩展 slot：design 模式注入 DesignSystemPicker 等，与项目/分支选择器同行 -->
@@ -300,7 +336,7 @@ import {
   ArrowUp, Plus, Square, X,
   Loader2, Zap, FolderOpen, Brain,
   Sparkles, Image, Archive, LayoutGrid, AlertTriangle,
-  Mic
+  Mic, AtSign,
 } from 'lucide-vue-next'
 import { useSettingsStore } from '@/stores/settings'
 import ChatContextToolbar from './ChatContextToolbar.vue'
@@ -412,12 +448,19 @@ const props = withDefaults(defineProps<{
   showWorkGalleryAction?: boolean
   /** 宿主裁剪：从斜杠命令菜单隐藏的内置命令名（含别名），只影响菜单不裁剪派发能力 */
   excludedCommands?: string[]
+  /** Replace the file context menu with channel teammate suggestions. */
+  teammateMentions?: Array<{ id: string; name: string; title?: string }>
+  enableTeammateMentions?: boolean
+  appearance?: 'standard' | 'im'
 }>(), {
   draftScope: 'session',
   showActions: true,
   enterSubmits: true,
   showWorkGalleryAction: true,
   excludedCommands: () => [],
+  teammateMentions: () => [],
+  enableTeammateMentions: false,
+  appearance: 'standard',
 })
 
 // ── Stores ───────────────────────────────────────────────────────
@@ -465,6 +508,62 @@ const {
   isLoadingContext, filteredContextItems,
   loadContextItems, closeContextMenu,
 } = contextMenu
+const showTeammateMentionMenu = ref(false)
+const teammateMentionQuery = ref('')
+const teammateMentionTriggerPosition = ref(-1)
+const highlightedTeammateMention = ref(0)
+const teammateMentionMenuPosition = ref<{ top?: string; bottom?: string; left: string }>({ top: '0px', left: '0px' })
+
+/**
+ * 队友提及弹窗定位：跟随光标实际位置，而非复用编辑器整体位置。
+ *
+ * 浏览器对 collapsed range 的 getBoundingClientRect() 行为不一致：
+ * Chrome 在光标位于文本末尾时可能返回全零 rect。
+ * 因此依次尝试 getBoundingClientRect → getClientRects → 编辑器回退。
+ */
+function updateTeammateMentionMenuPosition() {
+  const editorEl = editorRef.value
+  if (!editorEl) return
+
+  const selection = window.getSelection()
+  let caretLeft = 0
+  let caretTop = 0
+
+  if (selection && selection.rangeCount > 0) {
+    const range = selection.getRangeAt(0).cloneRange()
+    range.collapse(true) // collapse 到光标位置
+    if (typeof range.getBoundingClientRect === 'function') {
+      let rect = range.getBoundingClientRect()
+      if (rect.left === 0 && rect.top === 0 && typeof range.getClientRects === 'function') {
+        // collapsed range 在某些情况下返回全零 rect，尝试 getClientRects
+        const rects = range.getClientRects()
+        if (rects.length > 0) rect = rects[0]
+      }
+      caretLeft = rect.left
+      caretTop = rect.top
+    }
+  }
+
+  // 仍然没拿到坐标时回退到编辑器左上角
+  if (caretLeft === 0 && caretTop === 0) {
+    const editorRect = editorEl.getBoundingClientRect()
+    caretLeft = editorRect.left
+    caretTop = editorRect.top
+  }
+
+  // 弹窗在光标上方弹出，与左侧对齐
+  teammateMentionMenuPosition.value = {
+    bottom: `${window.innerHeight - caretTop + 4}px`,
+    left: `${caretLeft}px`,
+  }
+}
+const filteredTeammateMentions = computed(() => {
+  const query = teammateMentionQuery.value.trim().toLocaleLowerCase()
+  return props.teammateMentions.filter((teammate) =>
+    !query || teammate.name.toLocaleLowerCase().includes(query)
+    || teammate.title?.toLocaleLowerCase().includes(query),
+  )
+})
 
 // Content editor
 const editor = useContentEditor({
@@ -1011,6 +1110,23 @@ function checkContextTrigger() {
 
   const textBeforeCursor = getTextBeforeCursor()
 
+  if (props.enableTeammateMentions) {
+    const mentionMatch = /(?:^|\s)@([^\s@]*)$/.exec(textBeforeCursor)
+    if (!mentionMatch) {
+      showTeammateMentionMenu.value = false
+      return
+    }
+    closeContextMenu()
+    teammateMentionTriggerPosition.value = textBeforeCursor.length - mentionMatch[0].length + mentionMatch[0].lastIndexOf('@')
+    teammateMentionQuery.value = mentionMatch[1] ?? ''
+    highlightedTeammateMention.value = 0
+    showTeammateMentionMenu.value = true
+    updateTeammateMentionMenuPosition()
+    return
+  }
+
+  showTeammateMentionMenu.value = false
+
   const lastAtIndex = textBeforeCursor.lastIndexOf('@')
   if (lastAtIndex === -1) {
     closeContextMenu()
@@ -1046,6 +1162,32 @@ function handleEditorKeydown(event: KeyboardEvent) {
   if (voiceActive.value) {
     event.preventDefault()
     return
+  }
+
+  if (showTeammateMentionMenu.value) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const direction = event.key === 'ArrowDown' ? 1 : -1
+      const count = filteredTeammateMentions.value.length
+      if (count > 0) {
+        highlightedTeammateMention.value = (highlightedTeammateMention.value + direction + count) % count
+      }
+      return
+    }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      const teammate = filteredTeammateMentions.value[highlightedTeammateMention.value]
+      if (teammate) {
+        event.preventDefault()
+        event.stopPropagation()
+        selectTeammateMention(teammate)
+      }
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      showTeammateMentionMenu.value = false
+      return
+    }
   }
 
   if (commandPalette.showMenu.value) {
@@ -1163,6 +1305,30 @@ function handleEditorKeydown(event: KeyboardEvent) {
       }
     }
   }
+}
+
+function selectTeammateMention(teammate: { id: string; name: string; title?: string }) {
+  const triggerPosition = teammateMentionTriggerPosition.value
+  const queryLength = teammateMentionQuery.value.length
+  if (triggerPosition < 0) return
+
+  removeTriggerText(triggerPosition, queryLength + 1)
+  const editorEl = editorRef.value
+  const selection = window.getSelection()
+  if (!editorEl || !selection?.rangeCount) return
+
+  const name = /\s/.test(teammate.name) ? `"${teammate.name}"` : teammate.name
+  const textNode = document.createTextNode(`@${name} `)
+  const range = selection.getRangeAt(0)
+  range.insertNode(textNode)
+  range.setStartAfter(textNode)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  inputText.value = getEditorPlainText()
+  showTeammateMentionMenu.value = false
+  teammateMentionTriggerPosition.value = -1
+  editorEl.focus()
 }
 
 async function handleEditorPaste(e: ClipboardEvent) {
@@ -1732,6 +1898,161 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   flex-wrap: wrap;
 }
 
+.chat-input-container.is-im {
+  padding: 10px 16px 14px;
+
+  .input-wrapper {
+    gap: 8px;
+    padding: 10px;
+    border-radius: 20px;
+    background: var(--bg-primary);
+  }
+
+  .input-prelude {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .input-entry-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 6px;
+  }
+
+  .textarea-wrapper {
+    order: 2;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 30px;
+    margin-bottom: 0;
+    padding: 0 2px;
+  }
+
+  .inline-editor {
+    min-height: 24px;
+    max-height: 160px;
+    font-size: var(--text-base-plus);
+    line-height: var(--leading-chat);
+  }
+
+  .input-toolbar {
+    display: contents;
+  }
+
+  .toolbar-left {
+    display: contents;
+  }
+
+  .toolbar-right {
+    display: contents;
+  }
+
+  .toolbar-left > :not(.add-btn) {
+    display: none;
+  }
+
+  .add-btn {
+    order: 1;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--surface-glass);
+  }
+
+  .voice-hint {
+    order: 0;
+    flex: 0 0 100%;
+    margin: 0 4px 2px;
+  }
+
+  .toolbar-right > :not(.send-btn) {
+    order: 3;
+  }
+
+  .send-btn {
+    order: 4;
+    width: 30px;
+    height: 30px;
+    background: var(--accent-primary);
+    color: var(--text-on-accent, #fff);
+
+    &:not(.has-content),
+    &:disabled:not(.is-sending) {
+      background: var(--surface-glass);
+      color: var(--text-muted);
+    }
+  }
+}
+
+.teammate-mention-menu {
+  position: fixed;
+  z-index: 1001;
+  width: 320px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.16);
+}
+
+.teammate-mention-option {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover,
+  &.highlighted {
+    background: var(--surface-glass-hover);
+  }
+}
+
+.teammate-mention-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-secondary));
+  color: var(--accent-primary);
+}
+
+.teammate-mention-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.teammate-mention-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.teammate-mention-title,
+.teammate-mention-empty {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.teammate-mention-empty {
+  padding: 14px 10px;
+  text-align: center;
+}
+
 // 输入框上方的悬浮行：状态胶囊与「回到最新消息」按钮共处一行。
 // 行整体居中 —— 只有按钮时它在正中，胶囊出现后按钮自然落在胶囊右侧。
 
@@ -1745,6 +2066,11 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
   position: relative;
 
+  .input-prelude,
+  .input-entry-row {
+    display: contents;
+  }
+
   &:focus-within {
     border-color: var(--surface-border-strong);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
@@ -1753,7 +2079,9 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   &.is-sending {
     // 工具栏内的下拉是后代节点，祖先 opacity 会连整棵子树一起合成，
     // 面板压不到 1 就会透出底下的聊天流 —— 压暗只针对内容区，不含工具栏
-    > :not(.composer-float-row):not(.input-toolbar) {
+    .input-prelude > :not(.composer-float-row),
+    .input-entry-row > .textarea-wrapper,
+    .input-entry-row > .voice-hint {
       opacity: 0.8;
     }
   }

@@ -6,8 +6,10 @@
     @mouseleave="handleMouseLeave"
   >
     <div class="message-avatar">
-      <User v-if="message.role === 'user'" :size="16" />
-      <Bot v-else :size="16" />
+      <slot name="avatar" :message="message">
+        <User v-if="message.role === 'user'" :size="16" />
+        <Bot v-else :size="16" />
+      </slot>
     </div>
 
     <div class="message-body">
@@ -19,7 +21,7 @@
 
       <template v-else>
         <div v-if="presentation !== 'im'" class="message-header">
-          <span class="role-label">{{ message.role === 'user' ? t('chat.you') : message.role === 'system' ? 'System' : t('chat.claude') }}</span>
+          <span class="role-label">{{ message.metadata?.authorName || (message.role === 'user' ? t('chat.you') : message.role === 'system' ? 'System' : t('chat.claude')) }}</span>
           <span class="timestamp">{{ formatTime(message.timestamp) }}</span>
         </div>
         

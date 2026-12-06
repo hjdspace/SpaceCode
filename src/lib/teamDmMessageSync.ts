@@ -77,6 +77,10 @@ export function createTeamDmMessageSync(deps: TeamDmMessageSyncDeps): TeamDmMess
     const messages = dm.messages
       .filter(msg => ids.has(msg.id))
       .map(msg => stripMessageAttachmentData(msg))
+      // 剥离 Vue 响应式 Proxy：stripMessageAttachmentData 只做浅拷贝，
+      // 嵌套对象（toolCalls / metadata / reasoning 等）仍是 Proxy，
+      // Electron IPC 的结构化克隆无法克隆 Proxy → "An object could not be cloned"
+      .map(msg => JSON.parse(JSON.stringify(msg)) as Message)
     if (messages.length === 0) {
       // 脏消息已全部离开内存（单会话 500 条上限淘汰）：这些 id 永远发不出去了
       for (const id of snapshot) ids.delete(id)

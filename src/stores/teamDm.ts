@@ -20,7 +20,7 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { api } from '@/services/electronAPI'
 import { createTeammateDmIdleSuspend } from '@/lib/teammateDmIdleSuspend'
-import { teammateDmSessionId } from '@/utils/teammateDmSessionId'
+import { teammateChannelSessionId, teammateDmSessionId } from '@/utils/teammateDmSessionId'
 import { useChatSessionStore } from './chatSession'
 import { useTurnStore, type MessageAttachments } from './turn'
 import { useAppStore } from './app'
@@ -109,8 +109,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   }
 
   /** 打开 DM：从 SQLite 拉最新一页历史（幂等，每次应用运行只拉一次）。 */
-  async function hydrateDmHistory(teammateId: string): Promise<void> {
-    const session = dmSessionByTeammate(teammateId)
+  async function hydrateDmHistory(teammateId: string, channelId?: string | null): Promise<void> {
+    const session = dmSessionByTeammate(teammateId, channelId)
     if (!session || hydratedHistorySessions.has(session.id)) return
     hydratedHistorySessions.add(session.id)
     const loaded = await runTeamCommand<TeamDmMessagePage>({
@@ -138,12 +138,17 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     const legacy = session.messages
     if (legacy.length > 0 && session.dmTeammateId) {
       // 回填按单命令上限切块：旧会话可能带 500 条内存上限的历史
+      // JSON 序列化剥离 Vue 响应式 Proxy，否则 IPC 结构化克隆报
+      // "An object could not be cloned"
       for (let offset = 0; offset < legacy.length; offset += TEAM_DM_MESSAGE_MAX_BATCH) {
+        const batch = JSON.parse(JSON.stringify(
+          legacy.slice(offset, offset + TEAM_DM_MESSAGE_MAX_BATCH),
+        )) as Message[]
         const sent = await runTeamCommand({
           type: 'team.dm.appendMessages',
           sessionId: session.id,
           teammateId: session.dmTeammateId,
-          messages: legacy.slice(offset, offset + TEAM_DM_MESSAGE_MAX_BATCH),
+          messages: batch,
         })
         if (sent === null) break
       }
@@ -151,8 +156,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   }
 
   /** 向旧翻一页历史；没有更多或翻完时是安全空操作。 */
-  async function loadOlderDmHistory(teammateId: string): Promise<void> {
-    const session = dmSessionByTeammate(teammateId)
+  async function loadOlderDmHistory(teammateId: string, channelId?: string | null): Promise<void> {
+    const session = dmSessionByTeammate(teammateId, channelId)
     if (!session) return
     const cursor = historyCursors.value.get(session.id)
     if (!cursor?.hasMore || cursor.oldestSeq == null) return
@@ -171,16 +176,19 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   }
 
   /** 该 DM 的历史是否还有更早的一页（「加载更早」按钮的可见性）。 */
-  function dmHistoryHasMore(teammateId: string): boolean {
-    const session = dmSessionByTeammate(teammateId)
+  function dmHistoryHasMore(teammateId: string, channelId?: string | null): boolean {
+    const session = dmSessionByTeammate(teammateId, channelId)
     if (!session) return false
     return historyCursors.value.get(session.id)?.hasMore ?? false
   }
 
-  function dmSessionByTeammate(teammateId: string): Session | null {
+  function dmSessionByTeammate(teammateId: string, channelId?: string | null): Session | null {
     return (
       sessionStore.sessions.find(
-        session => session.sessionType === 'teammateDm' && session.dmTeammateId === teammateId,
+        session =>
+          session.sessionType === 'teammateDm' &&
+          session.dmTeammateId === teammateId &&
+          (session.dmChannelId ?? null) === (channelId ?? null),
       ) ?? null
     )
   }
@@ -204,17 +212,21 @@ export const useTeamDmStore = defineStore('teamDm', () => {
    * currentSession；会话 id 由 teammateId 派生，跨重启稳定 —— 引擎按该 id
    * 落转录，重启后打开同一队友即接上历史。
    */
-  async function ensureDmSession(teammate: TeammateSummary): Promise<Session> {
-    const existing = dmSessionByTeammate(teammate.id)
+  async function ensureDmSession(teammate: TeammateSummary, channelId?: string | null): Promise<Session> {
+    const scopeId = channelId ?? null
+    const existing = dmSessionByTeammate(teammate.id, scopeId)
     if (existing) {
       refreshTeammateSnapshot(existing, teammate)
       return existing
     }
-    const inFlight = ensureInFlight.get(teammate.id)
+    const flightKey = JSON.stringify([teammate.id, scopeId])
+    const inFlight = ensureInFlight.get(flightKey)
     if (inFlight) return inFlight
 
     const promise = (async () => {
-      const sessionId = await teammateDmSessionId(teammate.id)
+      const sessionId = scopeId
+        ? await teammateChannelSessionId(teammate.id, scopeId)
+        : await teammateDmSessionId(teammate.id)
       // 派生期间可能被并发调用抢先建好（同 id 不同入口）；先认领再创建
       const claimed = sessionStore.getSession(sessionId)
       if (claimed?.sessionType === 'teammateDm') {
@@ -228,6 +240,7 @@ export const useTeamDmStore = defineStore('teamDm', () => {
         { sessionType: 'teammateDm', activate: false },
       )
       session.dmTeammateId = teammate.id
+      session.dmChannelId = scopeId
       // DM 的人格来自队友指令，不继承全局输入框的 agent 选择
       delete session.agent
       session.systemPrompt = teammate.instructions
@@ -238,11 +251,11 @@ export const useTeamDmStore = defineStore('teamDm', () => {
       return session
     })()
 
-    ensureInFlight.set(teammate.id, promise)
+    ensureInFlight.set(flightKey, promise)
     try {
       return await promise
     } finally {
-      if (ensureInFlight.get(teammate.id) === promise) ensureInFlight.delete(teammate.id)
+      if (ensureInFlight.get(flightKey) === promise) ensureInFlight.delete(flightKey)
     }
   }
 
@@ -280,9 +293,12 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     content: string,
     userMessageContent?: string,
     attachments?: MessageAttachments,
-  ): Promise<void> {
-    if (teammate.archivedAt !== null) return
-    const session = await ensureDmSession(teammate)
+    channelId?: string | null,
+  ): Promise<string | null> {
+    if (teammate.archivedAt !== null) return null
+    const session = await ensureDmSession(teammate, channelId)
+    if (channelId) await hydrateDmHistory(teammate.id, channelId)
+    const previousMessageIds = new Set(session.messages.map(message => message.id))
     idleSuspend.touch(session.id)
     try {
       await turnStore.sendMessage(content, userMessageContent, attachments, {
@@ -291,11 +307,14 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     } finally {
       await turnStore.flushDmMessages?.(session.id)
     }
+    return [...session.messages].reverse().find(
+      message => message.role === 'assistant' && message.content.trim() && !previousMessageIds.has(message.id),
+    )?.content ?? null
   }
 
   /** 停止该 DM 当前这轮回复（用户主动纠正方向）。 */
-  async function abortDm(teammateId: string): Promise<void> {
-    const session = dmSessionByTeammate(teammateId)
+  async function abortDm(teammateId: string, channelId?: string | null): Promise<void> {
+    const session = dmSessionByTeammate(teammateId, channelId)
     if (!session) return
     await turnStore.abort(session.id)
   }

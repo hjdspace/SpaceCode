@@ -95,6 +95,7 @@ export default {
       selected: 'selected',
       searchMembers: 'Search teammates…',
       noTeammates: 'No teammates available',
+      coordinator: 'Channel coordinator',
       create: 'Create',
       creating: 'Creating…',
     },
