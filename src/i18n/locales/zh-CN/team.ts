@@ -304,6 +304,14 @@ export default {
     failedTitle: '{name} 执行失败',
     failedBody: '队友遇到了问题，需要你查看。',
   },
+  // PA-26 #155：团队范围搜索
+  searchPlaceholder: '搜索队友、频道、工作流…',
+  searchEmpty: '没有匹配的结果',
+  searchSectionTeammates: '队友',
+  searchSectionChannels: '频道',
+  searchSectionWorkflows: '工作流',
+  // PA-26 #155：软上限并发排队提示
+  softLimitHint: '当前有 {count} 名活跃队友，已超过软上限（{limit}）。新的执行会排队，不会阻断创建。',
   errors: {
     teamNotFound: '找不到该团队',
     teammateNotFound: '找不到该队友',
@@ -319,6 +327,18 @@ export default {
     invalidDirectoryBinding: '工作目录必须是绝对路径',
     invalidAvatar: '头像参数无效',
     invalidTeammateTemplate: '模板来源或内容无效',
+    // PA-10 #139：Mailbox 投递校验
+    invalidMailboxMessage: '邮箱消息参数无效',
+    invalidMailboxBody: '邮箱消息正文不能为空',
+    invalidMailboxAttachment: '邮箱附件参数无效',
+    mailboxRelayLimitReached: '邮箱接力深度超过上限',
+    // PA-17 #146：Channel 领域校验
+    invalidChannelId: '频道 ID 无效',
+    invalidChannelName: '频道名称不能为空，且不超过 120 个字符',
+    invalidChannelMessage: '频道消息参数无效',
+    invalidChannelMember: '频道成员参数无效',
+    invalidChannelInput: '频道配置参数无效',
+    channelNotFound: '找不到该频道',
     teammateArchived: '该队友已归档',
     channelArchived: '该频道已归档',
     notChannelMember: '你不是该频道成员',

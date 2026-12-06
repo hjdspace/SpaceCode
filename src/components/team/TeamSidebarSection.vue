@@ -14,6 +14,10 @@
         <Plus :size="12" />
       </button>
     </div>
+    <!-- PA-26 #155: 团队范围搜索 -->
+    <TeamSearchBar v-if="activeTeammates.length > 0 || channelItems.length > 0" @select="onSearchSelect" />
+    <!-- PA-26 #155: 软上限并发排队提示 -->
+    <TeamSoftLimitHint />
     <p v-if="activeTeammates.length === 0 && rootGroups.length === 0" class="team-empty">
       {{ t('team.sidebarEmpty') }}
     </p>
@@ -61,6 +65,7 @@ import { useI18n } from 'vue-i18n'
 import { Plus } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
 import { useChannelStore } from '@/stores/channel'
+import { useAppStore } from '@/stores/app'
 import { readDraggedTeammateId } from '@/utils/teamSidebarDnd'
 import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
 import type { TeammateSummary } from '@/shared/channels/team'
@@ -69,10 +74,13 @@ import TeamGroupNode from './TeamGroupNode.vue'
 import TeammateSidebarRow from './TeammateSidebarRow.vue'
 import RouterSidebarRow from './RouterSidebarRow.vue'
 import ChannelSidebarRow from './ChannelSidebarRow.vue'
+import TeamSearchBar from './TeamSearchBar.vue'
+import TeamSoftLimitHint from './TeamSoftLimitHint.vue'
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
 const channelStore = useChannelStore()
+const appStore = useAppStore()
 
 const mode = ref<'idle' | 'create'>('idle')
 const rootDropHover = ref(false)
@@ -117,6 +125,20 @@ function onRootDrop(event: DragEvent): void {
   if (!draggedId) return
   const currentGroup = teamStore.layout.memberAssignments[draggedId] ?? null
   if (currentGroup !== null) void teamStore.moveMember(draggedId, null)
+}
+
+/** PA-26 #155: 搜索结果点击 → 定位到对应视图。 */
+function onSearchSelect(kind: 'teammate' | 'channel' | 'workflow', id: string): void {
+  if (kind === 'teammate') {
+    const teammate = teamStore.teammateById(id)
+    if (teammate) appStore.openTeammateTab(id, teammate.name)
+  } else if (kind === 'channel') {
+    const item = channelStore.channelById(id)
+    if (item) appStore.openChannelTab(id, item.channel.name)
+  } else if (kind === 'workflow') {
+    // 工作流运行视图通过编排面板入口打开
+    appStore.openOrchestrationTab()
+  }
 }
 
 onMounted(() => {

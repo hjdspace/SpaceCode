@@ -305,6 +305,14 @@ export default {
     failedTitle: '{name} failed',
     failedBody: 'Your teammate ran into a problem and needs your attention.',
   },
+  // PA-26 #155: Team-wide search
+  searchPlaceholder: 'Search teammates, channels, workflows…',
+  searchEmpty: 'No matching results',
+  searchSectionTeammates: 'Teammates',
+  searchSectionChannels: 'Channels',
+  searchSectionWorkflows: 'Workflows',
+  // PA-26 #155: Soft limit concurrency queue hint
+  softLimitHint: 'You have {count} active teammates, exceeding the soft limit ({limit}). New runs will queue; creation is not blocked.',
   errors: {
     teamNotFound: 'Team not found',
     teammateNotFound: 'Teammate not found',
@@ -320,6 +328,18 @@ export default {
     invalidDirectoryBinding: 'Working directories must be absolute paths',
     invalidAvatar: 'Invalid avatar settings',
     invalidTeammateTemplate: 'Invalid template source or content',
+    // PA-10 #139: Mailbox validation
+    invalidMailboxMessage: 'Invalid mailbox message parameters',
+    invalidMailboxBody: 'Mailbox message body must not be empty',
+    invalidMailboxAttachment: 'Invalid mailbox attachment parameters',
+    mailboxRelayLimitReached: 'Mailbox relay depth exceeded the limit',
+    // PA-17 #146: Channel validation
+    invalidChannelId: 'Invalid channel ID',
+    invalidChannelName: 'Channel name is required and must be at most 120 characters',
+    invalidChannelMessage: 'Invalid channel message parameters',
+    invalidChannelMember: 'Invalid channel member parameters',
+    invalidChannelInput: 'Invalid channel configuration',
+    channelNotFound: 'Channel not found',
     teammateArchived: 'This teammate is archived',
     channelArchived: 'This channel is archived',
     notChannelMember: 'You are not a member of this channel',

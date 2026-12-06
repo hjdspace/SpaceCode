@@ -78,6 +78,11 @@ select {
     background-color: var(--bg-elevated);
     color: var(--text-primary);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
 }
 
 [data-theme='dark'] select,
