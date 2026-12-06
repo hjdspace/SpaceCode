@@ -1,9 +1,9 @@
 /**
- * Workflow Run store（PA-23 #152）：Renderer 侧工作流运行状态管理。
+ * Workflow Run store（PA-23 #152, PA-24 #153）：Renderer 侧工作流运行与定时配置管理。
  *
  * 通过 IPC 调用 team 域命令：
  * - 异步命令（start/stop/retry/approve）走 `commandAsync`
- * - 同步命令（list/detail）走 `command`
+ * - 同步命令（list/detail/schedule CRUD）走 `command`
  *
  * 非桌面桥接返回 unavailable 信封，store 把 error 写入 lastError 供视图本地化提示。
  */
@@ -13,6 +13,8 @@ import { api } from '@/services/electronAPI'
 import type {
   TeamErrorPayload,
   WorkflowRunSummary,
+  WorkflowScheduleSummary,
+  WorkflowMissedPolicy,
 } from '@/shared/channels/team'
 
 export const useWorkflowRunStore = defineStore('workflowRun', () => {
@@ -185,6 +187,149 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     }
   }
 
+  // ── Schedule（PA-24 #153） ──────────────────────────────────────────────
+
+  /** 当前工作流的定时配置（null = 未配置或未加载）。 */
+  const schedule = ref<WorkflowScheduleSummary | null>(null)
+  /** schedule 操作的错误载荷。 */
+  const scheduleError = ref<TeamErrorPayload | null>(null)
+  /** schedule 操作进行中。 */
+  const scheduleLoading = ref(false)
+
+  /** 读取工作流定时配置；不存在时 schedule 置 null（不报错）。 */
+  async function loadSchedule(workflowId: string): Promise<void> {
+    if (!workflowId) return
+    scheduleError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.schedule.detail',
+        workflowId,
+      })
+      if (result.ok) {
+        schedule.value = result.value as WorkflowScheduleSummary
+      } else {
+        // workflowScheduleNotFound → 未配置定时，schedule 置 null
+        if (result.error.code === 'workflowScheduleNotFound') {
+          schedule.value = null
+        } else {
+          scheduleError.value = result.error
+        }
+      }
+    } catch (err) {
+      console.warn('[workflowRun] loadSchedule failed:', err)
+    }
+  }
+
+  /** 设置（创建或更新）工作流定时配置。 */
+  async function setSchedule(
+    workflowId: string,
+    cron: string,
+    timezone?: string,
+    missedPolicy?: WorkflowMissedPolicy,
+  ): Promise<boolean> {
+    if (!workflowId) return false
+    scheduleLoading.value = true
+    scheduleError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.schedule.set',
+        workflowId,
+        cron,
+        timezone,
+        missedPolicy,
+      })
+      if (result.ok) {
+        schedule.value = result.value as WorkflowScheduleSummary
+        return true
+      }
+      scheduleError.value = result.error
+      return false
+    } catch (err) {
+      console.warn('[workflowRun] setSchedule failed:', err)
+      scheduleError.value = {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+      return false
+    } finally {
+      scheduleLoading.value = false
+    }
+  }
+
+  /** 删除工作流定时配置。 */
+  async function removeSchedule(workflowId: string): Promise<boolean> {
+    if (!workflowId) return false
+    scheduleLoading.value = true
+    scheduleError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.schedule.remove',
+        workflowId,
+      })
+      if (result.ok) {
+        schedule.value = null
+        return true
+      }
+      scheduleError.value = result.error
+      return false
+    } catch (err) {
+      console.warn('[workflowRun] removeSchedule failed:', err)
+      scheduleError.value = {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+      return false
+    } finally {
+      scheduleLoading.value = false
+    }
+  }
+
+  /** 启停工作流定时配置。 */
+  async function setScheduleEnabled(
+    workflowId: string,
+    enabled: boolean,
+  ): Promise<boolean> {
+    if (!workflowId) return false
+    scheduleLoading.value = true
+    scheduleError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.schedule.setState',
+        workflowId,
+        enabled,
+      })
+      if (result.ok) {
+        schedule.value = result.value as WorkflowScheduleSummary
+        return true
+      }
+      scheduleError.value = result.error
+      return false
+    } catch (err) {
+      console.warn('[workflowRun] setScheduleEnabled failed:', err)
+      scheduleError.value = {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+      return false
+    } finally {
+      scheduleLoading.value = false
+    }
+  }
+
+  /** 清除 schedule 错误状态。 */
+  function clearScheduleError(): void {
+    scheduleError.value = null
+  }
+
   /** 清除错误状态。 */
   function clearError(): void {
     lastError.value = null
@@ -201,13 +346,21 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     selectedRunId,
     lastError,
     loading,
+    schedule,
+    scheduleError,
+    scheduleLoading,
     startRun,
     stopRun,
     retryRun,
     approveRun,
     loadHistory,
     loadDetail,
+    loadSchedule,
+    setSchedule,
+    removeSchedule,
+    setScheduleEnabled,
     clearError,
+    clearScheduleError,
     selectRun,
   }
 })

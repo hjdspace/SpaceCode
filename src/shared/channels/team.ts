@@ -805,6 +805,68 @@ export interface TeamWorkflowRunDetailCommand {
   runId: string
 }
 
+// ── Workflow Schedule 常量与命令（PA-24 #153） ───────────────────────────
+
+/** Workflow Schedule 的错过策略。 */
+export const TEAM_WORKFLOW_MISSED_POLICIES = ['skip', 'run-once'] as const
+export type WorkflowMissedPolicy = (typeof TEAM_WORKFLOW_MISSED_POLICIES)[number]
+
+/** Workflow Schedule 投影。 */
+export interface WorkflowScheduleSummary {
+  id: string
+  workflowId: string
+  cron: string
+  timezone: string
+  missedPolicy: WorkflowMissedPolicy
+  enabled: boolean
+  lastFiredAt: string | null
+  lastTrigger: string | null
+  missedCount: number
+  missedUntil: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** 设置（创建或更新）工作流定时配置。 */
+export interface TeamWorkflowScheduleSetCommand {
+  type: 'team.workflow.schedule.set'
+  teamId?: string
+  workflowId: string
+  cron: string
+  timezone?: string
+  missedPolicy?: WorkflowMissedPolicy
+}
+
+/** 删除工作流定时配置。 */
+export interface TeamWorkflowScheduleRemoveCommand {
+  type: 'team.workflow.schedule.remove'
+  teamId?: string
+  workflowId: string
+}
+
+/** 启停工作流定时配置。 */
+export interface TeamWorkflowScheduleSetStateCommand {
+  type: 'team.workflow.schedule.setState'
+  teamId?: string
+  workflowId: string
+  enabled: boolean
+}
+
+/** 读取工作流定时配置。 */
+export interface TeamWorkflowScheduleDetailCommand {
+  type: 'team.workflow.schedule.detail'
+  teamId?: string
+  workflowId: string
+}
+
+/** 内部命令：定时触发的 Run（由 scheduler 调用，不暴露给 Renderer）。 */
+export interface TeamWorkflowRunScheduledCommand {
+  type: 'team.workflow.run.scheduled'
+  workflowId: string
+  runId: string
+  trigger: 'schedule'
+}
+
 /** 后续域命令在此追加；门面是唯一分发入口。 */
 
 /** DM 消息批量落库（PA-09）。按 (sessionId, messageId) upsert：流式收尾重复写只落一份。 */
@@ -951,6 +1013,10 @@ export type TeamCommand =
   | TeamWorkflowRunApproveCommand
   | TeamWorkflowRunListCommand
   | TeamWorkflowRunDetailCommand
+  | TeamWorkflowScheduleSetCommand
+  | TeamWorkflowScheduleRemoveCommand
+  | TeamWorkflowScheduleSetStateCommand
+  | TeamWorkflowScheduleDetailCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -978,6 +1044,7 @@ export type TeamCommandValue =
   | { deleted: boolean }
   | WorkflowRunSummary
   | WorkflowRunSummary[]
+  | WorkflowScheduleSummary
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

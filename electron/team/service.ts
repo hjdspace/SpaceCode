@@ -105,6 +105,16 @@ import {
   updateWorkflowRunStateRow,
 } from './workflowRuns'
 import {
+  deleteWorkflowScheduleRow,
+  findWorkflowScheduleRow,
+  isWorkflowScheduleEnabled,
+  normalizeWorkflowScheduleDraft,
+  normalizeWorkflowMissedPolicy,
+  setWorkflowScheduleEnabledRow,
+  upsertWorkflowScheduleRow,
+  type WorkflowScheduleRow,
+} from './workflowSchedule'
+import {
   createWorkflowExecutor,
   type WorkflowExecutor,
   type WorkflowExecutorHooks,
@@ -139,6 +149,7 @@ import {
   type ChannelTaskPath,
   type WorkflowSummary,
   type WorkflowRunSummary,
+  type WorkflowScheduleSummary,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -1264,6 +1275,121 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return run
   }
 
+  // ── Workflow Schedule 命令（PA-24 #153） ────────────────────────────────
+
+  /**
+   * 内部命令：定时触发的 Run 执行（PA-24 #153）。
+   * Run 记录已由 scheduler 创建，此处只负责推进执行器。
+   * 不做快照创建（scheduler 已完成）、不做重叠检查（scheduler 已完成）。
+   */
+  async function startScheduledWorkflowRunCommand(record: Record<string, unknown>): Promise<WorkflowRunSummary> {
+    const runId = record.runId
+    if (!isWorkflowRunIdValue(runId)) throw teamError('invalidWorkflowRunId')
+    const run = withDatabase(() => getWorkflowRunRow(db.connection, runId))
+    if (!run) throw teamError('workflowRunNotFound', { runId })
+
+    // 交给执行器推进（如果有）
+    const executor = getExecutor()
+    if (executor) {
+      await executor.start(runId)
+      publish('changed')
+    }
+
+    return withDatabase(() => {
+      const updated = getWorkflowRunRow(db.connection, runId)
+      if (!updated) throw teamError('workflowRunNotFound', { runId })
+      return updated
+    })!
+  }
+
+  /** 行转换：WorkflowScheduleRow → WorkflowScheduleSummary */
+  function rowToSchedule(row: WorkflowScheduleRow): WorkflowScheduleSummary {
+    return {
+      id: row.id,
+      workflowId: row.workflow_id,
+      cron: row.cron,
+      timezone: row.timezone,
+      missedPolicy: normalizeWorkflowMissedPolicy(row.missed_policy),
+      enabled: row.enabled === 1,
+      lastFiredAt: row.last_fired_at,
+      lastTrigger: row.last_trigger,
+      missedCount: row.missed_count,
+      missedUntil: row.missed_until,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }
+  }
+
+  /** 设置（创建或更新）工作流定时配置。 */
+  function setWorkflowScheduleCommand(record: Record<string, unknown>): WorkflowScheduleSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const draft = normalizeWorkflowScheduleDraft({
+      cron: record.cron,
+      timezone: record.timezone,
+      missedPolicy: record.missedPolicy,
+    })
+    const at = now().toISOString()
+    const row = withDatabase(() =>
+      upsertWorkflowScheduleRow(db.connection, {
+        workflowId,
+        cron: draft.cron,
+        timezone: draft.timezone,
+        missedPolicy: draft.missedPolicy,
+        at,
+      }),
+    )
+    publish('changed')
+    return rowToSchedule(row)
+  }
+
+  /** 删除工作流定时配置。 */
+  function removeWorkflowScheduleCommand(record: Record<string, unknown>): { deleted: boolean } {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const deleted = withDatabase(() => deleteWorkflowScheduleRow(db.connection, workflowId))
+    publish('changed')
+    return { deleted }
+  }
+
+  /** 启停工作流定时配置。 */
+  function setWorkflowScheduleStateCommand(record: Record<string, unknown>): WorkflowScheduleSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    if (!isWorkflowScheduleEnabled(record.enabled)) throw teamError('invalidWorkflowSchedule')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const at = now().toISOString()
+    const row = withDatabase(() =>
+      setWorkflowScheduleEnabledRow(db.connection, {
+        workflowId,
+        enabled: record.enabled as boolean,
+        at,
+      }),
+    )
+    publish('changed')
+    return rowToSchedule(row)
+  }
+
+  /** 读取工作流定时配置；不存在时抛 workflowScheduleNotFound。 */
+  function workflowScheduleDetailCommand(record: Record<string, unknown>): WorkflowScheduleSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const row = withDatabase(() => findWorkflowScheduleRow(db.connection, workflowId))
+    if (!row) throw teamError('workflowScheduleNotFound', { workflowId })
+    return rowToSchedule(row)
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -1346,18 +1472,29 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return listWorkflowRunsCommand(record)
       case 'team.workflow.run.detail':
         return workflowRunDetailCommand(record)
+      // ── Workflow Schedule 命令（PA-24 #153） ──
+      case 'team.workflow.schedule.set':
+        return setWorkflowScheduleCommand(record)
+      case 'team.workflow.schedule.remove':
+        return removeWorkflowScheduleCommand(record)
+      case 'team.workflow.schedule.setState':
+        return setWorkflowScheduleStateCommand(record)
+      case 'team.workflow.schedule.detail':
+        return workflowScheduleDetailCommand(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }
   }
 
-  /** 异步命令分发（workflow run/stop/retry/approve）。 */
+  /** 异步命令分发（workflow run/stop/retry/approve + scheduled trigger）。 */
   async function executeAsync(command: unknown): Promise<TeamCommandValue> {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
     switch (type) {
       case 'team.workflow.run':
         return startWorkflowRunCommand(record)
+      case 'team.workflow.run.scheduled':
+        return startScheduledWorkflowRunCommand(record)
       case 'team.workflow.run.stop':
         return stopWorkflowRunCommand(record)
       case 'team.workflow.run.retry':

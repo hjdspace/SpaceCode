@@ -410,6 +410,81 @@ CREATE TABLE IF NOT EXISTS workflow_run_steps (
 CREATE INDEX IF NOT EXISTS idx_workflow_run_steps_run ON workflow_run_steps(run_id, position);
 `
 
+/**
+ * PA-24 Workflow 定时触发。workflow_schedules 表存每个 workflow 的定时配置。
+ * - cron 表达式（5 字段）+ 时区 + 错过策略
+ * - enabled 控制启停（独立于 workflow.state=paused）
+ * - last_fired_at / last_trigger 记录上次触发时间与来源
+ * - missed_count / missed_until 记录累计错过数
+ */
+const MIGRATION_V13 = `
+CREATE TABLE IF NOT EXISTS workflow_schedules (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  cron TEXT NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  missed_policy TEXT NOT NULL DEFAULT 'skip' CHECK(missed_policy IN ('skip', 'run-once')),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+  last_fired_at TEXT,
+  last_trigger TEXT,
+  missed_count INTEGER NOT NULL DEFAULT 0,
+  missed_until TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(workflow_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_schedules_workflow ON workflow_schedules(workflow_id);
+`
+
+/**
+ * PA-25 事件触发四源与防自激。
+ *
+ * `workflow_triggers` 存每个 workflow 的事件触发规则（四源之一）。
+ * 每个 workflow 每种 source 只有一个 trigger（UNIQUE(workflow_id, source)）。
+ * - source: channel_mention / run_completion / external_message / file_change
+ * - pattern 字段按 source 语义不同（channel 名 / 外部来源 / 路径 glob）
+ * - max_depth: 触发链深度上限（防止 Run→事件→Run→事件…自激循环）
+ * - enabled: 独立于 workflow.state=paused
+ *
+ * `workflow_trigger_log` 是幂等去重日志，每个事件只处理一次。
+ * - trigger_key 是事件的稳定幂等键（来自 dispatcher）
+ * - source_run_id 记录触发源 Run（用于自激检查与链深度计算）
+ * - chain_depth 记录当前触发链深度
+ */
+const MIGRATION_V14 = `
+CREATE TABLE IF NOT EXISTS workflow_triggers (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  source TEXT NOT NULL CHECK(source IN ('channel_mention', 'run_completion', 'external_message', 'file_change')),
+  channel_pattern TEXT,
+  external_source TEXT,
+  path_pattern TEXT,
+  max_depth INTEGER NOT NULL DEFAULT 5,
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(workflow_id, source)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_triggers_workflow ON workflow_triggers(workflow_id);
+CREATE INDEX IF NOT EXISTS idx_workflow_triggers_source ON workflow_triggers(source, enabled);
+
+CREATE TABLE IF NOT EXISTS workflow_trigger_log (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
+  trigger_key TEXT NOT NULL,
+  source TEXT NOT NULL,
+  source_run_id TEXT,
+  chain_depth INTEGER NOT NULL DEFAULT 0,
+  run_id TEXT,
+  skipped INTEGER NOT NULL DEFAULT 0,
+  skip_reason TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(trigger_key)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_trigger_log_workflow ON workflow_trigger_log(workflow_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_trigger_log_source_run ON workflow_trigger_log(source_run_id);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -458,6 +533,14 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 12,
     up: (db) => db.exec(MIGRATION_V12),
+  },
+  {
+    version: 13,
+    up: (db) => db.exec(MIGRATION_V13),
+  },
+  {
+    version: 14,
+    up: (db) => db.exec(MIGRATION_V14),
   },
 ]
 

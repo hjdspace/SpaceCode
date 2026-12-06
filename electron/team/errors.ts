@@ -69,6 +69,9 @@ export type TeamErrorCode =
   | 'invalidWorkflowRunState'
   | 'workflowRunNotRetryable'
   | 'invalidApprovalResponse'
+  // refused: workflow schedule 校验（PA-24 #153）
+  | 'invalidWorkflowSchedule'
+  | 'workflowScheduleNotFound'
   // unavailable：数据库连接或健康检查不可用
   | 'databaseUnavailable'
   // unavailable：迁移失败（旧数据导入拒绝启动）
@@ -125,6 +128,8 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidWorkflowRunState: 'refused',
   workflowRunNotRetryable: 'refused',
   invalidApprovalResponse: 'refused',
+  invalidWorkflowSchedule: 'refused',
+  workflowScheduleNotFound: 'missing',
   databaseUnavailable: 'unavailable',
   migrationFailed: 'unavailable',
   unavailable: 'unavailable',
