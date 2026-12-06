@@ -2,74 +2,82 @@
   <div class="app-container" :data-theme="appStore.theme">
     <TitleBar @open-changelog="handleOpenChangelog" />
     <div class="main-content" ref="mainContent">
-    <Sidebar
-      v-if="!appStore.showSkillsManager && !appStore.showOldSkills"
-      :collapsed="appStore.sidebarCollapsed"
-      :style="{ width: appStore.sidebarCollapsed ? '48px' : leftWidth + 'px' }"
-    />
-      <!-- H5 模式侧边栏遮罩层 — 点击关闭侧边栏
-           z-index 层级：遮罩层 150 位于主内容之上，侧边栏 200 之下 -->
-      <div
-        v-if="!appStore.showSkillsManager && !appStore.showOldSkills && h5Mode && !appStore.sidebarCollapsed"
-        class="h5-sidebar-overlay"
-        @click="appStore.sidebarCollapsed = true"
-      ></div>
-      <div
-        v-if="!appStore.showSkillsManager && !appStore.showOldSkills"
-        class="resize-handle vertical"
-        @mousedown="startLeftResize"
-        :class="{ active: isLeftResizing }"
-        :style="{ display: appStore.sidebarCollapsed || appStore.infoPanelFullscreen ? 'none' : 'block' }"
-      ></div>
-      <div class="center-panel" v-show="!appStore.infoPanelFullscreen">
-        <OnboardingBanner v-if="!appStore.showSettings" />
-        <div class="center-content">
-          <KeepAlive v-if="appStore.showSettings">
-            <SettingsPanel />
-          </KeepAlive>
-          <SkillsManager v-else-if="appStore.showSkillsManager" />
-          <OldSkillsManager v-else-if="appStore.showOldSkills" />
-          <AgentManager v-else-if="appStore.showAgentManager" />
-          <McpManager v-else-if="appStore.showMCPManager" />
-          <CronManager v-else-if="appStore.showCronManager" />
-          <TodoManager v-else-if="appStore.showTodoManager" />
-          <WorkAssistantGallery v-else-if="appStore.showWorkGallery" />
-          <DesignPage v-else-if="appStore.mode === 'design'" />
-          <SplitContainer v-else-if="!appStore.showTraceViewer" />
-          <TraceViewer v-else />
-        </div>
-        <!-- Bottom terminal dock resize handle -->
+      <!-- Bot UI 全屏接管模式：替换整个三栏布局 -->
+      <BotLayout
+        v-if="appStore.botViewActive"
+        @add-agent="handleAddAgent"
+        @add-channel="handleAddChannel"
+      />
+      <template v-else>
+        <Sidebar
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills"
+          :collapsed="appStore.sidebarCollapsed"
+          :style="{ width: appStore.sidebarCollapsed ? '48px' : leftWidth + 'px' }"
+        />
+        <!-- H5 模式侧边栏遮罩层 — 点击关闭侧边栏
+             z-index 层级：遮罩层 150 位于主内容之上，侧边栏 200 之下 -->
         <div
-          v-if="appStore.terminalDockVisible"
-          class="resize-handle horizontal"
-          @mousedown="startTerminalResize"
-          :class="{ active: isTerminalResizing }"
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && h5Mode && !appStore.sidebarCollapsed"
+          class="h5-sidebar-overlay"
+          @click="appStore.sidebarCollapsed = true"
         ></div>
-        <!-- Bottom terminal dock (VSCODE style) -->
         <div
-          v-if="appStore.terminalDockMounted"
-          v-show="appStore.terminalDockVisible"
-          class="terminal-dock"
-          :style="{ height: appStore.terminalDockHeight + 'px' }"
-        >
-          <TerminalTabBar />
-          <div class="terminal-dock-content">
-            <TerminalPanel />
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills"
+          class="resize-handle vertical"
+          @mousedown="startLeftResize"
+          :class="{ active: isLeftResizing }"
+          :style="{ display: appStore.sidebarCollapsed || appStore.infoPanelFullscreen ? 'none' : 'block' }"
+        ></div>
+        <div class="center-panel" v-show="!appStore.infoPanelFullscreen">
+          <OnboardingBanner v-if="!appStore.showSettings" />
+          <div class="center-content">
+            <KeepAlive v-if="appStore.showSettings">
+              <SettingsPanel />
+            </KeepAlive>
+            <SkillsManager v-else-if="appStore.showSkillsManager" />
+            <OldSkillsManager v-else-if="appStore.showOldSkills" />
+            <AgentManager v-else-if="appStore.showAgentManager" />
+            <McpManager v-else-if="appStore.showMCPManager" />
+            <CronManager v-else-if="appStore.showCronManager" />
+            <TodoManager v-else-if="appStore.showTodoManager" />
+            <WorkAssistantGallery v-else-if="appStore.showWorkGallery" />
+            <DesignPage v-else-if="appStore.mode === 'design'" />
+            <SplitContainer v-else-if="!appStore.showTraceViewer" />
+            <TraceViewer v-else />
+          </div>
+          <!-- Bottom terminal dock resize handle -->
+          <div
+            v-if="appStore.terminalDockVisible"
+            class="resize-handle horizontal"
+            @mousedown="startTerminalResize"
+            :class="{ active: isTerminalResizing }"
+          ></div>
+          <!-- Bottom terminal dock (VSCODE style) -->
+          <div
+            v-if="appStore.terminalDockMounted"
+            v-show="appStore.terminalDockVisible"
+            class="terminal-dock"
+            :style="{ height: appStore.terminalDockHeight + 'px' }"
+          >
+            <TerminalTabBar />
+            <div class="terminal-dock-content">
+              <TerminalPanel />
+            </div>
           </div>
         </div>
-      </div>
-      <div
-        v-if="!appStore.showSkillsManager && !appStore.showOldSkills && appStore.infoPanelVisible && !appStore.infoPanelFullscreen"
-        class="resize-handle vertical"
-        @mousedown="startRightResize"
-        :class="{ active: isRightResizing }"
-      ></div>
-      <InfoPanel
-        v-if="!appStore.showSkillsManager && !appStore.showOldSkills && (appStore.infoPanelVisible || appStore.infoPanelTabs.length > 0)"
-        v-show="appStore.infoPanelVisible"
-        :class="{ 'info-panel-fullscreen': appStore.infoPanelFullscreen }"
-        :style="appStore.infoPanelFullscreen ? undefined : { width: rightWidth + 'px' }"
-      />
+        <div
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && appStore.infoPanelVisible && !appStore.infoPanelFullscreen"
+          class="resize-handle vertical"
+          @mousedown="startRightResize"
+          :class="{ active: isRightResizing }"
+        ></div>
+        <InfoPanel
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && (appStore.infoPanelVisible || appStore.infoPanelTabs.length > 0)"
+          v-show="appStore.infoPanelVisible"
+          :class="{ 'info-panel-fullscreen': appStore.infoPanelFullscreen }"
+          :style="appStore.infoPanelFullscreen ? undefined : { width: rightWidth + 'px' }"
+        />
+      </template>
     </div>
     <ConnectMobileDialog
       v-if="appStore.showConnectMobile"
@@ -119,6 +127,7 @@ function lazyPage(loader: () => Promise<{ default: Component }>) {
   })
 }
 
+const BotLayout = defineAsyncComponent(() => import('./components/bot/BotLayout.vue'))
 const DesignPage = lazyPage(() => import('./components/design/DesignPage.vue'))
 // 右侧面板整棵模块树（xterm / @git-diff-view / 各 viewer）随此 chunk 首次加载。
 // 抽出 loader 供启动后空闲预热，避免首次点击 subagent 卡片等入口时现场加载导致数秒卡顿。
@@ -491,6 +500,16 @@ async function handleOpenChangelog() {
     changelogVersion.value = currentVersion
     showChangelog.value = true
   }
+}
+
+// ── Bot UI 事件处理 ──
+function handleAddAgent() {
+  appStore.showAgentManager = true
+}
+
+function handleAddChannel() {
+  // 频道创建入口：复用 Agent 管理器（后续可独立频道创建弹窗）
+  appStore.showAgentManager = true
 }
 
 onUnmounted(() => {

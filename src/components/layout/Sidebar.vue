@@ -13,6 +13,19 @@
         <MessageSquare :size="20" />
         <span class="icon-label">{{ t('sidebar.chats') }}</span>
       </button>
+
+      <!-- Bot / Super Agent 入口 -->
+      <button
+        class="icon-btn bot-entry"
+        :class="{ active: appStore.botViewActive }"
+        @click="handleBotClick"
+        :title="t('sidebar.botEntry')"
+        :aria-label="t('sidebar.botEntry')"
+        data-testid="sidebar-bot-entry"
+      >
+        <Bot :size="20" />
+        <span class="icon-label">{{ t('sidebar.botEntry') }}</span>
+      </button>
       
       <!-- Explorer Tab -->
       <button
@@ -234,9 +247,6 @@
           <!-- Separator -->
           <div class="section-separator"></div>
 
-          <!-- Team roster（PA-05 #134）：持久 Teammate 分区，会话分区保持不变 -->
-          <TeamSidebarSection />
-
           <!-- Section Title + Add Project Button -->
           <div class="section-header">
             <span class="section-title">{{ t('sidebar.threads') }}</span>
@@ -398,13 +408,13 @@ import {
   Workflow,
   Factory as FactoryIcon,
   Wrench,
-  X
+  X,
+  Bot
 } from 'lucide-vue-next'
 
 // Enhanced Components
 import ModeTabs from './ModeTabs.vue'
 import SessionList from '../explorer/SessionList.vue'
-import TeamSidebarSection from '../team/TeamSidebarSection.vue'
 // import McpManager from '../mcp/McpManagerModal.vue' // 已迁移到 App.vue 全屏模式
 import { api } from '@/services/electronAPI'
 import { isH5Mode, h5ApiClient } from '@/services/h5ApiClient'
@@ -574,6 +584,10 @@ function handleOpenTodo() {
 
 function handleTerminalClick() {
   handleTabClick('terminal')
+}
+
+function handleBotClick() {
+  appStore.enterBotView()
 }
 
 function handleOrchestrationClick() {
@@ -1136,6 +1150,16 @@ onUnmounted(() => {
   .settings-btn {
     &:hover {
       color: var(--accent-secondary);
+    }
+  }
+
+  // Bot 入口：使用强调色突出显示
+  .bot-entry {
+    position: relative;
+
+    &.active {
+      color: var(--accent-primary);
+      background: var(--surface-glass-active);
     }
   }
 

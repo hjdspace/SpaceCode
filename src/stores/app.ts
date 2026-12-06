@@ -222,6 +222,8 @@ export const useAppStore = defineStore('app', () => {
   const showSettings = ref(false)
   const showMCPManager = ref(false)
   const showAgentManager = ref(false)
+  /** Bot UI 全屏接管模式：点击侧边栏机器人图标后进入，替换整个三栏布局 */
+  const botViewActive = ref(false)
   const showConnectMobile = ref(false)
   const showCronManager = ref(false)
   const showTodoManager = ref(false)
@@ -340,6 +342,25 @@ export const useAppStore = defineStore('app', () => {
     if (showSettings.value) {
       showTraceViewer.value = false
     }
+  }
+
+  /** 进入 Bot UI 全屏接管模式 */
+  function enterBotView() {
+    showSettings.value = false
+    showSkillsManager.value = false
+    showOldSkills.value = false
+    showAgentManager.value = false
+    showMCPManager.value = false
+    showCronManager.value = false
+    showTodoManager.value = false
+    showTraceViewer.value = false
+    showWorkGallery.value = false
+    botViewActive.value = true
+  }
+
+  /** 退出 Bot UI，回到正常三栏布局 */
+  function exitBotView() {
+    botViewActive.value = false
   }
 
   function openInfoTab(tab: InfoPanelTab) {
@@ -1410,6 +1431,9 @@ export const useAppStore = defineStore('app', () => {
     showSettings,
     showMCPManager,
     showAgentManager,
+    botViewActive,
+    enterBotView,
+    exitBotView,
     showConnectMobile,
     showCronManager,
     showTodoManager,
