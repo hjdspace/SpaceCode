@@ -115,6 +115,13 @@ import {
   type WorkflowScheduleRow,
 } from './workflowSchedule'
 import {
+  deleteWorkflowTriggerRow,
+  listWorkflowTriggerSummaries,
+  normalizeWorkflowTriggerDraft,
+  setWorkflowTriggerEnabledRow,
+  upsertWorkflowTriggerRow,
+} from './workflowTriggers'
+import {
   createWorkflowExecutor,
   type WorkflowExecutor,
   type WorkflowExecutorHooks,
@@ -150,6 +157,7 @@ import {
   type WorkflowSummary,
   type WorkflowRunSummary,
   type WorkflowScheduleSummary,
+  type WorkflowTriggerSummary,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -1302,6 +1310,31 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     })!
   }
 
+  /**
+   * 内部命令：事件触发的 Run 执行（PA-25 #154）。
+   * Run 记录已由 dispatcher 创建，此处只负责推进执行器。
+   * 不做快照创建（dispatcher 已完成）、不做重叠检查（dispatcher 已完成）。
+   */
+  async function startTriggeredWorkflowRunCommand(record: Record<string, unknown>): Promise<WorkflowRunSummary> {
+    const runId = record.runId
+    if (!isWorkflowRunIdValue(runId)) throw teamError('invalidWorkflowRunId')
+    const run = withDatabase(() => getWorkflowRunRow(db.connection, runId))
+    if (!run) throw teamError('workflowRunNotFound', { runId })
+
+    // 交给执行器推进（如果有）
+    const executor = getExecutor()
+    if (executor) {
+      await executor.start(runId)
+      publish('changed')
+    }
+
+    return withDatabase(() => {
+      const updated = getWorkflowRunRow(db.connection, runId)
+      if (!updated) throw teamError('workflowRunNotFound', { runId })
+      return updated
+    })!
+  }
+
   /** 行转换：WorkflowScheduleRow → WorkflowScheduleSummary */
   function rowToSchedule(row: WorkflowScheduleRow): WorkflowScheduleSummary {
     return {
@@ -1388,6 +1421,85 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const row = withDatabase(() => findWorkflowScheduleRow(db.connection, workflowId))
     if (!row) throw teamError('workflowScheduleNotFound', { workflowId })
     return rowToSchedule(row)
+  }
+
+  // ── Workflow Trigger 命令（PA-25 #154） ─────────────────────────────────
+
+  /** 设置（创建或更新）工作流事件触发规则。 */
+  function setWorkflowTriggerCommand(record: Record<string, unknown>): WorkflowTriggerSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const draft = normalizeWorkflowTriggerDraft({
+      source: record.source,
+      channelPattern: record.channelPattern,
+      externalSource: record.externalSource,
+      pathPattern: record.pathPattern,
+      maxDepth: record.maxDepth,
+    })
+    const at = now().toISOString()
+    const row = withDatabase(() =>
+      upsertWorkflowTriggerRow(db.connection, {
+        workflowId,
+        source: draft.source,
+        channelPattern: draft.channelPattern,
+        externalSource: draft.externalSource,
+        pathPattern: draft.pathPattern,
+        maxDepth: draft.maxDepth,
+        at,
+      }),
+    )
+    publish('changed')
+    return row
+  }
+
+  /** 删除工作流事件触发规则。 */
+  function removeWorkflowTriggerCommand(record: Record<string, unknown>): { deleted: boolean } {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const source = record.source
+    if (typeof source !== 'string') throw teamError('invalidWorkflowTrigger')
+    const deleted = withDatabase(() => deleteWorkflowTriggerRow(db.connection, workflowId, source))
+    publish('changed')
+    return { deleted }
+  }
+
+  /** 启停工作流事件触发规则。 */
+  function setWorkflowTriggerStateCommand(record: Record<string, unknown>): WorkflowTriggerSummary {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    if (typeof record.enabled !== 'boolean') throw teamError('invalidWorkflowTrigger')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    const source = record.source
+    if (typeof source !== 'string') throw teamError('invalidWorkflowTrigger')
+    const at = now().toISOString()
+    const row = withDatabase(() =>
+      setWorkflowTriggerEnabledRow(db.connection, {
+        workflowId,
+        source,
+        enabled: record.enabled as boolean,
+        at,
+      }),
+    )
+    publish('changed')
+    return row
+  }
+
+  /** 列出工作流的所有事件触发规则。 */
+  function listWorkflowTriggersCommand(record: Record<string, unknown>): WorkflowTriggerSummary[] {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    return withDatabase(() => listWorkflowTriggerSummaries(db.connection, workflowId))
   }
 
   function execute(command: unknown): TeamCommandValue {
@@ -1481,6 +1593,15 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return setWorkflowScheduleStateCommand(record)
       case 'team.workflow.schedule.detail':
         return workflowScheduleDetailCommand(record)
+      // ── Workflow Trigger 命令（PA-25 #154） ──
+      case 'team.workflow.trigger.set':
+        return setWorkflowTriggerCommand(record)
+      case 'team.workflow.trigger.remove':
+        return removeWorkflowTriggerCommand(record)
+      case 'team.workflow.trigger.setState':
+        return setWorkflowTriggerStateCommand(record)
+      case 'team.workflow.trigger.list':
+        return listWorkflowTriggersCommand(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }
@@ -1495,6 +1616,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return startWorkflowRunCommand(record)
       case 'team.workflow.run.scheduled':
         return startScheduledWorkflowRunCommand(record)
+      case 'team.workflow.run.triggered':
+        return startTriggeredWorkflowRunCommand(record)
       case 'team.workflow.run.stop':
         return stopWorkflowRunCommand(record)
       case 'team.workflow.run.retry':

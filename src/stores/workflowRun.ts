@@ -1,9 +1,9 @@
 /**
- * Workflow Run store（PA-23 #152, PA-24 #153）：Renderer 侧工作流运行与定时配置管理。
+ * Workflow Run store（PA-23 #152, PA-24 #153, PA-25 #154）：Renderer 侧工作流运行、定时配置与事件触发管理。
  *
  * 通过 IPC 调用 team 域命令：
  * - 异步命令（start/stop/retry/approve）走 `commandAsync`
- * - 同步命令（list/detail/schedule CRUD）走 `command`
+ * - 同步命令（list/detail/schedule CRUD/trigger CRUD）走 `command`
  *
  * 非桌面桥接返回 unavailable 信封，store 把 error 写入 lastError 供视图本地化提示。
  */
@@ -15,6 +15,8 @@ import type {
   WorkflowRunSummary,
   WorkflowScheduleSummary,
   WorkflowMissedPolicy,
+  WorkflowTriggerSummary,
+  WorkflowTriggerSource,
 } from '@/shared/channels/team'
 
 export const useWorkflowRunStore = defineStore('workflowRun', () => {
@@ -330,6 +332,167 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     scheduleError.value = null
   }
 
+  // ── Trigger（PA-25 #154） ──────────────────────────────────────────────
+
+  /** 当前工作流的事件触发规则列表（空数组 = 未配置或未加载）。 */
+  const triggers = ref<WorkflowTriggerSummary[]>([])
+  /** trigger 操作的错误载荷。 */
+  const triggerError = ref<TeamErrorPayload | null>(null)
+  /** trigger 操作进行中。 */
+  const triggerLoading = ref(false)
+
+  /** 加载工作流的所有事件触发规则。 */
+  async function loadTriggers(workflowId: string): Promise<void> {
+    if (!workflowId) return
+    triggerError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.trigger.list',
+        workflowId,
+      })
+      if (result.ok) {
+        triggers.value = result.value as WorkflowTriggerSummary[]
+      } else {
+        triggerError.value = result.error
+      }
+    } catch (err) {
+      console.warn('[workflowRun] loadTriggers failed:', err)
+    }
+  }
+
+  /** 设置（创建或更新）工作流事件触发规则。 */
+  async function setTrigger(
+    workflowId: string,
+    source: WorkflowTriggerSource,
+    options?: {
+      channelPattern?: string
+      externalSource?: string
+      pathPattern?: string
+      maxDepth?: number
+    },
+  ): Promise<boolean> {
+    if (!workflowId) return false
+    triggerLoading.value = true
+    triggerError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.trigger.set',
+        workflowId,
+        source,
+        channelPattern: options?.channelPattern,
+        externalSource: options?.externalSource,
+        pathPattern: options?.pathPattern,
+        maxDepth: options?.maxDepth,
+      })
+      if (result.ok) {
+        const updated = result.value as WorkflowTriggerSummary
+        // 替换或追加
+        const idx = triggers.value.findIndex((t) => t.source === source)
+        if (idx >= 0) {
+          triggers.value[idx] = updated
+        } else {
+          triggers.value.push(updated)
+        }
+        return true
+      }
+      triggerError.value = result.error
+      return false
+    } catch (err) {
+      console.warn('[workflowRun] setTrigger failed:', err)
+      triggerError.value = {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+      return false
+    } finally {
+      triggerLoading.value = false
+    }
+  }
+
+  /** 删除工作流事件触发规则。 */
+  async function removeTrigger(
+    workflowId: string,
+    source: WorkflowTriggerSource,
+  ): Promise<boolean> {
+    if (!workflowId) return false
+    triggerLoading.value = true
+    triggerError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.trigger.remove',
+        workflowId,
+        source,
+      })
+      if (result.ok) {
+        triggers.value = triggers.value.filter((t) => t.source !== source)
+        return true
+      }
+      triggerError.value = result.error
+      return false
+    } catch (err) {
+      console.warn('[workflowRun] removeTrigger failed:', err)
+      triggerError.value = {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+      return false
+    } finally {
+      triggerLoading.value = false
+    }
+  }
+
+  /** 启停工作流事件触发规则。 */
+  async function setTriggerEnabled(
+    workflowId: string,
+    source: WorkflowTriggerSource,
+    enabled: boolean,
+  ): Promise<boolean> {
+    if (!workflowId) return false
+    triggerLoading.value = true
+    triggerError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.trigger.setState',
+        workflowId,
+        source,
+        enabled,
+      })
+      if (result.ok) {
+        const updated = result.value as WorkflowTriggerSummary
+        const idx = triggers.value.findIndex((t) => t.source === source)
+        if (idx >= 0) {
+          triggers.value[idx] = updated
+        }
+        return true
+      }
+      triggerError.value = result.error
+      return false
+    } catch (err) {
+      console.warn('[workflowRun] setTriggerEnabled failed:', err)
+      triggerError.value = {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+      return false
+    } finally {
+      triggerLoading.value = false
+    }
+  }
+
+  /** 清除 trigger 错误状态。 */
+  function clearTriggerError(): void {
+    triggerError.value = null
+  }
+
   /** 清除错误状态。 */
   function clearError(): void {
     lastError.value = null
@@ -349,6 +512,9 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     schedule,
     scheduleError,
     scheduleLoading,
+    triggers,
+    triggerError,
+    triggerLoading,
     startRun,
     stopRun,
     retryRun,
@@ -359,8 +525,13 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     setSchedule,
     removeSchedule,
     setScheduleEnabled,
+    loadTriggers,
+    setTrigger,
+    removeTrigger,
+    setTriggerEnabled,
     clearError,
     clearScheduleError,
+    clearTriggerError,
     selectRun,
   }
 })

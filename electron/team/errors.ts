@@ -72,6 +72,10 @@ export type TeamErrorCode =
   // refused: workflow schedule 校验（PA-24 #153）
   | 'invalidWorkflowSchedule'
   | 'workflowScheduleNotFound'
+  // refused: workflow trigger 校验（PA-25 #154）
+  | 'invalidWorkflowTrigger'
+  | 'workflowTriggerNotFound'
+  | 'workflowTriggerDepthExceeded'
   // unavailable：数据库连接或健康检查不可用
   | 'databaseUnavailable'
   // unavailable：迁移失败（旧数据导入拒绝启动）
@@ -130,6 +134,9 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidApprovalResponse: 'refused',
   invalidWorkflowSchedule: 'refused',
   workflowScheduleNotFound: 'missing',
+  invalidWorkflowTrigger: 'refused',
+  workflowTriggerNotFound: 'missing',
+  workflowTriggerDepthExceeded: 'refused',
   databaseUnavailable: 'unavailable',
   migrationFailed: 'unavailable',
   unavailable: 'unavailable',

@@ -867,6 +867,80 @@ export interface TeamWorkflowRunScheduledCommand {
   trigger: 'schedule'
 }
 
+// ── Workflow Trigger 常量与命令（PA-25 #154） ─────────────────────────────
+
+/** 事件触发四源。 */
+export const TEAM_WORKFLOW_TRIGGER_SOURCES = [
+  'channel_mention',
+  'run_completion',
+  'external_message',
+  'file_change',
+] as const
+export type WorkflowTriggerSource = (typeof TEAM_WORKFLOW_TRIGGER_SOURCES)[number]
+
+/** 触发链深度上限默认值。 */
+export const TEAM_WORKFLOW_TRIGGER_DEFAULT_MAX_DEPTH = 5
+
+/** Workflow Trigger 规则投影。 */
+export interface WorkflowTriggerSummary {
+  id: string
+  workflowId: string
+  source: WorkflowTriggerSource
+  channelPattern: string | null
+  externalSource: string | null
+  pathPattern: string | null
+  maxDepth: number
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+/** 设置（创建或更新）工作流事件触发规则。 */
+export interface TeamWorkflowTriggerSetCommand {
+  type: 'team.workflow.trigger.set'
+  teamId?: string
+  workflowId: string
+  source: WorkflowTriggerSource
+  channelPattern?: string
+  externalSource?: string
+  pathPattern?: string
+  maxDepth?: number
+}
+
+/** 删除工作流事件触发规则。 */
+export interface TeamWorkflowTriggerRemoveCommand {
+  type: 'team.workflow.trigger.remove'
+  teamId?: string
+  workflowId: string
+  source: WorkflowTriggerSource
+}
+
+/** 启停工作流事件触发规则。 */
+export interface TeamWorkflowTriggerSetStateCommand {
+  type: 'team.workflow.trigger.setState'
+  teamId?: string
+  workflowId: string
+  source: WorkflowTriggerSource
+  enabled: boolean
+}
+
+/** 列出工作流的所有事件触发规则。 */
+export interface TeamWorkflowTriggerListCommand {
+  type: 'team.workflow.trigger.list'
+  teamId?: string
+  workflowId: string
+}
+
+/** 内部命令：事件触发的 Run（由 dispatcher 调用，不暴露给 Renderer）。 */
+export interface TeamWorkflowRunTriggeredCommand {
+  type: 'team.workflow.run.triggered'
+  workflowId: string
+  runId: string
+  trigger: 'event'
+  triggerSource: WorkflowTriggerSource
+  triggerKey: string
+}
+
 /** 后续域命令在此追加；门面是唯一分发入口。 */
 
 /** DM 消息批量落库（PA-09）。按 (sessionId, messageId) upsert：流式收尾重复写只落一份。 */
@@ -1017,6 +1091,12 @@ export type TeamCommand =
   | TeamWorkflowScheduleRemoveCommand
   | TeamWorkflowScheduleSetStateCommand
   | TeamWorkflowScheduleDetailCommand
+  | TeamWorkflowTriggerSetCommand
+  | TeamWorkflowTriggerRemoveCommand
+  | TeamWorkflowTriggerSetStateCommand
+  | TeamWorkflowTriggerListCommand
+  | TeamWorkflowRunScheduledCommand
+  | TeamWorkflowRunTriggeredCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -1045,6 +1125,8 @@ export type TeamCommandValue =
   | WorkflowRunSummary
   | WorkflowRunSummary[]
   | WorkflowScheduleSummary
+  | WorkflowTriggerSummary
+  | WorkflowTriggerSummary[]
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。
