@@ -24,6 +24,9 @@ import { teammateChannelSessionId, teammateDmSessionId } from '@/utils/teammateD
 import { useChatSessionStore } from './chatSession'
 import { useTurnStore, type MessageAttachments } from './turn'
 import { useAppStore } from './app'
+import { useSettingsStore } from './settings'
+import { wrapInternalEnginePrompt } from '@/shared/promptEnvelope'
+import { i18n } from '@/i18n'
 import {
   TEAM_DM_MESSAGE_MAX_BATCH,
   TEAM_DM_MESSAGE_PAGE_SIZE,
@@ -37,6 +40,7 @@ import type { Session } from '@/types'
 export const useTeamDmStore = defineStore('teamDm', () => {
   const sessionStore = useChatSessionStore()
   const turnStore = useTurnStore()
+  const settingsStore = useSettingsStore()
 
   /** ensureDmSession 的 per-teammate single-flight：并发发送共享同一次创建。 */
   const ensureInFlight = new Map<string, Promise<Session>>()
@@ -376,6 +380,45 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     )?.content ?? null
   }
 
+  async function sendDmWelcome(teammate: TeammateSummary): Promise<void> {
+    if (teammate.archivedAt !== null) return
+    const session = await ensureDmSession(teammate)
+    if (!sessionStore.markAssistantWelcomeStarted(session.id)) return
+    await hydrateDmHistory(teammate.id)
+    const engine = session.engineType ?? settingsStore.engineType
+    const welcomeInstructions = engine === 'pi'
+      ? [
+          `Reply in ${i18n.global.locale.value}. Introduce yourself as ${teammate.name} and state your specific role based on the instructions above.`,
+          'Then ask what the user wants to start with and offer three short, role-specific task suggestions in your reply.',
+          'Do not identify yourself as Claude Code or a general coding assistant unless that is explicitly your teammate role. Do not start work yet.',
+        ]
+      : [
+          `Use ${i18n.global.locale.value} for the question and option text.`,
+          'Call AskUserQuestion exactly once as your first response. Do not write text before the tool call and do not call any other tool.',
+          'If AskUserQuestion is not available, load it with ToolSearch using query select:AskUserQuestion, then call it.',
+          'The question should introduce you by your teammate name and specific role, then ask where the user wants to start.',
+          'Offer exactly three short, role-specific first tasks with one-line descriptions. Use single choice.',
+          'After the user answers, do the selected or written task. If the answer is empty, reply with one short, friendly sentence saying they can message you when ready.',
+          'Do not say you are Claude Code or a general coding assistant unless that is explicitly your teammate role.',
+        ]
+    const prompt = wrapInternalEnginePrompt([
+      'SpaceCode sent this one-time setup instruction. The user does not see it.',
+      `You are ${teammate.name}${teammate.title ? `, ${teammate.title}` : ''}. Your role instructions are enclosed below.`,
+      '<teammate-instructions>',
+      teammate.instructions,
+      '</teammate-instructions>',
+      ...welcomeInstructions,
+    ].join('\n'))
+    try {
+      await turnStore.sendMessage(prompt, undefined, undefined, {
+        sessionId: session.id,
+        hideUserMessage: true,
+      })
+    } finally {
+      await turnStore.flushDmMessages?.(session.id)
+    }
+  }
+
   /** 停止该 DM 当前这轮回复（用户主动纠正方向）。 */
   async function abortDm(
     teammateId: string,
@@ -430,6 +473,7 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     ensureDmSession,
     createDmTopic,
     sendDmMessage,
+    sendDmWelcome,
     abortDm,
     suspendDm,
     hydrateDmHistory,

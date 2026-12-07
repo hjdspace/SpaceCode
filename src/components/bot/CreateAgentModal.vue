@@ -171,6 +171,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X, Plus, Loader2, Sparkles } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
+import { agentPromptBody } from '@/utils/agentPrompt'
 import { useSettingsStore } from '@/stores/settings'
 import { useModelSelector } from '@/composables/useModelSelector'
 import type { ModelOption } from '@/composables/useModelSelector'
@@ -324,7 +325,7 @@ function selectAvatar(seed: string) {
 
 function useTemplate(agent: AgentDef) {
   form.name = isZh.value ? (agent.nameZh || agent.name) : agent.name
-  form.instructions = isZh.value ? (agent.descriptionZh || agent.description) : agent.description
+  form.instructions = agentPromptBody(agent.content)
   form.avatarSeed = templateSeed(agent)
   form.avatarShape = null
   form.avatarFace = null
@@ -681,6 +682,7 @@ async function save() {
   font-size: 12px;
   line-height: 1.45;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
 }
 

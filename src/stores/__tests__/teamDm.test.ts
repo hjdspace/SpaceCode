@@ -181,6 +181,26 @@ describe('teamDm store', () => {
     expect(options.sessionId).toMatch(/^[0-9a-f-]{36}$/)
   })
 
+  it('sends one hidden, role-specific AskUserQuestion welcome turn when a teammate is created', async () => {
+    const { sessionStore, teamDm } = await freshStores()
+    const created = teammate()
+
+    await teamDm.sendDmWelcome(created)
+    await teamDm.sendDmWelcome(created)
+
+    expect(turnMocks.sendMessage).toHaveBeenCalledTimes(1)
+    const [content, userMessageContent, attachments, options] = turnMocks.sendMessage.mock.calls[0]
+    expect(content).toContain('<spacecode:internal-prompt>')
+    expect(content).toContain('You are Scout, Signals.')
+    expect(content).toContain('你是 Scout，负责情报收集。')
+    expect(content).toContain('Call AskUserQuestion exactly once as your first response.')
+    expect(content).toContain('Do not say you are Claude Code or a general coding assistant')
+    expect(userMessageContent).toBeUndefined()
+    expect(attachments).toBeUndefined()
+    expect(options).toMatchObject({ sessionId: expect.any(String), hideUserMessage: true })
+    expect(sessionStore.getSession(options.sessionId)?.assistantWelcomeStarted).toBe(true)
+  })
+
   it('never creates tickets: no superAgent or team write commands during DM flows', async () => {
     const { teamDm } = await freshStores()
     await teamDm.ensureDmSession(teammate())

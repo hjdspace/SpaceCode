@@ -132,6 +132,7 @@
                     <component
                       :is="event.specialComponent"
                       :tool-call="toolOf(event)!"
+                      :session-id="props.sessionId"
                       :now="toolNeedsNow(event) ? now : undefined"
                       @submit="handleToolSubmit(toolOf(event)!.id, $event)"
                       @skip="handleToolSkip(toolOf(event)!.id)"
@@ -265,6 +266,7 @@
                   :is="item.event!.specialComponent"
                   :key="getSpecialComponentKey(item.event!)"
                   :tool-call="toolOf(item.event!)!"
+                  :session-id="props.sessionId"
                   :now="toolNeedsNow(item.event!) ? now : undefined"
                   @submit="handleToolSubmit(toolOf(item.event!)!.id, $event)"
                   @skip="handleToolSkip(toolOf(item.event!)!.id)"

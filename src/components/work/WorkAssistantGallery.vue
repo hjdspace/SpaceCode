@@ -143,6 +143,9 @@ import { useI18n } from 'vue-i18n'
 import { Search, Bot, X, FolderOpen, Plus, ChevronRight } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
+import { useTurnStore } from '@/stores/turn'
+import { wrapInternalEnginePrompt } from '@/shared/promptEnvelope'
+import type { WorkAssistantBinding } from '@/types/workRouting'
 import { useAgentsStore, type AgentDef } from '@/stores/agents'
 import { useWorkRouting } from '@/composables/useWorkRouting'
 import {
@@ -158,6 +161,7 @@ import CustomAssistantEditor from './CustomAssistantEditor.vue'
 const { t, locale } = useI18n()
 const appStore = useAppStore()
 const sessionStore = useChatSessionStore()
+const turnStore = useTurnStore()
 const agentsStore = useAgentsStore()
 const workRouting = useWorkRouting()
 
@@ -246,13 +250,13 @@ async function handleSelect(a: AgentDef) {
       appStore.showWorkGallery = false
       return
     }
-    await sessionStore.startWorkAssistantSession({
+    await startAssistantSession({
       name: a.name,
       skills: a.skills,
       permission: a.permission,
       skillRuntime: a.skillRuntime,
       skillsRequired: a.skillsRequired,
-    })
+    }, false)
     appStore.showWorkGallery = false
   } catch (err) {
     console.error('[WorkGallery] Failed to start assistant session:', err)
@@ -270,9 +274,34 @@ function handleClose() {
   appStore.showWorkGallery = false
 }
 
-async function onAssistantSaved(_name: string) {
+async function onAssistantSaved(assistant: WorkAssistantBinding) {
   showEditor.value = false
-  await loadLibrary()
+  if (!appStore.workWorkspaceConfirmed) {
+    appStore.showWorkOnboarding = true
+    return
+  }
+  starting.value = true
+  await startAssistantSession(assistant, true)
+  starting.value = false
+}
+
+async function startAssistantSession(assistant: WorkAssistantBinding, welcome: boolean): Promise<void> {
+  try {
+    const session = await sessionStore.startWorkAssistantSession(assistant)
+    if (welcome) await sendAssistantWelcome(session.id)
+  } catch (err) {
+    console.error('[WorkGallery] Failed to start assistant session:', err)
+  }
+}
+
+async function sendAssistantWelcome(sessionId: string): Promise<void> {
+  if (!sessionStore.markAssistantWelcomeStarted(sessionId)) return
+  const prompt = wrapInternalEnginePrompt([
+    `This is a one-time setup message from SpaceCode. The user does not see it. Use the language ${locale.value}.`,
+    'Using your assistant profile, introduce yourself warmly in one short sentence and ask what the user would like help with first.',
+    'Do not call tools or start any work.',
+  ].join('\n'))
+  await turnStore.sendMessage(prompt, undefined, undefined, { sessionId, hideUserMessage: true })
 }
 
 /** 卡片内联样式：设置分类色 CSS 变量 --cat */

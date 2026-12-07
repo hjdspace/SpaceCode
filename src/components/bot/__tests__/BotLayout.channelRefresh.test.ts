@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => ({
   },
   teamDm: {
     ensureDmSession: vi.fn(async () => {}),
+    sendDmWelcome: vi.fn(async () => {}),
     createDmTopic: vi.fn(async () => ({ id: 'topic-session-1' })),
     dmSessionByTeammate: vi.fn((): unknown => null),
     unreadCount: vi.fn(() => 0),
@@ -104,7 +105,12 @@ import BotLayout from '../BotLayout.vue'
 async function mountBotLayout() {
   const wrapper = mount(BotLayout, {
     global: {
-      stubs: { ChatPanel: true, TeammateAvatar: true, ChannelAvatar: true },
+      stubs: {
+        ChatPanel: true,
+        TeammateAvatar: true,
+        ChannelAvatar: true,
+        CreateAgentModal: { name: 'CreateAgentModal', template: '<div />' },
+      },
     },
   })
   await flushPromises()
@@ -144,6 +150,27 @@ describe('BotLayout 创建频道后侧边栏刷新', () => {
     expect(wrapper.findComponent({ name: 'CreateChannelModal' }).exists()).toBe(false)
     // 必须重拉侧边栏投影，而不是幂等的 ensureLoaded
     expect(mocks.channel.refresh).toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('新建队友后打开 DM 并发送欢迎轮', async () => {
+    const wrapper = await mountBotLayout()
+    const teammate = {
+      id: 'tm-new',
+      name: 'Builder',
+      archivedAt: null,
+    }
+
+    await wrapper.find('.new-button').trigger('click')
+    await wrapper.findAll('.new-menu-item')[0].trigger('click')
+    wrapper.findComponent({ name: 'CreateAgentModal' }).vm.$emit('created', teammate)
+    await flushPromises()
+
+    expect(mocks.team.ensureLoaded).toHaveBeenCalled()
+    expect(mocks.teamDm.ensureDmSession).toHaveBeenCalledWith(teammate)
+    expect(mocks.app.openTeammateTab).toHaveBeenCalledWith(teammate.id, teammate.name)
+    expect(mocks.teamDm.sendDmWelcome).toHaveBeenCalledWith(teammate)
 
     wrapper.unmount()
   })

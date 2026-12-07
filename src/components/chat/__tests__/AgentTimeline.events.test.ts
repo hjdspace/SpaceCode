@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { mount, config } from '@vue/test-utils'
+import { defineComponent } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { createPinia, setActivePinia } from 'pinia'
 import AgentTimeline from '../AgentTimeline.vue'
-import { resolveToolComponent } from '@/components/chat/tools/index'
+import { resolveToolComponent, TOOL_COMPONENT_MAP } from '@/components/chat/tools/index'
 import { extensionDialogService, type ExtensionDialog } from '@/services/extensionDialogService'
 import type { Message } from '@/types'
 import zhCN from '@/i18n/locales/zh-CN'
@@ -90,6 +91,46 @@ describe('AgentTimeline timelineEvents 归一化', () => {
     }
 
     expect(textContents(mountTimeline([msg]))).toEqual(['先看一眼', '然后改好了'])
+  })
+
+  it('将所属 sessionId 传给 AskUserQuestion 卡片', async () => {
+    const originalLoader = TOOL_COMPONENT_MAP.AskUserQuestion
+    TOOL_COMPONENT_MAP.AskUserQuestion = async () => defineComponent({
+      props: ['toolCall', 'sessionId'],
+      template: '<div data-testid="ask-question-session">{{ sessionId }}</div>',
+    })
+    await resolveToolComponent('AskUserQuestion')
+
+    const sessionId = 'teammate-dm-session'
+    const msg: Message = {
+      id: 'assistant-message',
+      role: 'assistant',
+      content: '',
+      timestamp: Date.now(),
+      toolCalls: [{
+        id: 'ask-question',
+        name: 'AskUserQuestion',
+        input: { questions: [{ question: '选择一个方向', header: '方向', options: [{ label: 'A' }] }] },
+        status: 'running',
+        startTime: 1,
+      }],
+      timelineEvents: [{
+        id: 'tool-ask-question',
+        type: 'tool_call',
+        timestamp: 1,
+        status: 'running',
+        toolCallId: 'ask-question',
+      }],
+    }
+
+    const wrapper = mount(AgentTimeline, {
+      props: { messages: [msg], loading: false, sessionId },
+      global: { stubs: STUBS },
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect(wrapper.find('[data-testid="ask-question-session"]').text()).toBe(sessionId)
+    TOOL_COMPONENT_MAP.AskUserQuestion = originalLoader
   })
 
   it('design 模式：跨帧切断的设计标签在合并后整体剥离', () => {

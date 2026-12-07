@@ -112,12 +112,12 @@ const messages = computed(() =>
   session.value ? sessionStore.getDisplayMessages(session.value.id) : [],
 )
 
-const showEmptyState = computed(() => !archived.value && messages.value.length === 0)
-
 /** 首条消息发送前 loading 恒为 false；发送后按 DM 会话自己的 turn 寻址。 */
 const isLoading = computed(() =>
   session.value ? turnStore.getIsLoading(session.value.id) : false,
 )
+
+const showEmptyState = computed(() => !archived.value && messages.value.length === 0 && !isLoading.value)
 
 const workingDirectory = computed(() =>
   teammate.value?.directoryBindings[0] ?? session.value?.workingDirectory ?? undefined,

@@ -16,6 +16,15 @@ export interface EngineUserPrompt {
   text: string
   /** 正文引用到的文件路径（按出现顺序去重） */
   fileRefs: string[]
+  /** 自动发送的内部助手欢迎消息，不应作为用户气泡恢复 */
+  internal?: boolean
+}
+
+const INTERNAL_PROMPT_OPEN = '<spacecode:internal-prompt>'
+const INTERNAL_PROMPT_CLOSE = '</spacecode:internal-prompt>'
+
+export function wrapInternalEnginePrompt(text: string): string {
+  return `${INTERNAL_PROMPT_OPEN}\n${text.trim()}\n${INTERNAL_PROMPT_CLOSE}`
 }
 
 /** 文件引用本身可能带空格，一直吃到下一个双引号为止 */
@@ -82,10 +91,17 @@ function cutLegacyHostContext(text: string): string {
 
 export function parseEngineUserPrompt(raw: string): EngineUserPrompt {
   const fileRefs: string[] = []
+  const trimmed = raw.trim()
+  const internal = trimmed.startsWith(`${INTERNAL_PROMPT_OPEN}\n`) && trimmed.endsWith(`\n${INTERNAL_PROMPT_CLOSE}`)
+  const prompt = internal
+    ? trimmed.slice(INTERNAL_PROMPT_OPEN.length + 1, -INTERNAL_PROMPT_CLOSE.length - 1)
+    : raw
   let text = raw.replace(FILE_REF_RE, (_match, ref: string) => {
     if (!fileRefs.includes(ref)) fileRefs.push(ref)
     return ''
   })
+
+  if (internal) text = prompt
 
   text = cutLegacyHostContext(text.replace(HOST_CONTEXT_RE, ''))
 
@@ -93,5 +109,5 @@ export function parseEngineUserPrompt(raw: string): EngineUserPrompt {
     text = text.replace(TRAILING_META_RE, '')
   }
 
-  return { text: text.trim(), fileRefs }
+  return { text: text.trim(), fileRefs, ...(internal ? { internal: true } : {}) }
 }

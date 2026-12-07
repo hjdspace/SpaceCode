@@ -332,6 +332,8 @@ export interface Session {
   sessionType?: SessionType
   /** Work 模式下绑定的专业助手 id。 */
   assistantId?: string
+  /** 会话已派发过一次自动助手欢迎消息，防止重复触发。 */
+  assistantWelcomeStarted?: boolean
   /**
    * 由升级后的新会话入口创建，允许首消息自动路由。
    * 升级前的空 work 会话没有此字段 → 视为遗留会话，拦截逻辑不追溯改变其行为。

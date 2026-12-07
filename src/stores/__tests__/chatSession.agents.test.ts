@@ -319,4 +319,13 @@ describe('chat session per-session agent', () => {
     expect(session.agent).toBe('Docx Writer')
     expect(store.currentAgent).toBe('')
   })
+
+  it('persists the one-shot welcome marker and rejects duplicate starts', async () => {
+    const store = await prepare()
+    const session = await store.startWorkAssistantSession({ name: 'Docx Writer' })
+
+    expect(store.markAssistantWelcomeStarted(session.id)).toBe(true)
+    expect(store.markAssistantWelcomeStarted(session.id)).toBe(false)
+    expect(store.getSession(session.id)?.assistantWelcomeStarted).toBe(true)
+  })
 })

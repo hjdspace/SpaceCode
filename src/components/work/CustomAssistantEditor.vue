@@ -139,12 +139,13 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
+import type { WorkAssistantBinding } from '@/types/workRouting'
 
 const { t } = useI18n()
 
 const emit = defineEmits<{
   close: []
-  saved: [name: string]
+  saved: [assistant: WorkAssistantBinding]
 }>()
 
 const form = ref({
@@ -289,7 +290,14 @@ async function saveAssistant() {
 
   try {
     await api.agents.saveCustom(form.value.name, mdContent)
-    emit('saved', form.value.name)
+    emit('saved', {
+      name: form.value.name,
+      skills: [...form.value.skills],
+      permission: form.value.permission,
+      skillRuntime: form.value.skills.some((skill) => skill.startsWith('officecli') || skill.startsWith('morph'))
+        ? 'officecli'
+        : 'none',
+    })
     emit('close')
   } catch (err) {
     alert(t('customAssistant.errorSave') + ': ' + (err instanceof Error ? err.message : String(err)))

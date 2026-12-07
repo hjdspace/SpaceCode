@@ -98,6 +98,14 @@ export function createWorkAssistantSlice(deps: WorkAssistantSliceDeps) {
     return session
   }
 
+  function markAssistantWelcomeStarted(sessionId: string): boolean {
+    const session = getSession(sessionId)
+    if (!session || session.assistantWelcomeStarted) return false
+    session.assistantWelcomeStarted = true
+    saveToStorage()
+    return true
+  }
+
   /**
    * 改选助手：带着原会话的首条用户输入新建会话，旧会话原样保留（PRD S4）。
    *
@@ -209,6 +217,7 @@ export function createWorkAssistantSlice(deps: WorkAssistantSliceDeps) {
 
   return {
     startWorkAssistantSession,
+    markAssistantWelcomeStarted,
     reselectWorkAssistant,
     switchWorkAssistant,
   }

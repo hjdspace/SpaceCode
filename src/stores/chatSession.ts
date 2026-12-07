@@ -1671,7 +1671,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   })
 
   const {
-    startWorkAssistantSession, reselectWorkAssistant, switchWorkAssistant,
+    startWorkAssistantSession, markAssistantWelcomeStarted, reselectWorkAssistant, switchWorkAssistant,
   } = createWorkAssistantSlice({
     appStore, createSession, getSession, currentSession, canSwitchWorkingDirectory, saveToStorage,
   })
@@ -1773,6 +1773,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     switchAgent,
     switchModel,
     startWorkAssistantSession,
+    markAssistantWelcomeStarted,
     reselectWorkAssistant,
     switchWorkAssistant,
     // Work Assistant Routing

@@ -221,6 +221,9 @@ async function handleAgentCreated(teammate: TeammateSummary) {
   await teamStore.ensureLoaded()
   await teamDmStore.ensureDmSession(teammate)
   appStore.openTeammateTab(teammate.id, teammate.name)
+  void teamDmStore.sendDmWelcome(teammate).catch((error: unknown) => {
+    console.error('[BotLayout] Failed to send teammate welcome:', error)
+  })
 }
 
 function handleChannelCreated() {

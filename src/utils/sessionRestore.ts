@@ -307,6 +307,7 @@ export function buildMessagesFromHistory(
       // 引擎正文里带着 UI 附件信封（@"路径" + Attachments/Images 说明块），
       // 历史重建只有这份正文，展示前先剥掉，否则气泡里直接是临时文件路径。
       const parsedPrompt = parseEngineUserPrompt(textParts.join(''))
+      if (parsedPrompt.internal) continue
       const userText = parsedPrompt.text
       const promptAttachments = buildPromptFileAttachments(parsedPrompt.fileRefs)
 
