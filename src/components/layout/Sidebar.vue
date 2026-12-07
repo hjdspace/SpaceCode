@@ -109,7 +109,7 @@
       <button
         class="icon-btn settings-btn"
         :class="{ active: appStore.showSettings }"
-        @click="appStore.toggleSettings()"
+        @click="handleSettingsClick"
         :title="t('sidebar.settings')"
         :aria-label="t('sidebar.settings')"
       >
@@ -534,11 +534,22 @@ const pendingApprovalSessions = ref<Set<string>>(new Set())
 const workspacePath = ref('')
 const highlightedFilePath = ref<string>('')
 
+/**
+ * Bot 视图是全屏接管模式：图标栏动作要先退出接管，才能落到正常三栏布局上。
+ * 否则按钮点击只会改写被 bot 分支模板忽略的状态，看起来毫无反应。
+ */
+function exitBotViewIfActive() {
+  if (appStore.botViewActive) {
+    appStore.exitBotView()
+  }
+}
+
 function handleTabClick(tab: 'explorer' | 'scm' | 'history' | 'terminal') {
   // Close settings when switching to another sidebar tab
   if (appStore.showSettings) {
     appStore.showSettings = false
   }
+  exitBotViewIfActive()
   if (activeTab.value === tab && !appStore.sidebarCollapsed) {
     appStore.toggleSidebar()
   } else {
@@ -553,6 +564,7 @@ function handleTabClick(tab: 'explorer' | 'scm' | 'history' | 'terminal') {
 }
 
 function toggleTraceViewer() {
+  exitBotViewIfActive()
   appStore.showTraceViewer = !appStore.showTraceViewer
 }
 
@@ -587,7 +599,22 @@ function handleTerminalClick() {
 }
 
 function handleBotClick() {
-  appStore.enterBotView()
+  // Bot 视图内再点一次 = 退出接管；正常布局点击 = 进入
+  if (appStore.botViewActive) {
+    appStore.exitBotView()
+  } else {
+    appStore.enterBotView()
+  }
+}
+
+function handleSettingsClick() {
+  // Bot 视图里点设置：先退出接管，再打开设置面板
+  if (appStore.botViewActive) {
+    appStore.exitBotView()
+    appStore.showSettings = true
+    return
+  }
+  appStore.toggleSettings()
 }
 
 function handleOrchestrationClick() {
