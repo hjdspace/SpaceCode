@@ -1,3 +1,59 @@
+## [0.9.5](https://github.com/hjdspace/SpaceCode/compare/v0.9.4...v0.9.5) (2026-12-08)
+
+### Features
+
+- **team:** 团队服务门面、SQLite 新存储与旧 Super Agent 数据导入
+- **team:** Teammate 持久实体、模板快照导入与内置助手模板多语言
+- **team:** 队友 DM 线程按需 spawn、空闲挂起与恢复，消息落库并支持历史分页
+- **team:** Mailbox 投递、Router 抄送、轮次上限与只读工具白名单
+- **team:** 跨队友交接折叠块、状态优先级、未读/等待徽标与等待/失败通知
+- **team:** Router 的 DM 视图、单入口工单创建与 status/notify 逐条路由校验
+- **team:** 频道 domain（消息/成员/已读）、频道会话 @ 触发与频道任务双授权路径
+- **team:** 侧边栏团队分区、频道行、成员堆叠、分组嵌套折叠拖拽与持久化
+- **team:** 工作流定义与步骤 CRUD、顺序执行/审批/停止/重试、运行进度与历史 UI
+- **team:** 工作流事件四源触发、防自激与 schedule 定时触发
+- **team:** 团队全局收口：搜索、软上限、i18n、错误码与主题，并完成端到端验收与迁移演练
+- **team:** Bot 视图工作台整卡布局、IM 风格侧边栏与单助手 DM 气泡流（im-rich）
+- **team:** 助手设置面板补齐权限档位、目录绑定、技能与 MCP 选择器弹窗并打通 spawn 消费链
+- **team:** 助手欢迎消息发送与去重、频道设置面板目录添加与助手列表拖拽
+- **superAgent:** 并行 Worker 上限默认 10 并支持设置配置
+- **chat:** 产物汇总卡片支持折叠，新建会话不再提前生成侧栏「新对话」条目
+- **info-panel:** 右侧面板支持 SVG/PNG 等图片预览
+- **skills:** 技能市场支持仓库根目录 SKILL.md 的整仓技能安装
+
+### Bug Fixes
+
+- **team:** 修复队友 DM 启动引擎时 IPC 结构化克隆失败
+- **team:** 单助手 DM 气泡流不再漏出推理与元数据汇总
+- **team:** Bot 视图关闭 tab 不再闪现默认 Chat 页，创建频道后侧边栏立即刷新
+- **team:** 修复移动分组空菜单与设置表单下拉样式，补齐缺失的 ChevronDown 图标
+- **engine:** Anthropic 直连时把模型槽位写进 spawn env
+- **chat:** 上下文用量芯片在会话/模式切换后不跟随当前会话
+- **chat:** 粘贴含技能调用的历史内容时还原命令 chip
+- **chat:** 纯读回合不再误报产物汇总卡片
+- **chat:** 修复 popover 面板宽度计算、新建会话项目目录错位与工具折叠组滚动不跟随
+- **superAgent:** 后台作业等待不再被误判为汇报协议失败
+- **layout:** 绑定会话的 pane 点击功能入口可正常切换，Bot 视图图标栏一键退回对应功能
+- **work:** 重进办公会话不再强制恢复 Artifacts 面板
+- **search:** 修复搜索选择器的全局事件与兜底模型逻辑
+- **tray:** 退出时同步销毁托盘，避免通知区域遗留僵尸图标
+- **win:** 修复后台进程唤起主窗口被前台锁拒绝的问题
+- **ci:** 修复 Vitest 与性能门禁在 GitHub Actions 的失败
+
+### Refactor
+
+- **team:** 设置面板字段标签改用专属文案键
+
+### Style
+
+- **app:** 全应用滚动条统一复用共享 mixin
+- **team:** 助手设置改为单行设置项，tab 页签圆角并与内容一体化
+
+### Documentation
+
+- **design:** 生成 DESIGN.md 设计系统规范与 impeccable sidecar
+- **team:** 补充个人助手团队相关规范文档
+
 ## [0.9.4](https://github.com/hjdspace/SpaceCode/compare/v0.9.3...v0.9.4) (2026-12-01)
 
 ### Features
