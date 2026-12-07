@@ -147,7 +147,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, Hash, User, Folder, AtSign, CheckSquare } from 'lucide-vue-next'
+import { Bot, Hash, User, Folder, AtSign, CheckSquare, ChevronDown } from 'lucide-vue-next'
 import { useChannelStore } from '@/stores/channel'
 import { useTeamStore } from '@/stores/team'
 import { useTeamDmStore } from '@/stores/teamDm'
