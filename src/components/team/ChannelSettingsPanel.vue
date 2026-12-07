@@ -402,22 +402,23 @@ function removeDirectory(path: string): void {
 }
 
 .field-label {
-  margin: 0 0 0 8px;
-  font-size: 12.5px;
-  font-weight: 500;
+  margin: 0 0 6px 8px;
+  font-size: var(--text-md);
+  font-weight: 400;
   color: var(--text-secondary);
 }
 
 .field-input {
   width: 100%;
   min-height: 38px;
-  padding: 9px 11px;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--text-base);
+  line-height: 19px;
   outline: none;
   transition: border-color var(--transition-fast);
 
@@ -437,11 +438,9 @@ function removeDirectory(path: string): void {
 }
 
 .settings-group-label {
-  margin: 7px 0 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  margin: 4px 0 4px 4px;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
   color: var(--text-muted);
 }
 
@@ -493,7 +492,7 @@ function removeDirectory(path: string): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--text-primary);
 }
 
@@ -530,13 +529,13 @@ function removeDirectory(path: string): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: var(--text-sm-plus);
   color: var(--text-secondary);
 }
 
 .dir-empty {
   padding: 10px 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm-plus);
   color: var(--text-muted);
 }
 
@@ -551,7 +550,7 @@ function removeDirectory(path: string): void {
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm-plus);
   cursor: pointer;
 
   &:hover {
@@ -562,13 +561,13 @@ function removeDirectory(path: string): void {
 
 .settings-error {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--error);
 }
 
 .settings-status {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 </style>

@@ -137,11 +137,11 @@
         <div class="settings-row">
           <span class="row-label">{{ t('team.provider') }}</span>
           <div class="row-control">
-            <input
-              v-model="form.provider"
-              class="field-input row-input"
-              spellcheck="false"
-              @blur="saveProvider"
+            <TeamSelectField
+              :model-value="form.provider"
+              :options="providerOptions"
+              :placeholder="t('team.providerEmpty')"
+              @update:model-value="setProvider"
             />
           </div>
         </div>
@@ -160,7 +160,9 @@ import { useI18n } from 'vue-i18n'
 import { Pencil, Sparkles, X } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useTeamStore } from '@/stores/team'
-import { useModelSelector } from '@/composables/useModelSelector'
+import { useSettingsStore } from '@/stores/settings'
+import { FALLBACK_MODELS } from '@/lib/providerModels'
+import type { ProviderTarget } from '@/lib/providerConnection'
 import type { TeammatePatch, TeammateSummary } from '@/shared/channels/team'
 import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
 import {
@@ -180,7 +182,7 @@ const props = defineProps<{ teammateId: string }>()
 const { t } = useI18n()
 const appStore = useAppStore()
 const teamStore = useTeamStore()
-const { getConfiguredProviderModels } = useModelSelector()
+const settingsStore = useSettingsStore()
 
 const tabId = `team-agent-settings:${props.teammateId}`
 const teammate = computed(() => teamStore.teammateById(props.teammateId))
@@ -231,8 +233,55 @@ watch(
   { immediate: true },
 )
 
+/** 引擎会话认识的供应商值域（engineSessionConfig 的 PROVIDER_BY_AUTH_METHOD 值域）。 */
+const PROVIDER_TARGETS: readonly ProviderTarget[] = ['anthropic', 'openai', 'gemini']
+
+function isProviderTarget(value: string): value is ProviderTarget {
+  return (PROVIDER_TARGETS as readonly string[]).includes(value)
+}
+
+const providerOptions = computed<TeamSelectOption[]>(() => {
+  const options: TeamSelectOption[] = PROVIDER_TARGETS.map((target) => ({
+    value: target,
+    label: t(`team.providerNames.${target}`),
+  }))
+  // 历史自定义值仍在库里时保留为可选项，避免触发器退化成占位文案
+  if (form.provider && !isProviderTarget(form.provider)) {
+    options.unshift({ value: form.provider, label: form.provider })
+  }
+  return options
+})
+
+/** 某供应商可选的模型：设置页该供应商槽位配置优先，共享兜底清单补齐。 */
+function modelsForProvider(provider: string): TeamSelectOption[] {
+  if (!isProviderTarget(provider)) {
+    return form.model ? [{ label: form.model, value: form.model }] : []
+  }
+  const config =
+    provider === 'anthropic'
+      ? settingsStore.anthropicConfig
+      : provider === 'openai'
+        ? settingsStore.openaiConfig
+        : settingsStore.geminiConfig
+  const options: TeamSelectOption[] = []
+  const seen = new Set<string>()
+  for (const value of [config?.sonnetModel, config?.haikuModel, config?.opusModel]) {
+    if (value && !seen.has(value)) {
+      seen.add(value)
+      options.push({ label: value, value })
+    }
+  }
+  for (const model of FALLBACK_MODELS[provider]) {
+    if (!seen.has(model.id)) {
+      seen.add(model.id)
+      options.push({ label: model.name, value: model.id })
+    }
+  }
+  return options
+}
+
 const modelOptions = computed<TeamSelectOption[]>(() => {
-  const options = [...getConfiguredProviderModels()]
+  const options = modelsForProvider(form.provider)
   if (form.model && !options.some((option) => option.value === form.model)) {
     options.unshift({ label: form.model, value: form.model })
   }
@@ -305,10 +354,18 @@ function saveInstructions(): void {
   void savePatch({ instructions: form.instructions })
 }
 
-function saveProvider(): void {
+function setProvider(value: string): void {
   const tm = current()
-  if (!tm || form.provider === tm.provider) return
-  void savePatch({ provider: form.provider })
+  if (!tm || value === tm.provider) return
+  form.provider = value
+  const patch: TeammatePatch = { provider: value }
+  // 供应商切换后模型候选随之变化：当前模型不在新供应商清单里时落到首个可用模型
+  const models = modelsForProvider(value)
+  if (models.length > 0 && !models.some((model) => model.value === form.model)) {
+    form.model = models[0].value
+    patch.model = models[0].value
+  }
+  void savePatch(patch)
 }
 
 function setModel(value: string): void {
@@ -495,22 +552,23 @@ function setAvatarFace(value: string): void {
 }
 
 .field-label {
-  margin: 0 0 0 8px;
-  font-size: 12.5px;
-  font-weight: 500;
+  margin: 0 0 6px 8px;
+  font-size: var(--text-md);
+  font-weight: 400;
   color: var(--text-secondary);
 }
 
 .field-input {
   width: 100%;
   min-height: 38px;
-  padding: 9px 11px;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--text-base);
+  line-height: 19px;
   outline: none;
   transition: border-color var(--transition-fast);
 
@@ -530,11 +588,9 @@ function setAvatarFace(value: string): void {
 }
 
 .settings-group-label {
-  margin: 7px 0 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  margin: 4px 0 4px 4px;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
   color: var(--text-muted);
 }
 
@@ -571,22 +627,15 @@ function setAvatarFace(value: string): void {
   justify-content: flex-end;
 }
 
-.row-input {
-  min-height: 32px;
-  max-width: 190px;
-  padding: 5px 9px;
-  font-size: 12.5px;
-}
-
 .settings-error {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--error);
 }
 
 .settings-status {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 </style>

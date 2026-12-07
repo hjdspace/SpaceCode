@@ -102,28 +102,13 @@ async function handleClosePanel() {
 <style lang="scss" scoped>
 .info-panel-tab-bar {
   display: flex;
-  align-items: center;
-  background: var(--surface-glass, rgba(0,0,0,0.03));
-  border-bottom: 1px solid var(--surface-border, #e5e7eb);
+  align-items: stretch;
+  background: var(--bg-secondary);
   padding: 0;
   height: 36px;
   min-height: 36px;
   gap: 0;
   position: relative;
-
-  &::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 1px;
-    background: linear-gradient(90deg,
-      transparent 0%,
-      var(--surface-border-strong, rgba(0,0,0,0.12)) 50%,
-      transparent 100%
-    );
-  }
 }
 
 .tabs-spacer {
@@ -132,7 +117,7 @@ async function handleClosePanel() {
 
 .tabs-scroll-container {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 0;
   flex: 1;
   overflow-x: auto;
@@ -145,39 +130,35 @@ async function handleClosePanel() {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm, 4px) var(--radius-sm, 4px) 0 0;
+  box-sizing: border-box;
+  height: 31px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   background: transparent;
-  border: none;
   cursor: pointer;
   font-size: 12px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--text-secondary);
   white-space: nowrap;
   max-width: 160px;
   min-width: 60px;
-  transition: all 0.15s ease;
+  transition: background var(--transition-fast), color var(--transition-fast);
   position: relative;
   flex-shrink: 0;
 
   &:hover {
-    background: var(--surface-glass-hover, rgba(0,0,0,0.05));
-    color: var(--text-primary, #111827);
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
   }
 
+  // 活跃 tab 与下方内容同一表面（bg-primary），上缘圆角 + 三边细描边，
+  // 沉入内容区形成一体，不再用横线与内容隔离
   &.active {
-    background: var(--surface-glass-active, rgba(0,0,0,0.08));
-    color: var(--text-primary, #111827);
+    background: var(--bg-primary);
+    border-color: var(--surface-border);
+    border-bottom-color: transparent;
+    color: var(--text-primary);
     font-weight: 500;
-
-    &::after {
-      content: '';
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      height: 2px;
-      background: var(--accent-primary, #3b82f6);
-    }
   }
 }
 
@@ -230,15 +211,14 @@ async function handleClosePanel() {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--text-muted, #9ca3af);
+  color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
   transition: all 0.15s ease;
-  border-right: 1px solid var(--surface-border, #e5e7eb);
 
   &:hover {
-    background: var(--surface-glass-hover, rgba(0,0,0,0.05));
-    color: var(--text-primary, #111827);
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
   }
 
   &.active {
@@ -279,15 +259,14 @@ async function handleClosePanel() {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--text-muted, #9ca3af);
+  color: var(--text-muted);
   border-radius: 0;
   cursor: pointer;
   flex-shrink: 0;
   transition: all 0.15s ease;
-  border-left: 1px solid var(--surface-border, #e5e7eb);
 
   &:hover {
-    background: var(--surface-glass-hover, rgba(0,0,0,0.05));
+    background: var(--surface-glass-hover);
     color: var(--error, #ef4444);
   }
 }

@@ -292,6 +292,12 @@ export default {
   avatarShapeAuto: 'Auto (from seed)',
   avatarFaceAuto: 'Auto (from seed)',
   modelEmpty: 'No configured models — set them on the Model page first',
+  providerEmpty: 'Select a provider',
+  providerNames: {
+    anthropic: 'Anthropic',
+    openai: 'OpenAI',
+    gemini: 'Gemini',
+  },
   avatarHueNames: {
     0: 'Red',
     30: 'Orange',

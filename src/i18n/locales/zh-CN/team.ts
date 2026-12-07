@@ -291,6 +291,12 @@ export default {
   avatarShapeAuto: '自动（按种子）',
   avatarFaceAuto: '自动（按种子）',
   modelEmpty: '暂无已配置的模型，请先到「模型」页设置',
+  providerEmpty: '选择供应商',
+  providerNames: {
+    anthropic: 'Anthropic',
+    openai: 'OpenAI',
+    gemini: 'Gemini',
+  },
   avatarHueNames: {
     0: '红',
     30: '橙',
