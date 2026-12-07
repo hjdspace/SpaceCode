@@ -25,7 +25,6 @@
         :session-id="dmSessionId"
         :readonly="archived"
         presentation="im-rich"
-        :assistant-author-name="teammate?.name"
         @tool-submit="handleToolSubmit"
         @tool-skip="handleToolSkip"
       >

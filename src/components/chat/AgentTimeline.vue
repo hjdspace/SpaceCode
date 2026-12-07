@@ -480,8 +480,8 @@ const props = defineProps<{
    * 展示模式（只减展示面，不换渲染器）：
    * - `im` = Super Agent Router 的气泡流 —— 只留正文与错误，剥掉推理、工具事件、
    *   模型/token 统计与汇总条，并摘掉 Router 与宿主之间的建单协议块。
-   * - `im-rich` = 队友 DM 的气泡流 —— 保留作者头像/名字与工具、权限卡，
-   *   只把正文换成气泡外观（DM 是执行面，工具问答不能消失）。
+   * - `im-rich` = 队友 DM 的气泡流 —— 保留工具与权限卡，只把正文换成气泡外观
+   *   （DM 是执行面，工具问答不能消失）；推理过程与作者信息不进气泡流。
    */
   presentation?: 'im' | 'im-rich'
   /**
@@ -667,9 +667,11 @@ const visibleTimelineEvents = computed<TimelineEvent[]>(() => {
       (event) => event.type === 'text' || event.type === 'error',
     )
   }
-  // im-rich（队友 DM）：保留工具与权限卡，但同样不展示模型 / token / 用时汇总。
+  // im-rich（队友 DM）：保留工具与权限卡，但推理过程与模型 / token / 用时汇总不进气泡流。
   if (props.presentation === 'im-rich') {
-    return timelineEvents.value.filter((event) => event.type !== 'metadata')
+    return timelineEvents.value.filter(
+      (event) => event.type !== 'metadata' && event.type !== 'reasoning',
+    )
   }
   return timelineEvents.value.filter((event) => {
     if (event.type !== 'tool_call') return true

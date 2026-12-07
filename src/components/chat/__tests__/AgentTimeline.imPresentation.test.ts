@@ -154,10 +154,14 @@ describe('AgentTimeline IM 展示模式', () => {
     expect(plain.find('.timeline-header').exists()).toBe(true)
   })
 
-  it('im-rich 保留工具与推理（DM 是执行面），并显示助手作者行', () => {
+  it('im-rich 保留工具与权限卡，但不展示推理、作者行与汇总', () => {
+    const message: Message = {
+      ...routerTurn(),
+      metadata: { model: 'opus', inputTokens: 1200, outputTokens: 80, duration: 9000 },
+    }
     const wrapper = mount(AgentTimeline, {
       props: {
-        messages: [routerTurn()],
+        messages: [message],
         loading: false,
         presentation: 'im-rich',
         assistantAuthorName: 'Scout',
@@ -168,10 +172,28 @@ describe('AgentTimeline IM 展示模式', () => {
     // 气泡外观：与 im 同一套排版，不挂角色头
     expect(wrapper.classes()).toContain('im')
     expect(wrapper.find('.timeline-header').exists()).toBe(false)
-    // 执行面不能丢：推理与工具仍在
-    expect(wrapper.findAllComponents({ name: 'ReasoningCard' }).length).toBeGreaterThan(0)
-    expect(wrapper.findAll('.tool-group').length).toBeGreaterThan(0)
-    // 单助手宿主用传入的作者名，不必逐条塞 metadata
+    // 执行面不能丢：工具仍在；推理过程不进单助手气泡流
+    expect(wrapper.findAllComponents({ name: 'ReasoningCard' })).toHaveLength(0)
+    expect(wrapper.findAll('.tool-row').length).toBeGreaterThan(0)
+    // 身份由 tab 承担：助手作者头像 / 名字不再重复在每条气泡上
+    expect(wrapper.find('.im-author-row').exists()).toBe(false)
+    expect(wrapper.find('.im-author-name').exists()).toBe(false)
+    // 模型 / token / 用时汇总不进单助手气泡流
+    expect(wrapper.find('.event-meta').exists()).toBe(false)
+  })
+
+  it('im 频道仍显示逐条作者身份', () => {
+    const wrapper = mount(AgentTimeline, {
+      props: {
+        messages: [routerTurn()],
+        loading: false,
+        presentation: 'im',
+        assistantAuthorName: 'Scout',
+      },
+      global: { stubs: STUBS },
+    })
+
     expect(wrapper.find('.im-author-name').text()).toBe('Scout')
+    expect(wrapper.find('.event-meta').exists()).toBe(false)
   })
 })
