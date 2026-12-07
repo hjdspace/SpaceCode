@@ -25,6 +25,13 @@ const mocks = vi.hoisted(() => ({
     openRouterTab: vi.fn(),
     openTeammateTopicTab: vi.fn(),
     closeCenterTab: vi.fn(),
+    openTeammateTab: vi.fn(),
+    openWorkerTab: vi.fn(),
+    openChannelTab: vi.fn(),
+    openTeammateSettings: vi.fn(),
+    openChannelSettings: vi.fn(),
+    closeInfoTab: vi.fn(),
+    exitBotView: vi.fn(),
     infoPanelVisible: false,
     infoPanelTabs: [] as unknown[],
   },
@@ -32,21 +39,33 @@ const mocks = vi.hoisted(() => ({
     teammates: [
       { id: 'tm-1', name: 'Scout', title: '', archivedAt: null },
     ] as unknown[],
-    layout: { memberAssignments: {}, memberOrder: [] },
+    layout: { groups: [], memberAssignments: {}, memberOrder: [] },
     ensureLoaded: vi.fn(async () => {}),
     teammateById: vi.fn((): Record<string, unknown> | null => null),
+    createTeammate: vi.fn(),
+    archiveTeammate: vi.fn(),
+    moveMember: vi.fn(),
   },
   teamDm: {
     ensureDmSession: vi.fn(async () => {}),
     createDmTopic: vi.fn(async () => ({ id: 'topic-session-1' })),
+    dmSessionByTeammate: vi.fn((): unknown => null),
+    unreadCount: vi.fn(() => 0),
+    markTeammateRead: vi.fn(),
+    markTeammateUnread: vi.fn(),
   },
   session: {
     getSession: vi.fn(() => null),
   },
   channel: {
     channels: [] as unknown[],
+    archivedChannels: [] as unknown[],
+    channelById: vi.fn(() => null),
     ensureLoaded: vi.fn(async () => {}),
     refresh: vi.fn(async () => {}),
+    markRead: vi.fn(),
+    archiveChannel: vi.fn(),
+    unarchiveChannel: vi.fn(),
   },
   superAgent: {
     attentionCount: 0,
@@ -54,6 +73,15 @@ const mocks = vi.hoisted(() => ({
     healthProblemCount: 0,
     routerRunning: false,
     ticketBoard: null,
+  },
+  sidebarPrefs: {
+    pinnedItems: vi.fn((): unknown[] => []),
+    isPinned: vi.fn(() => false),
+    isAgentHidden: vi.fn(() => false),
+    togglePin: vi.fn(),
+    hideAgent: vi.fn(),
+    restoreAgent: vi.fn(),
+    forget: vi.fn(),
   },
 }))
 
@@ -68,6 +96,8 @@ vi.mock('@/stores/teamDm', () => ({ useTeamDmStore: () => mocks.teamDm }))
 vi.mock('@/stores/channel', () => ({ useChannelStore: () => mocks.channel }))
 vi.mock('@/stores/chatSession', () => ({ useChatSessionStore: () => mocks.session }))
 vi.mock('@/stores/superAgent', () => ({ useSuperAgentStore: () => mocks.superAgent }))
+vi.mock('@/stores/teamSidebarPrefs', () => ({ useTeamSidebarPrefsStore: () => mocks.sidebarPrefs }))
+vi.mock('@/stores/turn', () => ({ useTurnStore: () => ({ getIsLoading: () => false }) }))
 
 import BotLayout from '../BotLayout.vue'
 
