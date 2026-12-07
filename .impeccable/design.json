@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-07T00:00:00Z",
+  "title": "Design System: SpaceCode",
+  "extensions": {
+    "colorMeta": {
+      "mist-slate-canvas": { "role": "neutral", "displayName": "Mist Slate Canvas", "canonical": "#f8f9fb", "tonalRamp": ["#24252d", "#3d3f4c", "#585b6b", "#75798c", "#969aad", "#b7bccd", "#d7dae5", "#f8f9fb"] },
+      "mist-slate-surface": { "role": "neutral", "displayName": "Mist Slate Surface", "canonical": "#f2f3f7", "tonalRamp": ["#232429", "#3b3c44", "#54555f", "#6e6f7b", "#8b8d99", "#a9abb6", "#c8c9d3", "#f2f3f7"] },
+      "panel-white": { "role": "neutral", "displayName": "Panel White", "canonical": "#ffffff", "tonalRamp": ["#2e2f36", "#474852", "#61626e", "#7d7e8b", "#9a9ca8", "#b8bac4", "#dadce3", "#ffffff"] },
+      "ink-primary": { "role": "neutral", "displayName": "Ink Primary", "canonical": "#18191f", "tonalRamp": ["#18191f", "#2e2f3a", "#44475a", "#5a5d75", "#8e91a8", "#b4b6c6", "#d4d5de", "#ededef"] },
+      "ink-secondary": { "role": "neutral", "displayName": "Ink Secondary", "canonical": "#44475a", "tonalRamp": ["#44475a", "#5a5d75", "#707492", "#888c9c", "#a0a4b3", "#bcc0cc", "#d7d9e0", "#eef0f4"] },
+      "deep-muted-teal": { "role": "primary", "displayName": "Deep Muted Teal", "canonical": "#0d9488", "tonalRamp": ["#042f2b", "#065f55", "#0d9488", "#10a396", "#2cb0a4", "#5cc5ba", "#8ed9d0", "#c3ece7"] },
+      "indigo-secondary": { "role": "secondary", "displayName": "Indigo Secondary", "canonical": "#6366f1", "tonalRamp": ["#1c1b4b", "#2d2c6f", "#41409a", "#6366f1", "#7d7ff4", "#9a9bf7", "#b8b8fa", "#d8d9fd"] },
+      "violet-tertiary": { "role": "tertiary", "displayName": "Violet Tertiary", "canonical": "#7c3aed", "tonalRamp": ["#2a0f5c", "#3f1a7e", "#5526a1", "#7c3aed", "#8f57f1", "#a673f5", "#bf95f9", "#dbc2fb"] },
+      "cream-canvas": { "role": "neutral", "displayName": "Cream Canvas", "canonical": "#faf9f5", "tonalRamp": ["#2c2b27", "#4b4a44", "#6b6a62", "#8d8b81", "#a8a69c", "#c4c2b8", "#e0ded6", "#faf9f5"] },
+      "coral-ember": { "role": "primary", "displayName": "Coral Ember", "canonical": "#cc785c", "tonalRamp": ["#3a1d12", "#6d3823", "#a05236", "#cc785c", "#d68e74", "#e0a68f", "#eabfae", "#f4d9ce"] },
+      "cream-teal": { "role": "secondary", "displayName": "Cream Teal", "canonical": "#5db8a6", "tonalRamp": ["#0f3a33", "#1b5a50", "#2d7a6c", "#5db8a6", "#78c6b6", "#94d4c6", "#b4e3d8", "#d9f1ec"] },
+      "charcoal-canvas": { "role": "neutral", "displayName": "Charcoal Canvas", "canonical": "#0d0d0d", "tonalRamp": ["#0d0d0d", "#1f1f1f", "#2e2e2e", "#404040", "#5a5a5a", "#7a7a7a", "#a3a3a3", "#d4d4d4"] },
+      "clean-blue": { "role": "primary", "displayName": "Clean Blue", "canonical": "#3b82f6", "tonalRamp": ["#0f213f", "#173d76", "#1e5ab3", "#3b82f6", "#5d9bf8", "#83b4fa", "#abcdfc", "#d3e5fe"] },
+      "success": { "role": "semantic", "displayName": "Success Green", "canonical": "#059669", "tonalRamp": ["#03291e", "#044a35", "#059669", "#16aa7c", "#38bc92", "#5ecfa8", "#8ee2c4", "#c4f2e2"] },
+      "warning": { "role": "semantic", "displayName": "Warning Amber", "canonical": "#d97706", "tonalRamp": ["#3d2103", "#6b3a06", "#a35a07", "#d97706", "#e28d22", "#eaa54a", "#f2c07f", "#f9dfb8"] },
+      "error": { "role": "semantic", "displayName": "Error Red", "canonical": "#dc2626", "tonalRamp": ["#3d0a0a", "#6e1414", "#a51d1d", "#dc2626", "#e44848", "#ec6a6a", "#f29a9a", "#f9cccc"] }
+    },
+    "typographyMeta": {
+      "page-title": { "displayName": "Page Title", "purpose": "二级全屏视图（设置页）的页标题。" },
+      "title": { "displayName": "Title", "purpose": "卡片与分区标题，16–20px。" },
+      "body": { "displayName": "Body", "purpose": "正文与默认 UI 文字，14px 基准，随 --font-scale 缩放。" },
+      "label": { "displayName": "Label", "purpose": "表单标签、chip 文字、辅助说明，11–12px。" },
+      "code": { "displayName": "Code", "purpose": "代码块与行内 code，JetBrains Mono。" }
+    },
+    "shadows": [
+      { "name": "shell-panel", "value": "0 1px 3px rgba(24,25,31,0.05), 0 10px 28px rgba(24,25,31,0.04)", "purpose": "唯一结构性阴影：App Shell 浮起面板。" },
+      { "name": "sm", "value": "0 1px 2px rgba(24,25,31,0.06)", "purpose": "静止卡片最小存在感，多数静止卡片不用。" },
+      { "name": "md", "value": "0 4px 12px rgba(24,25,31,0.08)", "purpose": "hover 态卡片。" },
+      { "name": "lg", "value": "0 8px 24px rgba(24,25,31,0.11)", "purpose": "下拉、popover、tooltip。" },
+      { "name": "xl", "value": "0 16px 48px rgba(24,25,31,0.14)", "purpose": "模态对话框。" },
+      { "name": "glow", "value": "0 0 15px var(--accent-primary-glow)", "purpose": "输入框 focus 光晕。" }
+    ],
+    "motion": [
+      { "name": "transition-fast", "value": "150ms cubic-bezier(0.4, 0, 0.2, 1)", "purpose": "hover / focus / 状态切换默认档。" },
+      { "name": "transition-normal", "value": "250ms cubic-bezier(0.4, 0, 0.2, 1)", "purpose": "弹层入场 / 卡片过渡。" },
+      { "name": "transition-slow", "value": "400ms cubic-bezier(0.4, 0, 0.2, 1)", "purpose": "大面积面板变化。" },
+      { "name": "transition-spring", "value": "500ms cubic-bezier(0.34, 1.56, 0.64, 1)", "purpose": "少量弹性质感场景，慎用。" },
+      { "name": "shimmer", "value": "background-position -200% → 200%, 1.5s infinite", "purpose": "骨架屏加载。" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "主操作按钮：主色底白字，hover 换深/浅一档主色，无阴影无位移。",
+      "html": "<button class=\"ds-btn-primary\">发送</button>",
+      "css": ".ds-btn-primary { background: var(--accent-primary); color: #fff; padding: 8px 16px; font-size: 14px; font-weight: 500; font-family: inherit; border: none; border-radius: 6px; cursor: pointer; transition: background 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-primary:hover { background: var(--accent-primary-hover); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "次级按钮：中性底 + hairline 边，永远是主按钮的从属。",
+      "html": "<button class=\"ds-btn-secondary\">取消</button>",
+      "css": ".ds-btn-secondary { background: var(--bg-secondary); color: var(--text-primary); padding: 8px 16px; font-size: 14px; font-weight: 500; font-family: inherit; border: 1px solid var(--surface-border); border-radius: 6px; cursor: pointer; transition: background 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-btn-secondary:hover { background: var(--bg-hover); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }"
+    },
+    {
+      "name": "Form Input",
+      "kind": "input",
+      "refersTo": "form-input",
+      "description": "设置页表单输入：elevated 底 + 1.5px 边，focus 换主色边 + 3px 光晕。",
+      "html": "<input class=\"ds-input\" placeholder=\"输入名称\" />",
+      "css": ".ds-input { width: 100%; box-sizing: border-box; padding: 11px 14px; font-size: 14px; font-family: inherit; color: var(--text-primary); background: var(--bg-elevated); border: 1.5px solid var(--border-default); border-radius: 6px; outline: none; transition: all 150ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-input::placeholder { color: var(--text-muted); } .ds-input:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--accent-primary-glow); }"
+    },
+    {
+      "name": "Settings Card",
+      "kind": "card",
+      "refersTo": "settings-card",
+      "description": "设置页分区卡片：静止平面 + hairline 边，hover 才浮起得影。",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-title\">引擎配置</div><div class=\"ds-card-desc\">选择默认会话引擎与模型来源。</div></div>",
+      "css": ".ds-card { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 24px; transition: all 250ms cubic-bezier(0.4, 0, 0.2, 1); } .ds-card:hover { box-shadow: 0 4px 12px rgba(24,25,31,0.08); } .ds-card-title { font-size: 17px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; margin-bottom: 4px; } .ds-card-desc { font-size: 13px; color: var(--text-muted); line-height: 1.4; }"
+    },
+    {
+      "name": "Mention Chip",
+      "kind": "chip",
+      "refersTo": "mention-chip",
+      "description": "输入框内联 mention chip：中性底 hairline 边，mono 字体。",
+      "html": "<span class=\"ds-chip-mention\"><span class=\"chip-icon\">@</span><span class=\"chip-name\">agent</span></span>",
+      "css": ".ds-chip-mention { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; background: var(--bg-secondary); border: 1px solid var(--surface-border); border-radius: 4px; font-size: 12px; font-family: 'JetBrains Mono', Consolas, monospace; line-height: 1.4; vertical-align: baseline; white-space: nowrap; color: var(--text-primary); } .ds-chip-icon { font-size: 12px; line-height: 1; } .ds-chip-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }"
+    },
+    {
+      "name": "Todo Reference Chip",
+      "kind": "chip",
+      "refersTo": "mention-chip",
+      "description": "待办引用 chip：violet 色相 color-mix 派生底色，输入框/气泡/正文共用。",
+      "html": "<span class=\"ds-chip-todo\"><span class=\"chip-name\">TODO-142 修复登录</span></span>",
+      "css": ".ds-chip-todo { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; background: color-mix(in srgb, var(--todo-hue-violet, #7c3aed) 12%, transparent); border: 1px solid color-mix(in srgb, var(--todo-hue-violet, #7c3aed) 32%, transparent); border-radius: 4px; color: var(--todo-hue-violet, #7c3aed); font-size: 12px; line-height: 1.4; vertical-align: baseline; white-space: nowrap; } .ds-chip-todo .chip-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "status-badge",
+      "description": "状态徽章：11px 大写字 + 全圆角胶囊，配对色底色。",
+      "html": "<span class=\"ds-badge\">RUNNING</span>",
+      "css": ".ds-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; border-radius: 9999px; background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); font-family: inherit; }"
+    },
+    {
+      "name": "Inline Code",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "行内 code：玻璃感微底 + hairline 边 + 4px 圆角，mono 字体。",
+      "html": "<p style=\"font-size: 14px; color: var(--text-primary); font-family: inherit;\">运行 <code class=\"ds-code-inline\">npm run test</code> 验证。</p>",
+      "css": ".ds-code-inline { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 0.9em; background: var(--surface-glass); padding: 0.15em 0.4em; border-radius: 4px; border: 1px solid var(--border-subtle); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Instrument",
+    "overview": "SpaceCode 的视觉系统是一台安静的仪器：刻度精确，读数清晰，从不抢戏。它的全部存在感来自「工具消失在任务里」的可靠感。系统的骨架是 App Shell：一块与侧边栏同色的画布，中央聊天区是一张浮起的圆角面板，三栏布局由可拖拽分隔条控制。深度靠这块浮起面板与 hairline 边框表达，不靠层层阴影。所有控件必须同时适配四套主题：light（雾灰石板 + teal）、anthropic（奶油 + coral）、anthropic-dark（暖炭 + coral）、dark（纯黑 + blue）。这套系统明确拒绝：紫色渐变、玻璃拟态、发光卡片等 AI 味装饰；过度圆角的玩具感 UI、无关动效；信息层级混乱的表单堆砌。",
+    "keyCharacteristics": [
+      "单一无衬线家族（Inter + Noto Sans SC），代码用 JetBrains Mono，长文阅读用 Source Serif 4",
+      "11–20px 的十一档字号阶梯，全局乘以 --font-scale（用户可调字号）",
+      "hairline 边框体系（4%–15% 透明度四档），卡片静止是平面，hover 才浮起",
+      "150–250ms 的 ease-out 过渡，动效只表达状态变化",
+      "四主题齐备是硬约束：任何新颜色令牌必须四套主题各发射一份"
+    ],
+    "rules": [
+      { "name": "The Four-Theme Rule", "body": "任何新颜色令牌必须在 light / anthropic / anthropic-dark / dark 四套主题里各发射一份。只在部分主题里存在的颜色视为 bug。暗底上的色相必须提亮到 4.5:1 对比度。", "section": "colors" },
+      { "name": "The Rare Copper Line Rule", "body": "主色是仪器上的铜绿刻线，不是油漆。任何单屏表面主色占比 ≤10%；主色只用于主操作、当前选中、焦点环与状态指示，永远不用于装饰。", "section": "colors" },
+      { "name": "The Semantic-Name-Only Rule", "body": "组件样式只允许引用 --bg-* / --text-* / --accent-* / --border-* 语义令牌名。在组件层写主题字面 hex 值视为破坏四主题适配。", "section": "colors" },
+      { "name": "The Bare-Pixel Ban", "body": "聊天区组件禁止写裸 px 字号。一律引用 --text-* 阶梯令牌，让 --font-scale（设置页字号缩放）全局生效。", "section": "typography" },
+      { "name": "The Scale-First Rule", "body": "新增文字层级先在 11–20px 十一档里找现成档位，找不到才扩展阶梯本身。", "section": "typography" },
+      { "name": "The Flat-At-Rest Rule", "body": "静止是平面。阴影是对状态的响应（hover、浮层、模态），不是对层级的装饰。划界用 --border-subtle。", "section": "elevation" },
+      { "name": "The Hairline Rule", "body": "边框透明度四档（0.05–0.15），永远低透明度、永远跟随主题墨色。禁止用主色描静止边框。", "section": "elevation" },
+      { "name": "The Cheap-Drag Rule", "body": "面板拖拽期间 body.panel-resizing 全局禁用 backdrop-filter、transition、animation。新写复合层特效必须考虑这条逃生通道不被堵死。", "section": "elevation" }
+    ],
+    "dos": [
+      "Do 新颜色令牌在四套主题里各发射一份，发射点只有 src/styles/_tokens.scss",
+      "Do 组件样式只引用语义令牌名（--bg-* / --accent-*），字号只引用 --text-* 阶梯",
+      "Do 每个可交互组件保留全局 2px 主色 focus-visible 焦点环",
+      "Do 新的 overflow: auto/scroll 容器紧跟 @include scrollbar-* 共享 mixin",
+      "Do 新增 <select> 复用 global.scss 的 color-scheme + option 主题色规则",
+      "Do 所有新文案同时补 zh-CN 与 en-US 两个 locale",
+      "Do 动效时长压在 150–250ms，只表达状态变化"
+    ],
+    "donts": [
+      "Don't 紫色渐变、玻璃拟态、发光卡片等 AI 味装饰（PRODUCT.md 反面清单原文）",
+      "Don't 过度圆角的玩具感 UI、无关动效（PRODUCT.md 反面清单原文）",
+      "Don't 信息层级混乱的表单堆砌（PRODUCT.md 反面清单原文）",
+      "Don't 在组件层写主题字面 hex 值或裸 px 字号，绕开令牌体系",
+      "Don't 给静止元素加静态阴影；边界一律 hairline 边框表达",
+      "Don't 手写 ::-webkit-scrollbar，一律复用共享 mixin",
+      "Don't 嵌套卡片；卡片是场景的容器，不是内容的容器",
+      "Don't 主色大面积铺底；主色是刻线不是油漆",
+      "Don't 给动效加 bounce/elastic 曲线；用户在任务里，不在表演里"
+    ]
+  }
+}
