@@ -118,19 +118,7 @@ function badgeLabel(badgeType: string | null): string {
   max-height: 280px;
   overflow-y: auto;
   padding: 4px;
-
-  &::-webkit-scrollbar {
-    width: 6px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--border-default);
-    border-radius: 3px;
-  }
+  @include scrollbar;
 }
 
 .preset-item {

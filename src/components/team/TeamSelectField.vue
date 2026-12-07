@@ -171,21 +171,7 @@ function pick(value: string): void {
   padding: 4px;
   max-height: 320px;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong, var(--border-subtle)) transparent;
-
-  &::-webkit-scrollbar {
-    width: 5px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--border-strong, var(--border-subtle));
-    border-radius: 3px;
-  }
+  @include scrollbar-thin;
 }
 
 .select-empty {

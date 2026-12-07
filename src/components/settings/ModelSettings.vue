@@ -836,8 +836,7 @@ async function startOAuthLogin(_isClaudeAi: boolean) {
   align-items: center;
   gap: 2px;
   overflow-x: auto;
-  scrollbar-width: none;
-  &::-webkit-scrollbar { display: none; }
+  @include scrollbar-hidden;
 }
 
 .provider-tab {

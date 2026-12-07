@@ -281,10 +281,7 @@ function openInTerminalPage() {
   color: #c9d1d9;
   max-height: 400px;
   overflow-y: auto;
-
-  &::-webkit-scrollbar { width: 6px; }
-  &::-webkit-scrollbar-track { background: transparent; }
-  &::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+  @include scrollbar;
 }
 
 .term-command {

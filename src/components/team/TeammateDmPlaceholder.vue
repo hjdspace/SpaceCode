@@ -76,6 +76,7 @@ onMounted(() => {
   justify-content: center;
   overflow-y: auto;
   padding: 24px;
+  @include scrollbar-thin;
 }
 
 .placeholder-card {

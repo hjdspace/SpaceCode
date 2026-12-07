@@ -90,6 +90,14 @@ select {
   color-scheme: dark;
 }
 
+/*
+ * 多行输入框（textarea）的 CSS 里通常没有显式 overflow，Chromium 默认滚动条会直接露出来。
+ * 全局按 scrollbar-thin 兜底，所有现存与未来新增的 textarea 保持一致，组件层不必再单独声明。
+ */
+textarea {
+  @include scrollbar-thin;
+}
+
 a {
   color: var(--accent-primary);
   text-decoration: none;

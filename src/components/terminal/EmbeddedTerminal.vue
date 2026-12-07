@@ -247,19 +247,7 @@ defineExpose({ focus, runCommand, clear, write })
   }
 
   :deep(.xterm-viewport) {
-    &::-webkit-scrollbar {
-      width: 6px;
-    }
-    &::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    &::-webkit-scrollbar-thumb {
-      background: var(--border-default);
-      border-radius: 3px;
-      &:hover {
-        background: var(--text-muted);
-      }
-    }
+    @include scrollbar;
   }
 }
 

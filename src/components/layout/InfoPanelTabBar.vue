@@ -138,10 +138,7 @@ async function handleClosePanel() {
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0 4px;
-
-  &::-webkit-scrollbar {
-    height: 0;
-  }
+  @include scrollbar-hidden;
 }
 
 .info-tab {

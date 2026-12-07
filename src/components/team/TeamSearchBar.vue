@@ -239,6 +239,7 @@ function onSelect(kind: TeamSearchKind, id: string): void {
   box-shadow: var(--shadow-md);
   z-index: 100;
   padding: 4px;
+  @include scrollbar-overlay;
 }
 
 .team-search-empty {

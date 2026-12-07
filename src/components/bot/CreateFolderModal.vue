@@ -169,6 +169,7 @@ async function create() {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  @include scrollbar-overlay;
 }
 
 .field {

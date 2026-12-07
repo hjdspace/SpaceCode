@@ -90,11 +90,7 @@ const { t } = useI18n()
   align-items: center;
   gap: 4px;
   overflow-x: auto;
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
+  @include scrollbar-hidden;
 }
 
 .side-task-tab {

@@ -387,10 +387,8 @@ async function onAddNew() {
   gap: 8px;
   padding: 4px 0;
   overflow-x: auto;
-  scrollbar-width: thin;
+  @include scrollbar-thin;
 }
-.profile-bar::-webkit-scrollbar { height: 4px; }
-.profile-bar::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 2px; }
 
 .profile-chip {
   display: inline-flex;

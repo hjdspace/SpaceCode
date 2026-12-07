@@ -381,17 +381,7 @@ function getRoleLabel(role: string): string {
   flex-direction: column;
   gap: 6px;
   border-bottom: 1px solid var(--surface-border, rgba(0, 0, 0, 0.06));
-
-  &::-webkit-scrollbar {
-    width: 4px;
-  }
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  &::-webkit-scrollbar-thumb {
-    background: var(--surface-border, rgba(0, 0, 0, 0.1));
-    border-radius: 2px;
-  }
+  @include scrollbar-thin;
 }
 
 .preview-message {

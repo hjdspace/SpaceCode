@@ -67,6 +67,16 @@ Chromium 的原生下拉弹层**不继承**祖先的 `color-scheme`（Windows �
 - 新增暗色主题时，必须同步补 `[data-theme='<name>'] select { color-scheme: dark; }`。
 - 验证方式：在暗色主题下真正展开下拉弹层（不是只看收起态），确认选项背景与文字都跟随主题；仅截图收起态不算验证。
 
+### 滚动条必须复用共享 mixin，禁止手写
+
+新写的 `overflow: auto/scroll` 面板若手写 `::-webkit-scrollbar` 规则（或干脆不写，落到 Chromium 默认滚动条），会和全应用风格脱节。这不是单次失误，是反复出现的坑。
+
+- 共享实现在 `src/styles/_mixins.scss`：`scrollbar`（6px 常规）、`scrollbar-thin`（4px 窄）、`scrollbar-overlay`（编辑器风格悬浮胶囊，大多数内容区用这个）、`scrollbar-hidden`（只滚不画，用于 tab 条/chip 行）。
+- Mixins 已通过 `vite.config.mts` 的 `additionalData` 全局注入，任何 scoped SCSS 直接 `@include scrollbar-overlay;` 即可，无需 import。
+- **规则**：任何 `overflow: auto` / `overflow: scroll` 的容器，必须紧跟一个 `@include scrollbar-*`（tab 条等确实不画的场景用 `scrollbar-hidden`，也不允许手写 `scrollbar-width: none` + `::-webkit-scrollbar { display: none }`）。
+- **例外**：多行 `textarea` 已在 `src/styles/global.scss` 全局按 `scrollbar-thin` 兜底，组件层不必（也不应）再单独声明。
+- 验证方式：grep 该组件确认没有手写的 `::-webkit-scrollbar` 块；新加的滚动区在暗色主题下实际滚动一次确认滑块跟随主题。
+
 ## Guardrails
 
 - `engine/` 为独立子项目, 视为只读

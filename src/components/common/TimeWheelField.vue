@@ -295,14 +295,10 @@ function onKeydown(kind: WheelKind, e: KeyboardEvent) {
   overscroll-behavior: contain;
   // mandatory 会把每次滚轮手势锁死成一格，滚动看起来是断的；proximity 保留吸附又不拦手势
   scroll-snap-type: y proximity;
-  scrollbar-width: none;
+  @include scrollbar-hidden;
   outline: none;
   // 上下各留 (可视高 - 行高)/2，让首尾项也能滚到正中
   padding: var(--wheel-col-pad) 0;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
 
   &:focus-visible {
     border-radius: var(--radius-sm);

@@ -473,6 +473,7 @@ onMounted(() => {
   gap: 4px;
   max-height: 240px;
   overflow-y: auto;
+  @include scrollbar-overlay;
 }
 
 .run-history-item {

@@ -535,6 +535,7 @@ function getLanguageTag(path: string): string {
   color: var(--text-secondary);
   border: 1px solid var(--surface-border);
   line-height: var(--leading-relaxed);
+  @include scrollbar-overlay;
 }
 
 .diff-output {

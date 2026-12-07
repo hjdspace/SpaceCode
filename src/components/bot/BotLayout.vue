@@ -313,11 +313,7 @@ function startSidebarResize(e: MouseEvent) {
   padding: 8px 12px;
   overflow-x: auto;
   background: transparent;
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
+  @include scrollbar-hidden;
 }
 
 .bot-tab {

@@ -401,6 +401,7 @@ function setAvatarFace(value: string): void {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  @include scrollbar-overlay;
   padding: 24px 15px 28px;
 }
 

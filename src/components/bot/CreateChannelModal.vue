@@ -300,6 +300,7 @@ async function create() {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  @include scrollbar-overlay;
 }
 
 .field {
@@ -446,6 +447,7 @@ async function create() {
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-md);
   padding: 4px;
+  @include scrollbar-overlay;
 }
 
 .member-empty {

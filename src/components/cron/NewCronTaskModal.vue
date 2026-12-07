@@ -895,23 +895,7 @@ function restorePrompt(prompt: string) {
   padding: 20px 24px;
   overflow-y: auto;
   flex: 1;
-
-  &::-webkit-scrollbar {
-    width: 6px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
-    border-radius: 3px;
-  }
-
-  &::-webkit-scrollbar-thumb:hover {
-    background: var(--text-disabled);
-  }
+  @include scrollbar;
 }
 
 .modal-footer {

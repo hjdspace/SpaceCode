@@ -207,10 +207,7 @@ onUnmounted(() => {
   flex: 1;
   overflow-x: auto;
   overflow-y: hidden;
-
-  &::-webkit-scrollbar {
-    height: 0;
-  }
+  @include scrollbar-hidden;
 }
 
 .terminal-tab {

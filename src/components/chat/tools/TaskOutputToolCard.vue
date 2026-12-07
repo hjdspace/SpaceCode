@@ -668,10 +668,7 @@ function toggleExpand() {
   color: #c9d1d9;
   max-height: 400px;
   overflow-y: auto;
-
-  &::-webkit-scrollbar { width: 6px; }
-  &::-webkit-scrollbar-track { background: transparent; }
-  &::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+  @include scrollbar;
 }
 
 .term-output {
@@ -730,10 +727,7 @@ function toggleExpand() {
   overflow-x: auto;
   max-height: 320px;
   overflow-y: auto;
-
-  &::-webkit-scrollbar { width: 6px; }
-  &::-webkit-scrollbar-track { background: transparent; }
-  &::-webkit-scrollbar-thumb { background: var(--surface-border-strong); border-radius: 3px; }
+  @include scrollbar;
 }
 
 .agent-result-content {
@@ -742,10 +736,7 @@ function toggleExpand() {
   color: var(--text-secondary);
   max-height: 360px;
   overflow-y: auto;
-
-  &::-webkit-scrollbar { width: 6px; }
-  &::-webkit-scrollbar-track { background: transparent; }
-  &::-webkit-scrollbar-thumb { background: var(--surface-border-strong); border-radius: 3px; }
+  @include scrollbar;
 }
 
 .output-empty {
@@ -768,10 +759,7 @@ function toggleExpand() {
   overflow-y: auto;
   background: transparent;
   color: var(--text-secondary);
-
-  &::-webkit-scrollbar { width: 6px; }
-  &::-webkit-scrollbar-track { background: transparent; }
-  &::-webkit-scrollbar-thumb { background: var(--surface-border-strong); border-radius: 3px; }
+  @include scrollbar;
 
   code {
     display: block;

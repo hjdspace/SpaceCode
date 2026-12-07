@@ -787,11 +787,7 @@ onUnmounted(() => {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-
-.pet-session-list::-webkit-scrollbar {
-  display: none;
+  @include scrollbar-hidden;
 }
 
 .pet-session-list > [role='listitem'] + [role='listitem'] {

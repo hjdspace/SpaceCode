@@ -240,6 +240,7 @@ const sessionId = computed(() => props.task.takeover?.sessionId ?? '')
     margin: 6px 0 0;
     overflow: auto;
     white-space: pre-wrap;
+    @include scrollbar-overlay;
     word-break: break-word;
     font-family: var(--font-mono, ui-monospace, monospace);
     font-size: 11px;

@@ -1999,6 +1999,7 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   border-radius: var(--radius-lg);
   background: var(--bg-primary);
   box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.16);
+  @include scrollbar-overlay;
 }
 
 .teammate-mention-option {

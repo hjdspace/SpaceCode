@@ -600,11 +600,7 @@ async function handleRevert() {
     /* 逐行横向滚动: 行高只有 22px, 任何滚动条都会吃掉文本, 所以只滚不画.
        overflow-y 一并关掉, 否则横向滚动条占的高度会变成纵向溢出. */
     overflow: auto hidden;
-    scrollbar-width: none;
-
-    &::-webkit-scrollbar {
-      display: none;
-    }
+    @include scrollbar-hidden;
 
     white-space: pre;
     color: var(--text-secondary);

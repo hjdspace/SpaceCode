@@ -314,13 +314,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   min-height: 0;
   overflow-y: auto;
   padding: 18px 26px 8px;
-
-  &::-webkit-scrollbar { width: 10px; }
-  &::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
-    border-radius: var(--radius-full);
-    border: 3px solid var(--bg-elevated);
-  }
+  @include scrollbar-overlay;
 }
 
 .ob-foot {

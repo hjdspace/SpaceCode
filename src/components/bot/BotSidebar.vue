@@ -1324,6 +1324,7 @@ function closeTeammateTabs(teammateId: string): void {
   flex-direction: column;
   gap: 10px;
   padding: 0 10px 12px;
+  @include scrollbar-overlay;
 }
 
 // ── 分组块：圆角 Group 卡片（参考 openbot ui-item-group：圆角容器 + 边框 + 提升背景）──
