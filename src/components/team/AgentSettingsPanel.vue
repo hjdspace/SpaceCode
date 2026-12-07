@@ -164,78 +164,107 @@
             />
           </div>
         </div>
-        <div class="settings-row stack">
-          <div class="row-head">
-            <Folder :size="15" class="row-icon" aria-hidden="true" />
-            <span class="row-label">{{ t('team.directoryBindings') }}</span>
-          </div>
-          <div v-for="dir in form.directoryBindings" :key="dir" class="list-row">
-            <span class="list-text" :title="dir" dir="auto">{{ dir }}</span>
-            <button
-              type="button"
-              class="list-remove"
-              :aria-label="t('team.removeDirectory')"
-              @click="removeDirectory(dir)"
-            >
-              <X :size="13" />
-            </button>
-          </div>
-          <p v-if="form.directoryBindings.length === 0" class="list-empty">
-            {{ t('team.directoryNone') }}
-          </p>
-          <button type="button" class="list-add" @click="addDirectory">
-            <FolderPlus :size="13" aria-hidden="true" />
-            <span>{{ t('team.addDirectory') }}</span>
-          </button>
-        </div>
-        <div class="settings-row stack">
-          <div class="row-head">
-            <Puzzle :size="15" class="row-icon" aria-hidden="true" />
-            <span class="row-label">{{ t('team.skills') }}</span>
-          </div>
-          <TeamChipList
-            :model-value="form.skills"
-            :empty-text="t('team.skillsNone')"
-            test-id="agent-skills"
-            @update:model-value="setSkills"
-          />
-          <button
-            type="button"
-            class="list-add"
-            data-testid="agent-skills-add"
-            @click="openSkillsPicker"
-          >
-            <Puzzle :size="13" aria-hidden="true" />
-            <span>{{ t('team.skillsAdd') }}</span>
-          </button>
-        </div>
-        <div class="settings-row stack">
-          <div class="row-head">
-            <Server :size="15" class="row-icon" aria-hidden="true" />
-            <span class="row-label">{{ t('team.mcpServers') }}</span>
-          </div>
-          <TeamChipList
-            :model-value="form.mcpServers"
-            :empty-text="t('team.mcpNone')"
-            test-id="agent-mcp"
-            @update:model-value="setMcpServers"
-          />
-          <button
-            type="button"
-            class="list-add"
-            data-testid="agent-mcp-add"
-            @click="openMcpPicker"
-          >
-            <Server :size="13" aria-hidden="true" />
-            <span>{{ t('team.mcpAdd') }}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          class="settings-row row-button"
+          data-testid="agent-directories"
+          @click="directoryDialogOpen = true"
+        >
+          <Folder :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.directoryBindings') }}</span>
+          <span class="row-value" :title="directoryTitle">{{ directorySummary }}</span>
+          <ChevronRight :size="14" class="row-chevron" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="settings-row row-button"
+          data-testid="agent-skills"
+          @click="openSkillsPicker"
+        >
+          <Puzzle :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.skills') }}</span>
+          <span class="row-value">{{ t('team.assignedCount', { count: form.skills.length }) }}</span>
+          <ChevronRight :size="14" class="row-chevron" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="settings-row row-button"
+          data-testid="agent-mcp"
+          @click="openMcpPicker"
+        >
+          <Server :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.mcpServers') }}</span>
+          <span class="row-value">{{ t('team.assignedCount', { count: form.mcpServers.length }) }}</span>
+          <ChevronRight :size="14" class="row-chevron" aria-hidden="true" />
+        </button>
       </div>
 
       <p v-if="errorText" class="settings-error" role="alert">{{ errorText }}</p>
       <p v-else-if="saveState === 'saving'" class="settings-status">{{ t('team.saving') }}</p>
       <p v-else-if="saveState === 'saved'" class="settings-status">{{ t('team.saved') }}</p>
     </div>
+
+    <Teleport to="body">
+      <Transition name="team-picker">
+        <div
+          v-if="directoryDialogOpen"
+          class="dialog-overlay"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="t('team.directoryBindings')"
+          data-testid="agent-directories-dialog"
+          tabindex="-1"
+          @click.self="directoryDialogOpen = false"
+          @keydown.esc="directoryDialogOpen = false"
+        >
+          <div class="dialog-card">
+            <header class="dialog-header">
+              <h3 class="dialog-title">{{ t('team.directoryBindings') }}</h3>
+              <button
+                type="button"
+                class="dialog-close"
+                :aria-label="t('common.close')"
+                @click="directoryDialogOpen = false"
+              >
+                <X :size="16" aria-hidden="true" />
+              </button>
+            </header>
+            <div class="dialog-body">
+              <div v-for="dir in form.directoryBindings" :key="dir" class="list-row">
+                <span class="list-text" :title="dir" dir="auto">{{ dir }}</span>
+                <button
+                  type="button"
+                  class="list-remove"
+                  :aria-label="t('team.removeDirectory')"
+                  @click="removeDirectory(dir)"
+                >
+                  <X :size="13" />
+                </button>
+              </div>
+              <p v-if="form.directoryBindings.length === 0" class="dialog-empty">
+                {{ t('team.directoryNone') }}
+              </p>
+              <button type="button" class="list-add" @click="addDirectory">
+                <FolderPlus :size="13" aria-hidden="true" />
+                <span>{{ t('team.addDirectory') }}</span>
+              </button>
+            </div>
+            <footer class="dialog-footer">
+              <span class="footer-count">
+                {{ t('team.directoryCount', { count: form.directoryBindings.length }) }}
+              </span>
+              <button
+                type="button"
+                class="dialog-done"
+                @click="directoryDialogOpen = false"
+              >
+                {{ t('team.pickerDone') }}
+              </button>
+            </footer>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
 
     <TeamListPickerDialog
       :visible="skillsPickerOpen"
@@ -244,6 +273,7 @@
       :model-value="form.skills"
       :search-placeholder="t('team.pickerSearchPlaceholder')"
       :empty-text="skillsLoading ? t('team.pickerLoading') : t('team.pickerEmpty')"
+      :assigned-empty-text="t('team.skillsAssignedEmpty')"
       test-id="agent-skills-picker"
       @update:model-value="onSkillsPicked"
       @cancel="skillsPickerOpen = false"
@@ -255,6 +285,7 @@
       :model-value="form.mcpServers"
       :search-placeholder="t('team.pickerSearchPlaceholder')"
       :empty-text="mcpLoading ? t('team.pickerLoading') : t('team.pickerEmpty')"
+      :assigned-empty-text="t('team.mcpAssignedEmpty')"
       test-id="agent-mcp-picker"
       @update:model-value="onMcpServersPicked"
       @cancel="mcpPickerOpen = false"
@@ -267,6 +298,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Building2,
+  ChevronRight,
   Cpu,
   Folder,
   FolderPlus,
@@ -300,7 +332,6 @@ import {
   type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
-import TeamChipList from './TeamChipList.vue'
 import TeamListPickerDialog, { type TeamPickerGroup, type TeamPickerItem } from './TeamListPickerDialog.vue'
 import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
 
@@ -336,6 +367,7 @@ const avatar = reactive<{
 }>({ hue: null, color: null, shape: null, face: null })
 
 const avatarOpen = ref(false)
+const directoryDialogOpen = ref(false)
 const saveState = ref<'idle' | 'saving' | 'saved'>('idle')
 const errorText = ref('')
 let savedTimer: ReturnType<typeof setTimeout> | null = null
@@ -357,6 +389,15 @@ function syncFrom(teammateValue: TeammateSummary): void {
   avatar.shape = teammateValue.avatarShape
   avatar.face = teammateValue.avatarFace
 }
+
+/** 目录行的单行摘要：0 项给空态文案，1 项直接给路径，多项给数量。 */
+const directoryTitle = computed(() => form.directoryBindings.join('\n'))
+const directorySummary = computed(() => {
+  const count = form.directoryBindings.length
+  if (count === 0) return t('team.directoryNone')
+  if (count === 1) return form.directoryBindings[0]
+  return t('team.directoryCount', { count })
+})
 
 watch(
   teammate,
@@ -560,6 +601,9 @@ const mcpGroups = ref<TeamPickerGroup[]>([])
 /** 技能来源的分组顺序（与设置面板的展示口径一致：内置 → 项目 → 全局 → 其余）。 */
 const SKILL_SOURCE_ORDER = ['builtin', 'project', 'global', 'installed', 'plugin'] as const
 
+/** 选择器「本地」页签的口径：装在项目/全局目录或已安装的本机技能。 */
+const LOCAL_SKILL_SOURCES = new Set(['project', 'global', 'installed'])
+
 interface PickerSkill {
   name: string
   description?: string
@@ -593,6 +637,7 @@ async function openSkillsPicker(): Promise<void> {
         value: skill.name,
         label: skill.name,
         description: skill.description,
+        local: LOCAL_SKILL_SOURCES.has(skill.source ?? ''),
       })
     }
     skillGroups.value = SKILL_SOURCE_ORDER
@@ -619,6 +664,7 @@ async function openMcpPicker(): Promise<void> {
         value: server.name,
         label: server.name,
         description: server.command || server.url || '',
+        local: !isBuiltinServer(server),
         // 未启用的仍可勾选：启用开关留在 MCP 设置页，助手设置只管用不用它
         hint: server.enabled === false ? t('team.mcpDisabled') : undefined,
       }
@@ -892,19 +938,36 @@ function setAvatarFace(value: string): void {
   & + & {
     border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
   }
+}
 
-  &.stack {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 7px;
-    padding-block: 10px;
+/* 单行可点击设置项：与截图一致的「图标 + 标签 + 右值 + 箭头」形态 */
+.row-button {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+
+  &:hover {
+    background: var(--surface-glass-hover);
   }
 }
 
-.row-head {
-  display: flex;
-  align-items: center;
-  gap: 9px;
+.row-value {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.row-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .row-icon {
@@ -964,8 +1027,9 @@ function setAvatarFace(value: string): void {
   }
 }
 
-.list-empty {
+.dialog-empty {
   margin: 0;
+  padding: 18px 0;
   font-size: var(--text-sm-plus);
   color: var(--text-muted);
 }
@@ -988,6 +1052,120 @@ function setAvatarFace(value: string): void {
     border-color: var(--accent-primary);
     color: var(--text-primary);
   }
+}
+
+/* 工作目录管理弹窗：布局与选择器弹窗保持一致 */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+}
+
+.dialog-card {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(560px, 80vh);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 18px 20px 12px;
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+}
+
+.dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  @include scrollbar-overlay;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 20px 16px;
+}
+
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--surface-border);
+}
+
+.dialog-footer .footer-count {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.dialog-done {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent-primary);
+  color: var(--text-accent-contrast, #fff);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease;
+
+  &:hover {
+    background: color-mix(in srgb, var(--accent-primary) 85%, #fff);
+  }
+}
+
+.team-picker-enter-active,
+.team-picker-leave-active {
+  transition: opacity 140ms ease;
+}
+
+.team-picker-enter-from,
+.team-picker-leave-to {
+  opacity: 0;
 }
 
 .settings-error {

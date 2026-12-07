@@ -21,53 +21,80 @@
               :aria-label="t('common.close')"
               @click="emit('cancel')"
             >
-              <X :size="14" aria-hidden="true" />
+              <X :size="16" aria-hidden="true" />
             </button>
           </header>
 
-          <div class="team-picker-search">
-            <Search :size="13" class="search-icon" aria-hidden="true" />
-            <input
-              v-model="query"
-              class="search-input"
-              type="text"
-              :placeholder="searchPlaceholder"
-              :data-testid="`${testId}-search`"
-            />
+          <div class="team-picker-toolbar">
+            <div class="picker-tabs" role="tablist">
+              <button
+                v-for="option in tabOptions"
+                :key="option.id"
+                type="button"
+                role="tab"
+                class="picker-tab"
+                :class="{ active: activeTab === option.id }"
+                :aria-selected="activeTab === option.id"
+                :data-testid="`${testId}-tab-${option.id}`"
+                @click="activeTab = option.id"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <div class="team-picker-search">
+              <Search :size="13" class="search-icon" aria-hidden="true" />
+              <input
+                v-model="query"
+                class="search-input"
+                type="text"
+                :placeholder="searchPlaceholder"
+                :data-testid="`${testId}-search`"
+              />
+            </div>
           </div>
 
           <div class="team-picker-body">
-            <section
-              v-for="group in visibleGroups"
-              :key="group.label"
-              class="team-picker-group"
-            >
-              <div class="group-label">{{ group.label }}</div>
-              <label
-                v-for="item in group.items"
-                :key="item.value"
-                class="picker-item"
-                :data-testid="`${testId}-item-${item.value}`"
+            <template v-if="visibleGroups.length > 0">
+              <section
+                v-for="group in visibleGroups"
+                :key="group.label"
+                class="team-picker-group"
               >
-                <input
-                  type="checkbox"
-                  class="item-check"
-                  :checked="selected.has(item.value)"
-                  :data-testid="`${testId}-check-${item.value}`"
-                  @change="toggle(item.value)"
-                />
-                <span class="item-main">
-                  <span class="item-label" dir="auto">{{ item.label }}</span>
-                  <span v-if="item.description" class="item-desc" dir="auto">
-                    {{ item.description }}
+                <div class="group-label">{{ group.label }}</div>
+                <label
+                  v-for="item in group.items"
+                  :key="item.value"
+                  class="picker-item"
+                  :data-testid="`${testId}-item-${item.value}`"
+                >
+                  <input
+                    type="checkbox"
+                    class="item-check"
+                    :checked="selected.has(item.value)"
+                    :data-testid="`${testId}-check-${item.value}`"
+                    @change="toggle(item.value)"
+                  />
+                  <span class="item-main">
+                    <span class="item-label" dir="auto">{{ item.label }}</span>
+                    <span v-if="item.description" class="item-desc" dir="auto">
+                      {{ item.description }}
+                    </span>
                   </span>
-                </span>
-                <span v-if="item.hint" class="item-hint">{{ item.hint }}</span>
-              </label>
-            </section>
-            <p v-if="visibleGroups.length === 0" class="picker-empty">
-              {{ emptyText }}
-            </p>
+                  <span v-if="item.hint" class="item-hint">{{ item.hint }}</span>
+                </label>
+              </section>
+            </template>
+            <div v-else class="picker-empty">
+              <p class="picker-empty-text">{{ emptyMessage }}</p>
+              <button
+                v-if="activeTab === 'enabled'"
+                type="button"
+                class="picker-empty-action"
+                @click="activeTab = 'all'"
+              >
+                {{ t('team.pickerBrowseAll') }}
+              </button>
+            </div>
           </div>
 
           <footer class="team-picker-footer">
@@ -101,12 +128,16 @@ export interface TeamPickerItem {
   description?: string
   /** 行尾状态标（如 MCP「未启用」） */
   hint?: string
+  /** 是否属于本机/项目内资源，决定「本地」页签的可见性 */
+  local?: boolean
 }
 
 export interface TeamPickerGroup {
   label: string
   items: TeamPickerItem[]
 }
+
+export type TeamPickerTab = 'all' | 'local' | 'enabled'
 </script>
 
 <script setup lang="ts">
@@ -122,9 +153,11 @@ const props = withDefaults(
     modelValue: string[]
     searchPlaceholder?: string
     emptyText?: string
+    /** 「已启用」页签的空态文案（未分配任何项时给出与业务相关的提示） */
+    assignedEmptyText?: string
     testId?: string
   }>(),
-  { searchPlaceholder: '', emptyText: '', testId: 'team-picker' },
+  { searchPlaceholder: '', emptyText: '', assignedEmptyText: '', testId: 'team-picker' },
 )
 
 const emit = defineEmits<{
@@ -135,24 +168,58 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const query = ref('')
+const activeTab = ref<TeamPickerTab>('all')
 const selected = ref<Set<string>>(new Set())
+
+const tabOptions = computed<Array<{ id: TeamPickerTab; label: string }>>(() => [
+  { id: 'all', label: t('team.pickerTabAll') },
+  { id: 'local', label: t('team.pickerTabLocal') },
+  { id: 'enabled', label: t('team.pickerTabEnabled') },
+])
+
+const emptyMessage = computed(() =>
+  activeTab.value === 'enabled' && props.assignedEmptyText
+    ? props.assignedEmptyText
+    : props.emptyText,
+)
 
 watch(
   () => props.visible,
   (visible) => {
     if (!visible) return
     query.value = ''
+    activeTab.value = 'all'
     selected.value = new Set(props.modelValue)
   },
   // 弹窗可能以 visible=true 直接挂载（如测试），immediate 保证选中态初始化
   { immediate: true },
 )
 
+/** 页签过滤：全部 / 本地（本机或项目内资源）/ 已启用（当前勾选项）。 */
+function tabFilteredGroups(): TeamPickerGroup[] {
+  if (activeTab.value === 'all') return props.groups
+  if (activeTab.value === 'local') {
+    return props.groups
+      .map((group) => ({
+        label: group.label,
+        items: group.items.filter((item) => item.local),
+      }))
+      .filter((group) => group.items.length > 0)
+  }
+  return props.groups
+    .map((group) => ({
+      label: group.label,
+      items: group.items.filter((item) => selected.value.has(item.value)),
+    }))
+    .filter((group) => group.items.length > 0)
+}
+
 /** 搜索过滤：按 label / value / description 不区分大小写匹配。 */
 const visibleGroups = computed<TeamPickerGroup[]>(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return props.groups
-  return props.groups
+  const groups = tabFilteredGroups()
+  if (!q) return groups
+  return groups
     .map((group) => ({
       label: group.label,
       items: group.items.filter(
@@ -204,10 +271,11 @@ function confirm(): void {
 .team-picker-card {
   display: flex;
   flex-direction: column;
-  width: min(480px, 100%);
-  max-height: min(560px, 80vh);
+  width: min(760px, 100%);
+  height: min(620px, 86vh);
+  max-height: min(620px, 86vh);
   border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
-  border-radius: 20px;
+  border-radius: 16px;
   background: var(--bg-elevated);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
   overflow: hidden;
@@ -218,12 +286,12 @@ function confirm(): void {
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
-  padding: 16px 20px 10px;
+  padding: 20px 24px 14px;
 }
 
 .team-picker-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -232,8 +300,8 @@ function confirm(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -246,12 +314,54 @@ function confirm(): void {
   }
 }
 
+.team-picker-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 0 24px 14px;
+}
+
+.picker-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-glass);
+}
+
+.picker-tab {
+  border: 0;
+  border-radius: 8px;
+  padding: 5px 14px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+
+  &:hover:not(.active) {
+    color: var(--text-secondary);
+  }
+
+  &.active {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+}
+
 .team-picker-search {
   display: flex;
   align-items: center;
   gap: 7px;
   flex-shrink: 0;
-  margin: 0 20px 10px;
+  margin-left: auto;
+  width: 200px;
+  max-width: 45%;
   padding: 6px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -282,9 +392,11 @@ function confirm(): void {
 .team-picker-body {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   @include scrollbar-overlay;
-  padding: 0 12px 12px 20px;
+  padding: 0 16px 16px 24px;
 }
 
 .team-picker-group {
@@ -359,10 +471,39 @@ function confirm(): void {
 }
 
 .picker-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px 12px;
+  text-align: center;
+}
+
+.picker-empty-text {
   margin: 0;
-  padding: 24px 8px;
   font-size: var(--text-sm-plus);
   color: var(--text-muted);
+}
+
+.picker-empty-action {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+
+  &:hover {
+    border-color: var(--accent-primary);
+  }
 }
 
 .team-picker-footer {
@@ -371,7 +512,7 @@ function confirm(): void {
   justify-content: space-between;
   flex-shrink: 0;
   gap: 10px;
-  padding: 12px 20px;
+  padding: 14px 24px;
   border-top: 1px solid var(--surface-border);
 }
 

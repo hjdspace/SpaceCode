@@ -26,7 +26,7 @@ const groups: TeamPickerGroup[] = [
   },
   {
     label: '全局技能',
-    items: [{ value: 'officecli', label: 'officecli', description: 'office tools' }],
+    items: [{ value: 'officecli', label: 'officecli', description: 'office tools', local: true }],
   },
 ]
 
@@ -85,6 +85,28 @@ describe('TeamListPickerDialog', () => {
     mountDialog()
     await dom('picker-search').setValue('no-such-skill')
     expect(document.body.textContent).toContain('team.pickerEmpty')
+  })
+
+  it('filters by the local and enabled tabs', async () => {
+    mountDialog(['officecli'])
+
+    await dom('picker-tab-local').trigger('click')
+    expect(document.querySelector('[data-testid="picker-item-officecli"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="picker-item-web-search"]')).toBeNull()
+
+    await dom('picker-tab-enabled').trigger('click')
+    expect(document.querySelector('[data-testid="picker-item-officecli"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="picker-item-dataviz"]')).toBeNull()
+  })
+
+  it('shows the assigned empty state with a browse-all action on the enabled tab', async () => {
+    mountDialog([])
+    await dom('picker-tab-enabled').trigger('click')
+    expect(document.body.textContent).toContain('team.pickerEmpty')
+    const browse = document.querySelector<HTMLElement>('.picker-empty-action')
+    expect(browse).not.toBeNull()
+    await new DOMWrapper(browse!).trigger('click')
+    expect(document.querySelector('[data-testid="picker-item-web-search"]')).not.toBeNull()
   })
 
   it('emits the union of kept historical and newly selected values on confirm', async () => {

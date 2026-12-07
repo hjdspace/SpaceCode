@@ -137,9 +137,9 @@ describe('AgentSettingsPanel', () => {
     expect(wrapper.find('[data-testid="agent-permission"]').text()).toContain(
       'permission.modeSelector.default',
     )
-    expect(wrapper.find('[data-testid="agent-skills"]').text()).toContain('officecli')
-    expect(wrapper.find('[data-testid="agent-mcp"]').text()).toContain('github')
-    expect(wrapper.find('.list-text').text()).toBe('/repo/docs')
+    expect(wrapper.find('[data-testid="agent-skills"]').text()).toContain('team.assignedCount:2')
+    expect(wrapper.find('[data-testid="agent-mcp"]').text()).toContain('team.assignedCount:1')
+    expect(wrapper.find('[data-testid="agent-directories"]').text()).toContain('/repo/docs')
   })
 
   it('切换权限档位发出 permissionProfile patch', async () => {
@@ -165,7 +165,7 @@ describe('AgentSettingsPanel', () => {
       skills: [{ name: 'web-search', description: 'search', source: 'builtin' }],
     })
     const wrapper = mountPanel()
-    await wrapper.find('[data-testid="agent-skills-add"]').trigger('click')
+    await wrapper.find('[data-testid="agent-skills"]').trigger('click')
     await vi.waitFor(() => {
       expect(H.getSkills).toHaveBeenCalledWith('/repo/docs')
       expect(dom('agent-skills-picker-item-dataviz')).toBeTruthy()
@@ -187,9 +187,17 @@ describe('AgentSettingsPanel', () => {
     expect(document.querySelector('[data-testid="agent-skills-picker"]')).toBeNull()
   })
 
-  it('技能 chip 点 X 移除发出全量数组', async () => {
+  it('技能行打开选择器，取消勾选后以全量数组保存', async () => {
+    H.getSkills.mockResolvedValue({
+      skills: [{ name: 'officecli', description: 'office tools', source: 'project' }],
+    })
     const wrapper = mountPanel()
-    await wrapper.find('[data-testid="agent-skills"] .chip-remove').trigger('click')
+    await wrapper.find('[data-testid="agent-skills"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(dom('agent-skills-picker-item-officecli')).toBeTruthy()
+    })
+    await dom('agent-skills-picker-check-officecli').trigger('change')
+    await dom('agent-skills-picker-confirm').trigger('click')
     expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
       skills: ['legacy-gone'],
     })
@@ -201,7 +209,7 @@ describe('AgentSettingsPanel', () => {
       { name: 'browser-use', command: 'python', enabled: false, _source: 'builtin' },
     ]
     const wrapper = mountPanel()
-    await wrapper.find('[data-testid="agent-mcp-add"]').trigger('click')
+    await wrapper.find('[data-testid="agent-mcp"]').trigger('click')
     await vi.waitFor(() => {
       expect(dom('agent-mcp-picker-item-browser-use')).toBeTruthy()
     })
@@ -220,13 +228,21 @@ describe('AgentSettingsPanel', () => {
   it('添加与移除工作目录发出 directoryBindings patch', async () => {
     H.selectFolder.mockResolvedValue({ canceled: false, filePaths: ['/repo/assets'] })
     const wrapper = mountPanel()
-    await wrapper.find('.list-add').trigger('click')
-    expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
-      directoryBindings: ['/repo/docs', '/repo/assets'],
+    await wrapper.find('[data-testid="agent-directories"]').trigger('click')
+
+    const addBtn = document.querySelector<HTMLElement>('.list-add')
+    expect(addBtn).not.toBeNull()
+    await new DOMWrapper(addBtn!).trigger('click')
+    await vi.waitFor(() => {
+      expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
+        directoryBindings: ['/repo/docs', '/repo/assets'],
+      })
     })
 
     H.updateTeammate.mockClear()
-    await wrapper.find('.list-remove').trigger('click')
+    const removeBtn = document.querySelector<HTMLElement>('.list-remove')
+    expect(removeBtn).not.toBeNull()
+    await new DOMWrapper(removeBtn!).trigger('click')
     expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
       directoryBindings: ['/repo/assets'],
     })
