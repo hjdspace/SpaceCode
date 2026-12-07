@@ -778,12 +778,7 @@ async function handleSelectSession(sessionId: string) {
       })
     }
 
-    // Work 会话：仅有消息历史时恢复 Artifacts 面板，
-    // 空新会话不自动弹出（等用户发送消息时再展开，与 ChatPanel.handleSend 逻辑一致）
     const selected = sessionStore.sessions.find(s => s.id === sessionId)
-    if (selected?.mode === 'work' && selected.messages.length > 0) {
-      appStore.openArtifactsPanel()
-    }
     if (isH5Mode()) {
       appStore.sidebarCollapsed = true
       h5ApiClient.setMirrorSession(sessionId, selected?.workingDirectory || null).catch(() => {})
