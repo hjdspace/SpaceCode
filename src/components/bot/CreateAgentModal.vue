@@ -107,9 +107,7 @@
 
         <label class="field">
           <span class="field-label">{{ t('sidebar.botView.createAgent.model') }}</span>
-          <select v-model="form.model" class="field-input field-select">
-            <option v-for="option in modelOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
+          <TeamSelectField v-model="form.model" :options="modelOptions" test-id="create-agent-model" />
         </label>
 
         <!-- 错误提示 -->
@@ -137,7 +135,13 @@
       <section v-if="builtinAgents.length > 0" class="agent-suggestions">
         <h2 class="suggestions-title">{{ t('sidebar.botView.createAgent.builtinTitle') }}</h2>
         <p class="suggestions-hint">{{ t('sidebar.botView.createAgent.builtinHint') }}</p>
-        <div class="suggestion-list">
+        <div
+          ref="suggestionListRef"
+          class="suggestion-list"
+          :class="{ 'is-dragging': suggestionDragStartX !== null && suggestionDragMoved }"
+          @mousedown="startSuggestionDrag"
+          @click.capture="suppressDraggedSuggestionClick"
+        >
           <button
             v-for="agent in builtinAgents"
             :key="agent.name"
@@ -163,7 +167,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X, Plus, Loader2, Sparkles } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
@@ -183,6 +187,7 @@ import {
   type TeammateAvatarHue,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
+import TeamSelectField from '../team/TeamSelectField.vue'
 
 const emit = defineEmits<{
   close: []
@@ -235,6 +240,10 @@ const modelOptions = computed<ModelOption[]>(() => {
 
 // ── 内置助手列表 ──
 const builtinAgents = ref<AgentDef[]>([])
+const suggestionListRef = ref<HTMLElement | null>(null)
+const suggestionDragStartX = ref<number | null>(null)
+const suggestionDragMoved = ref(false)
+let suggestionDragStartScroll = 0
 
 onMounted(async () => {
   form.model = settingsStore.getSonnetModel?.() || modelOptions.value[0]?.value || ''
@@ -254,6 +263,43 @@ onMounted(async () => {
     console.warn('[CreateAgentModal] Failed to load builtin agents:', err)
   }
 })
+
+function startSuggestionDrag(event: MouseEvent): void {
+  if (event.button !== 0 || !suggestionListRef.value) return
+  suggestionDragStartX.value = event.clientX
+  suggestionDragStartScroll = suggestionListRef.value.scrollLeft
+  suggestionDragMoved.value = false
+  window.addEventListener('mousemove', moveSuggestionDrag)
+  window.addEventListener('mouseup', endSuggestionDrag)
+}
+
+function moveSuggestionDrag(event: MouseEvent): void {
+  if (suggestionDragStartX.value === null || !suggestionListRef.value) return
+  const delta = event.clientX - suggestionDragStartX.value
+  if (Math.abs(delta) > 4) suggestionDragMoved.value = true
+  if (suggestionDragMoved.value) {
+    event.preventDefault()
+    suggestionListRef.value.scrollLeft = suggestionDragStartScroll - delta
+  }
+}
+
+function endSuggestionDrag(): void {
+  suggestionDragStartX.value = null
+  window.removeEventListener('mousemove', moveSuggestionDrag)
+  window.removeEventListener('mouseup', endSuggestionDrag)
+  if (suggestionDragMoved.value) {
+    window.setTimeout(() => { suggestionDragMoved.value = false }, 0)
+  }
+}
+
+function suppressDraggedSuggestionClick(event: MouseEvent): void {
+  if (!suggestionDragMoved.value) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  suggestionDragMoved.value = false
+}
+
+onUnmounted(endSuggestionDrag)
 
 function firstLine(text: string | undefined): string {
   if (!text) return ''
@@ -547,8 +593,6 @@ async function save() {
   line-height: 1.6;
 }
 
-.field-select { appearance: auto; }
-
 .submit-actions {
   display: flex;
   justify-content: center;
@@ -582,6 +626,12 @@ async function save() {
   overflow-x: auto;
   padding: 1px 1px 6px;
   @include scrollbar-hidden;
+  cursor: grab;
+  user-select: none;
+
+  &.is-dragging {
+    cursor: grabbing;
+  }
 }
 
 .suggestion-card {

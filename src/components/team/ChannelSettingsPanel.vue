@@ -132,13 +132,15 @@
             <X :size="13" />
           </button>
         </div>
-        <div v-if="form.directories.length === 0" class="dir-empty">
-          {{ t('team.channelNoDirectories') }}
+        <div class="directory-actions">
+          <div v-if="form.directories.length === 0" class="dir-empty">
+            {{ t('team.channelNoDirectories') }}
+          </div>
+          <button type="button" class="dir-add" @click="addDirectory">
+            <Plus :size="13" />
+            <span>{{ t('team.channelAddDirectory') }}</span>
+          </button>
         </div>
-        <button type="button" class="dir-add" @click="addDirectory">
-          <Plus :size="13" />
-          <span>{{ t('team.channelAddDirectory') }}</span>
-        </button>
       </div>
 
       <p v-if="errorText" class="settings-error" role="alert">{{ errorText }}</p>
@@ -552,12 +554,20 @@ function removeDirectory(path: string): void {
 }
 
 .dir-empty {
+  flex: 1;
+  min-width: 0;
   padding: 10px 12px;
   font-size: var(--text-sm-plus);
   color: var(--text-muted);
 }
 
-.directory-row + .dir-empty {
+.directory-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.directory-row + .directory-actions {
   border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
 }
 
@@ -565,7 +575,8 @@ function removeDirectory(path: string): void {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin: 6px 12px 10px;
+  flex-shrink: 0;
+  margin: 6px 12px 6px 0;
   padding: 5px 9px;
   border: 1px dashed var(--surface-border);
   border-radius: var(--radius-sm);
