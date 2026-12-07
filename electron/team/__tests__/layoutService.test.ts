@@ -341,6 +341,23 @@ describe('team layout: move member', () => {
     )
   })
 
+  it('allows channels to be grouped with teammates', () => {
+    const service = makeServiceWithMembers()
+    const channel = service.execute({
+      type: 'team.channel.create',
+      name: 'dev-team',
+    }) as { id: string }
+
+    const layout = service.execute({
+      type: 'team.layout.moveMember',
+      memberId: channel.id,
+      groupId: 'grp-1',
+    }) as TeamSidebarLayout
+
+    expect(layout.memberAssignments[channel.id]).toBe('grp-1')
+    expect(layout.memberOrder).toContain(channel.id)
+  })
+
   it('keeps group membership across a restart', () => {
     const dir = makeTempDir()
     const first = openDatabase(dir)

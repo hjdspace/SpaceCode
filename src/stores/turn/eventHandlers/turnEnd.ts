@@ -6,6 +6,7 @@ import { COMMAND_TOOLS, FILE_TOOLS } from '../types'
 import { TRACE_DURATION_KEY } from '@/lib/trace/duration'
 import { needsWorkspaceRootScan } from '@/utils/artifactScope'
 import { isAutoPreviewPath } from '@/utils/artifactFormat'
+import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { extractErrorCode } from '@/composables/useAutoRetry'
 import { playTaskCompleteSound } from '@/utils/notificationSound'
 import { api } from '@/services/electronAPI'
@@ -337,10 +338,15 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
               // 跨会话去重：mtime 窗口归因是全局的，同一工作目录下并行会话/进程
               // 写出的文件谁收口谁认领，同一份文件会被挂到多个会话的产物卡片上。
               // 同一路径同一 mtime = 同一次写入，只归第一个认领的会话；mtime 变了
-              // 说明文件被重新生成，仍归本会话。
+              // 说明文件被重新生成，仍归本会话。两个会话几乎同时收口时各自都还
+              // 看不到对方（persist 前枚举），属尽力而为的固有竞态。
+              // 工作目录比较沿用 chatSession 的口径：normalize + toLowerCase
+              // （Windows 盘符大小写、正反斜杠差异都会让去重失效）。
+              const dirKey = normalizeAbsolutePath(workingDir || '').toLowerCase()
               const claimed = new Set<string>()
               for (const other of sink.listSessions?.() ?? []) {
-                if (other.id === sessionId || other.workingDirectory !== workingDir) continue
+                if (other.id === sessionId) continue
+                if (normalizeAbsolutePath(other.workingDirectory || '').toLowerCase() !== dirKey) continue
                 for (const m of other.messages) {
                   for (const a of m.metadata?.artifacts ?? []) claimed.add(`${a.path}\0${a.mtime}`)
                 }
