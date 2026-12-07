@@ -29,7 +29,7 @@
       </div>
 
       <label class="field">
-        <span class="field-label">{{ t('team.name') }}</span>
+        <span class="field-label">{{ t('team.settingsNameLabel') }}</span>
         <input
           v-model="form.name"
           class="field-input"
@@ -40,7 +40,7 @@
       </label>
 
       <label class="field">
-        <span class="field-label">{{ t('team.title') }}</span>
+        <span class="field-label">{{ t('team.settingsTitleLabel') }}</span>
         <input
           v-model="form.purpose"
           class="field-input"
@@ -101,7 +101,7 @@
       <div class="settings-group-label">{{ t('team.channelCoordinator') }}</div>
       <div class="settings-rows">
         <div class="settings-row">
-          <span class="row-label">{{ t('team.channelCoordinator') }}</span>
+          <span class="row-label">{{ t('team.channelCoordinatorShort') }}</span>
           <div class="row-control">
             <TeamSelectField
               :model-value="form.coordinatorId ?? ''"

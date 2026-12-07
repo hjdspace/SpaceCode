@@ -80,7 +80,7 @@
       </div>
 
       <label class="field">
-        <span class="field-label">{{ t('team.name') }}</span>
+        <span class="field-label">{{ t('team.settingsNameLabel') }}</span>
         <input
           v-model="form.name"
           class="field-input"
@@ -91,7 +91,7 @@
       </label>
 
       <label class="field">
-        <span class="field-label">{{ t('team.title') }}</span>
+        <span class="field-label">{{ t('team.settingsTitleLabel') }}</span>
         <input
           v-model="form.title"
           class="field-input"
