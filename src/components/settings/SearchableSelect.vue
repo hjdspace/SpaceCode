@@ -76,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, ChevronDown, Check, X, Plus, Image } from 'lucide-vue-next'
 import { debounce } from '@/utils/debounce'
@@ -205,6 +205,11 @@ const debouncedClickOutside = debounce((event: MouseEvent) => {
 
 function handleKeydown(event: KeyboardEvent) {
   if (!isOpen.value) {
+    // 只有焦点落在本选择器上才允许用键盘打开。设置页被 KeepAlive 缓存后
+    // 实例仍然存活，聊天框里的回车/空格不能把隐藏实例的弹层打开 —— 那时
+    // 触发器已移出文档，弹层（Teleport 到 body）会固定在视口左上角。
+    const target = event.target
+    if (!(target instanceof Node) || !selectRef.value?.contains(target)) return
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       isOpen.value = true
@@ -265,15 +270,26 @@ function navigateOptions(direction: number) {
 }
 
 // 使用passive事件监听器优化性能
-onMounted(() => {
+function addGlobalListeners() {
   document.addEventListener('click', debouncedClickOutside, { passive: true })
   document.addEventListener('keydown', handleKeydown)
-})
+}
 
-onUnmounted(() => {
+function removeGlobalListeners() {
   document.removeEventListener('click', debouncedClickOutside)
   document.removeEventListener('keydown', handleKeydown)
+}
+
+onMounted(addGlobalListeners)
+onActivated(addGlobalListeners)
+onDeactivated(() => {
+  // 被 KeepAlive 缓存时组件不卸载：document 监听必须自己摘掉，
+  // 弹层也要立即收起，否则会留在 body 上盖住关闭设置页后的界面
+  removeGlobalListeners()
+  isOpen.value = false
+  searchQuery.value = ''
 })
+onUnmounted(removeGlobalListeners)
 
 // Reset highlighted when opening
 watch(isOpen, (open) => {
@@ -336,7 +352,9 @@ watch(isOpen, (open) => {
   border: 1px solid var(--border-default);
   border-radius: 8px;
   box-shadow: var(--shadow-xl);
-  z-index: 100;
+  // Teleport 到 body 后必须盖过整页覆盖层（设置页 .settings-overlay 为 300），
+  // 与其余 teleported 菜单同为 9999，仍留在确认/提示对话框（10000）之下
+  z-index: 9999;
   overflow: hidden;
 }
 

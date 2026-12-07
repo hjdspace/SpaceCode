@@ -429,7 +429,11 @@ const providerOptions = computed<TeamSelectOption[]>(() => {
   return options
 })
 
-/** 某供应商可选的模型：设置页该供应商槽位配置优先，共享兜底清单补齐。 */
+/**
+ * 某供应商可选的模型：设置页该供应商槽位配置优先。
+ * 仅当用户完全没配置任何模型时，才展示共享兜底清单作为参考候选 ——
+ * 已经配了模型还把硬编码的 gpt / claude 条目塞进去会误导用户。
+ */
 function modelsForProvider(provider: string): TeamSelectOption[] {
   if (!isProviderTarget(provider)) {
     return form.model ? [{ label: form.model, value: form.model }] : []
@@ -448,10 +452,13 @@ function modelsForProvider(provider: string): TeamSelectOption[] {
       options.push({ label: value, value })
     }
   }
-  for (const model of FALLBACK_MODELS[provider]) {
-    if (!seen.has(model.id)) {
-      seen.add(model.id)
-      options.push({ label: model.name, value: model.id })
+  // 只有用户完全没配置任何模型时，才用兜底清单提供参考候选
+  if (options.length === 0) {
+    for (const model of FALLBACK_MODELS[provider]) {
+      if (!seen.has(model.id)) {
+        seen.add(model.id)
+        options.push({ label: model.name, value: model.id })
+      }
     }
   }
   return options
