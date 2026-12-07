@@ -10,6 +10,7 @@
           :shape="form.avatarShape"
           :face="form.avatarFace"
           :size="40"
+          animated
           :label="form.name || t('sidebar.botView.createAgent.avatar')"
         />
         <div class="header-text">
@@ -23,9 +24,8 @@
       </button>
     </header>
 
-    <!-- 主体：双列布局（表单 + 模板建议） -->
+    <!-- 主体：居中表单与底部模板 -->
     <div class="agent-setup-content">
-      <!-- 左列：表单 -->
       <form class="agent-editor" @submit.prevent="save">
         <!-- 头像预览 -->
         <div class="avatar-preview-section">
@@ -36,6 +36,7 @@
             :shape="form.avatarShape"
             :face="form.avatarFace"
             :size="80"
+            animated
             :label="form.name || t('sidebar.botView.createAgent.avatar')"
           />
         </div>
@@ -66,69 +67,49 @@
           </div>
         </fieldset>
 
-        <!-- 形状选择 -->
-        <fieldset class="avatar-fieldset" :disabled="saving">
-          <legend class="fieldset-legend">{{ t('sidebar.botView.createAgent.shape') }}</legend>
-          <div class="chip-row">
+        <fieldset class="avatar-fieldset avatar-choices" :disabled="saving">
+          <legend class="sr-only">{{ t('sidebar.botView.createAgent.avatar') }}</legend>
+          <div class="avatar-choice-row">
             <button
-              v-for="shape in TEAMMATE_AVATAR_SHAPES"
-              :key="shape"
+              v-for="(seed, index) in avatarSeeds"
+              :key="seed"
               type="button"
-              class="chip"
-              :class="{ active: form.avatarShape === shape }"
-              @click="toggleShape(shape)"
+              class="avatar-choice"
+              :class="{ active: form.avatarSeed === seed }"
+              :aria-label="t('sidebar.botView.createAgent.avatarOption', { number: index + 1 })"
+              :aria-pressed="form.avatarSeed === seed"
+              @click="selectAvatar(seed)"
             >
-              {{ t(`team.avatarShapeNames.${shape}`) }}
+              <TeammateAvatar :seed="seed" :hue="form.avatarHue" :color="form.avatarColor" :size="36" animated />
             </button>
           </div>
         </fieldset>
-
-        <!-- 表情选择 -->
-        <fieldset class="avatar-fieldset" :disabled="saving">
-          <legend class="fieldset-legend">{{ t('sidebar.botView.createAgent.face') }}</legend>
-          <div class="chip-row">
-            <button
-              v-for="face in TEAMMATE_AVATAR_FACES"
-              :key="face"
-              type="button"
-              class="chip"
-              :class="{ active: form.avatarFace === face }"
-              @click="toggleFace(face)"
-            >
-              {{ t(`team.avatarFaceNames.${face}`) }}
-            </button>
-          </div>
-        </fieldset>
-
-        <!-- 表单字段 -->
-        <div class="form-fields">
-          <label class="field">
-            <span class="field-label">{{ t('sidebar.botView.createAgent.name') }}</span>
-            <input
-              v-model="form.name"
-              class="field-input"
-              :placeholder="t('sidebar.botView.createAgent.namePlaceholder')"
-              data-testid="create-agent-name"
-            />
-          </label>
-          <label class="field">
-            <span class="field-label">{{ t('sidebar.botView.createAgent.role') }}</span>
-            <input
-              v-model="form.title"
-              class="field-input"
-              :placeholder="t('sidebar.botView.createAgent.rolePlaceholder')"
-            />
-          </label>
-        </div>
 
         <label class="field">
-          <span class="field-label">{{ t('sidebar.botView.createAgent.instructions') }}</span>
+          <span class="field-label">{{ t('sidebar.botView.createAgent.name') }}</span>
+          <input
+            v-model="form.name"
+            class="field-input"
+            :placeholder="t('sidebar.botView.createAgent.namePlaceholder')"
+            data-testid="create-agent-name"
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">{{ t('sidebar.botView.createAgent.purpose') }}</span>
           <textarea
             v-model="form.instructions"
             class="field-input field-textarea"
-            rows="5"
-            :placeholder="t('sidebar.botView.createAgent.instructionsPlaceholder')"
+            rows="3"
+            :placeholder="t('sidebar.botView.createAgent.purposePlaceholder')"
           />
+        </label>
+
+        <label class="field">
+          <span class="field-label">{{ t('sidebar.botView.createAgent.model') }}</span>
+          <select v-model="form.model" class="field-input field-select">
+            <option v-for="option in modelOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
         </label>
 
         <!-- 错误提示 -->
@@ -153,8 +134,7 @@
         </div>
       </form>
 
-      <!-- 右列：模板建议 -->
-      <aside v-if="builtinAgents.length > 0" class="agent-suggestions">
+      <section v-if="builtinAgents.length > 0" class="agent-suggestions">
         <h2 class="suggestions-title">{{ t('sidebar.botView.createAgent.builtinTitle') }}</h2>
         <p class="suggestions-hint">{{ t('sidebar.botView.createAgent.builtinHint') }}</p>
         <div class="suggestion-list">
@@ -165,14 +145,19 @@
             class="suggestion-card"
             @click="useTemplate(agent)"
           >
-            <span class="suggestion-icon">{{ agent.avatar || '🤖' }}</span>
+            <TeammateAvatar
+              class="suggestion-avatar"
+              :seed="templateSeed(agent)"
+              :size="42"
+              animated
+            />
             <span class="suggestion-body">
               <strong class="suggestion-name">{{ isZh ? (agent.nameZh || agent.name) : agent.name }}</strong>
               <small class="suggestion-desc">{{ isZh ? (agent.descriptionZh || firstLine(agent.description)) : firstLine(agent.description) }}</small>
             </span>
           </button>
         </div>
-      </aside>
+      </section>
     </div>
   </div>
 </template>
@@ -183,22 +168,19 @@ import { useI18n } from 'vue-i18n'
 import { X, Plus, Loader2, Sparkles } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
 import { useSettingsStore } from '@/stores/settings'
+import { useModelSelector } from '@/composables/useModelSelector'
+import type { ModelOption } from '@/composables/useModelSelector'
 import type { AgentDef } from '@/stores/agents'
 import {
-  TEAMMATE_TITLE_MAX_LENGTH,
   type TeamCommand,
   type TeamErrorPayload,
   type TeammateDraft,
   type TeammateSummary,
 } from '@/shared/channels/team'
 import {
-  TEAMMATE_AVATAR_FACES,
   TEAMMATE_AVATAR_HUES,
   TEAMMATE_AVATAR_HUE_COLORS,
-  TEAMMATE_AVATAR_SHAPES,
-  type TeammateAvatarFace,
   type TeammateAvatarHue,
-  type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
 
@@ -209,30 +191,31 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const settingsStore = useSettingsStore()
+const { getConfiguredProviderModels, getDefaultModels } = useModelSelector()
 
 const saving = ref(false)
 const errorText = ref('')
 
 interface AgentFormState {
   name: string
-  title: string
   instructions: string
   avatarSeed: string
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
-  avatarShape: TeammateAvatarShape | null
-  avatarFace: TeammateAvatarFace | null
+  avatarShape: null
+  avatarFace: null
+  model: string
 }
 
 const form = reactive<AgentFormState>({
   name: '',
-  title: '',
   instructions: '',
-  avatarSeed: '',
+  avatarSeed: 'new-agent:violet',
   avatarHue: null,
   avatarColor: null,
   avatarShape: null,
   avatarFace: null,
+  model: '',
 })
 
 const isZh = computed(() => String(locale.value).toLowerCase().startsWith('zh'))
@@ -240,11 +223,21 @@ const isZh = computed(() => String(locale.value).toLowerCase().startsWith('zh'))
 const previewSeed = computed(() => form.avatarSeed || form.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-') || 'new-agent')
 
 const canSave = computed(() => form.name.trim().length > 0)
+const avatarSeeds = ['new-agent:violet', 'new-agent:coral', 'new-agent:sky', 'new-agent:rose', 'new-agent:indigo', 'new-agent:mint', 'new-agent:amber', 'new-agent:blue', 'new-agent:pink', 'new-agent:teal']
+const modelOptions = computed<ModelOption[]>(() => {
+  const options = getConfiguredProviderModels()
+  if (options.length > 0) return options
+  const defaults = getDefaultModels()
+  if (defaults.length > 0) return defaults
+  const sonnet = settingsStore.getSonnetModel?.() || 'claude-sonnet-4'
+  return [{ value: sonnet, label: sonnet }]
+})
 
 // ── 内置助手列表 ──
 const builtinAgents = ref<AgentDef[]>([])
 
 onMounted(async () => {
+  form.model = settingsStore.getSonnetModel?.() || modelOptions.value[0]?.value || ''
   try {
     const [library, installed] = await Promise.all([
       api.agents.scanLibrary(),
@@ -267,13 +260,6 @@ function firstLine(text: string | undefined): string {
   return text.split('\n')[0].trim()
 }
 
-/** 模板角色：按当前语言取描述首句，避免把英文 category 代码写进角色栏。 */
-function templateRole(agent: AgentDef): string {
-  const text = isZh.value ? (agent.descriptionZh || agent.description) : agent.description
-  const line = (text || '').split(/[\n。.]/)[0]?.trim() || agent.category || ''
-  return line.slice(0, TEAMMATE_TITLE_MAX_LENGTH)
-}
-
 function resetAvatarColor() {
   form.avatarHue = null
   form.avatarColor = null
@@ -284,21 +270,22 @@ function pickHue(hue: TeammateAvatarHue) {
   form.avatarColor = null
 }
 
-function toggleShape(shape: TeammateAvatarShape) {
-  form.avatarShape = form.avatarShape === shape ? null : shape
-}
-
-function toggleFace(face: TeammateAvatarFace) {
-  form.avatarFace = form.avatarFace === face ? null : face
+function selectAvatar(seed: string) {
+  form.avatarSeed = seed
+  form.avatarShape = null
+  form.avatarFace = null
 }
 
 function useTemplate(agent: AgentDef) {
   form.name = isZh.value ? (agent.nameZh || agent.name) : agent.name
-  form.title = templateRole(agent)
   form.instructions = isZh.value ? (agent.descriptionZh || agent.description) : agent.description
-  if (agent.avatar && agent.avatar.length <= 2) {
-    // emoji avatar, keep as is
-  }
+  form.avatarSeed = templateSeed(agent)
+  form.avatarShape = null
+  form.avatarFace = null
+}
+
+function templateSeed(agent: AgentDef): string {
+  return `template:${agent.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-').slice(0, 110)}`
 }
 
 function errorMessage(error: TeamErrorPayload): string {
@@ -308,9 +295,8 @@ function errorMessage(error: TeamErrorPayload): string {
 function buildDraft(): TeammateDraft {
   return {
     name: form.name.trim(),
-    title: form.title.trim() || undefined,
     instructions: form.instructions.trim() || undefined,
-    model: settingsStore.getSonnetModel() || '',
+    model: form.model || settingsStore.getSonnetModel?.() || '',
     provider: settingsStore.provider,
     avatarSeed: form.avatarSeed.trim() || form.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-'),
     avatarHue: form.avatarHue,
@@ -360,7 +346,9 @@ async function save() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 24px;
+  height: 38px;
+  box-sizing: border-box;
+  padding: 0 18px;
   border-bottom: 1px solid var(--surface-border);
   flex-shrink: 0;
 }
@@ -368,7 +356,12 @@ async function save() {
 .header-identity {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+.header-identity :deep(.teammate-avatar) {
+  width: 20px !important;
+  height: 20px !important;
 }
 
 .header-text {
@@ -379,26 +372,23 @@ async function save() {
 
 .header-text h1 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--text-primary);
 }
 
-.header-subtitle {
-  font-size: 12px;
-  color: var(--text-muted);
-}
+.header-subtitle { display: none; }
 
 .header-cancel {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 14px;
+  padding: 5px 9px;
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   transition: all var(--transition-fast);
@@ -410,33 +400,31 @@ async function save() {
   }
 }
 
-// ── 主体：双列布局 ──
+// ── 主体 ──
 .agent-setup-content {
   flex: 1;
-  display: flex;
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow-y: auto;
   min-height: 0;
+  @include scrollbar-overlay;
 }
 
-// ── 左列：表单 ──
+// ── 表单 ──
 .agent-editor {
-  flex: 1;
   min-width: 0;
-  overflow-y: auto;
-  padding: 32px 40px;
+  width: min(420px, calc(100% - 48px));
+  padding: 28px 0 22px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  max-width: 640px;
+  gap: 14px;
   margin: 0 auto;
-  width: 100%;
-  @include scrollbar-overlay;
 }
 
 .avatar-preview-section {
   display: flex;
   justify-content: center;
-  padding: 8px 0 4px;
+  padding: 8px 0 2px;
 }
 
 // ── 头像选择区 fieldset ──
@@ -446,7 +434,7 @@ async function save() {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .fieldset-legend {
@@ -459,12 +447,13 @@ async function save() {
 .swatches {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
 }
 
 .swatch {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: 2px solid transparent;
   border-radius: 50%;
   cursor: pointer;
@@ -489,40 +478,35 @@ async function save() {
   }
 }
 
-.chip-row {
+.avatar-choice-row {
   display: flex;
+  justify-content: center;
+  gap: 3px;
   flex-wrap: wrap;
-  gap: 6px;
 }
 
-.chip {
-  padding: 5px 12px;
-  font-size: 12px;
+.avatar-choice {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   border: 1px solid var(--surface-border);
-  border-radius: var(--radius-full, 999px);
+  border-radius: var(--radius-md, 8px);
   background: transparent;
-  color: var(--text-muted);
   cursor: pointer;
   transition: all var(--transition-fast);
   font-family: inherit;
 
   &:hover {
     border-color: var(--accent-primary);
-    color: var(--text-primary);
+    background: var(--surface-glass-hover);
   }
 
   &.active {
-    background: var(--accent-primary);
     border-color: var(--accent-primary);
-    color: #fff;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 30%, transparent);
   }
-}
-
-// ── 表单字段 ──
-.form-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
 }
 
 .field {
@@ -532,18 +516,18 @@ async function save() {
 }
 
 .field-label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
 }
 
 .field-input {
-  padding: 10px 12px;
+  padding: 9px 11px;
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-md);
   background: var(--surface-glass);
   color: var(--text-primary);
-  font-size: 13.5px;
+  font-size: 14px;
   font-family: inherit;
   outline: none;
   transition: border-color var(--transition-fast);
@@ -559,8 +543,107 @@ async function save() {
 
 .field-textarea {
   resize: vertical;
-  min-height: 100px;
+  min-height: 70px;
   line-height: 1.6;
+}
+
+.field-select { appearance: auto; }
+
+.submit-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.btn-primary { min-width: 132px; justify-content: center; }
+
+.agent-suggestions {
+  min-width: 0;
+  padding: 0 20px 18px;
+}
+
+.suggestions-title {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.suggestions-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.suggestion-list {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 1px 1px 6px;
+  @include scrollbar-hidden;
+}
+
+.suggestion-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 256px;
+  min-width: 256px;
+  height: 96px;
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-lg, 12px);
+  background: transparent;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  text-align: left;
+  font-family: inherit;
+
+  &:hover {
+    border-color: var(--border-strong, var(--accent-primary));
+    background: var(--surface-glass-hover);
+  }
+}
+
+.suggestion-avatar { flex-shrink: 0; }
+
+.suggestion-body {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.suggestion-name {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.suggestion-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 // ── 错误提示 ──
@@ -571,13 +654,6 @@ async function save() {
 }
 
 // ── 操作按钮 ──
-.submit-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding-top: 8px;
-}
-
 .btn {
   display: inline-flex;
   align-items: center;
@@ -624,89 +700,6 @@ async function save() {
   to { transform: rotate(360deg); }
 }
 
-// ── 右列：模板建议 ──
-.agent-suggestions {
-  flex-shrink: 0;
-  width: 300px;
-  border-left: 1px solid var(--surface-border);
-  padding: 24px 20px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  @include scrollbar-overlay;
-}
-
-.suggestions-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.suggestions-hint {
-  margin: 0 0 12px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.suggestion-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.suggestion-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-md);
-  background: var(--surface-glass);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  text-align: left;
-  font-family: inherit;
-  width: 100%;
-
-  &:hover {
-    border-color: var(--accent-primary);
-    background: var(--surface-glass-hover);
-    transform: translateX(-2px);
-  }
-}
-
-.suggestion-icon {
-  font-size: 24px;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
-.suggestion-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.suggestion-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.suggestion-desc {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 // ── 动画 ──
 .feedback-enter-active,
 .feedback-leave-active {
@@ -718,14 +711,13 @@ async function save() {
   opacity: 0;
 }
 
-// ── 响应式：窄屏时右列隐藏 ──
+// ── 响应式 ──
 @media (max-width: 760px) {
-  .agent-suggestions {
-    display: none;
+  .agent-editor {
+    width: min(400px, calc(100% - 32px));
+    padding-block: 22px 18px;
   }
 
-  .agent-editor {
-    padding: 24px 20px;
-  }
+  .suggestion-card { width: min(256px, calc(100vw - 64px)); min-width: min(256px, calc(100vw - 64px)); }
 }
 </style>

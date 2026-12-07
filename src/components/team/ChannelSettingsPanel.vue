@@ -101,6 +101,7 @@
       <div class="settings-group-label">{{ t('team.channelCoordinator') }}</div>
       <div class="settings-rows">
         <div class="settings-row">
+          <UserRoundCheck :size="15" class="row-icon" aria-hidden="true" />
           <span class="row-label">{{ t('team.channelCoordinatorShort') }}</span>
           <div class="row-control">
             <TeamSelectField
@@ -150,7 +151,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Folder, Pencil, Plus, X } from 'lucide-vue-next'
+import { Folder, Pencil, Plus, UserRoundCheck, X } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useChannelStore } from '@/stores/channel'
 import { useTeamStore } from '@/stores/team'
@@ -446,17 +447,28 @@ function removeDirectory(path: string): void {
 
 .settings-rows {
   margin: 0 0 22px;
-  border-top: 1px solid var(--surface-border);
-  border-bottom: 1px solid var(--surface-border);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  overflow: hidden;
 }
 
 .settings-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 9px;
   min-height: 42px;
-  padding: 4px 0;
+  padding: 6px 12px;
+
+  & + & {
+    border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
+  }
+}
+
+.row-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .row-label {
@@ -469,8 +481,10 @@ function removeDirectory(path: string): void {
 .row-control {
   flex: 1;
   min-width: 0;
+  max-width: 210px;
   display: flex;
   justify-content: flex-end;
+  margin-left: auto;
 }
 
 .member-row,
@@ -478,8 +492,8 @@ function removeDirectory(path: string): void {
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 40px;
-  padding: 4px 0;
+  min-height: 42px;
+  padding: 6px 12px;
 
   & + & {
     border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
@@ -515,7 +529,11 @@ function removeDirectory(path: string): void {
 }
 
 .member-add {
-  padding: 6px 0;
+  padding: 6px 12px;
+}
+
+.member-row + .member-add {
+  border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
 }
 
 .dir-icon {
@@ -534,16 +552,20 @@ function removeDirectory(path: string): void {
 }
 
 .dir-empty {
-  padding: 10px 0;
+  padding: 10px 12px;
   font-size: var(--text-sm-plus);
   color: var(--text-muted);
+}
+
+.directory-row + .dir-empty {
+  border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
 }
 
 .dir-add {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin: 8px 0 6px;
+  margin: 6px 12px 10px;
   padding: 5px 9px;
   border: 1px dashed var(--surface-border);
   border-radius: var(--radius-sm);

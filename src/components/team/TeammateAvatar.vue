@@ -14,11 +14,14 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { PlushBot } from '@norbert_bodziony/bloub/plush'
+import { createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
 import {
   TEAMMATE_AVATAR_PRETINTED_COLORS,
+  TEAMMATE_AVATAR_FACES,
   isTeammateAvatarColor,
   teammateAvatarHeadColor,
+  teammateAvatarFace,
   teammateAvatarProfile,
   type TeammateAvatarFace,
   type TeammateAvatarHue,
@@ -33,14 +36,18 @@ const props = withDefaults(
     url?: string | null
     shape?: TeammateAvatarShape | null
     face?: TeammateAvatarFace | null
+    animated?: boolean
     size?: number
     label?: string
   }>(),
-  { hue: null, color: null, url: null, shape: null, face: null, size: 40, label: '' },
+  { hue: null, color: null, url: null, shape: null, face: null, animated: false, size: 40, label: '' },
 )
 
 const host = ref<HTMLElement | null>(null)
+const animatedFace = ref<TeammateAvatarFace | null>(null)
 let dispose: (() => void) | null = null
+let faceTimer: number | null = null
+let setRenderedFace: ((face: TeammateAvatarFace) => void) | null = null
 
 /**
  * 渲染用头色：显式 color 必须有预染色素材才可用（file:// 下无法运行时染色），
@@ -56,22 +63,54 @@ function resolveColor(): string {
 function unmount(): void {
   dispose?.()
   dispose = null
+  setRenderedFace = null
+}
+
+function stopFaceAnimation(): void {
+  if (faceTimer !== null) window.clearTimeout(faceTimer)
+  faceTimer = null
+}
+
+function startFaceAnimation(): void {
+  stopFaceAnimation()
+  if (!props.animated || props.face) return
+  const faces = [...TEAMMATE_AVATAR_FACES]
+  animatedFace.value ??= teammateAvatarFace(props.seed)
+  let index = faces.indexOf(animatedFace.value ?? teammateAvatarFace(props.seed))
+  const cycle = () => {
+    faceTimer = window.setTimeout(() => {
+      index = (index + 1) % faces.length
+      animatedFace.value = faces[index]
+      cycle()
+    }, 1800)
+  }
+  cycle()
 }
 
 function mount(): void {
   if (!host.value) return
   unmount()
-  const profile = teammateAvatarProfile(props.seed, props.hue, resolveColor(), props.shape, props.face)
+  const profile = teammateAvatarProfile(
+    props.seed,
+    props.hue,
+    resolveColor(),
+    props.shape,
+    props.face ?? animatedFace.value ?? teammateAvatarFace(props.seed),
+  )
   const assetBase = new URL(`bloub/${profile.color.slice(1)}/`, document.baseURI).href
   try {
+    const [expression, updateExpression] = createSignal(profile.expression)
+    setRenderedFace = updateExpression
     dispose = render(
       () =>
         PlushBot({
           shape: profile.shape,
           color: profile.color,
-          expression: profile.expression,
+          expression: expression(),
           size: 100,
-          frozenAt: 0,
+          frozenAt: props.animated ? undefined : 0,
+          paused: !props.animated,
+          autoPause: true,
           eyeScale: props.size <= 40 ? 1.25 : 1,
           assetBase,
           ariaLabel: '',
@@ -91,15 +130,24 @@ function mount(): void {
 }
 
 onMounted(mount)
-onUnmounted(unmount)
+onMounted(startFaceAnimation)
+onUnmounted(() => {
+  stopFaceAnimation()
+  unmount()
+})
 watch(
-  () => [props.seed, props.hue, props.color, props.shape, props.face, props.size, props.url],
+  () => [props.seed, props.hue, props.color, props.shape, props.face, props.animated, props.size, props.url],
   () => {
+    animatedFace.value = props.animated && !props.face ? teammateAvatarFace(props.seed) : null
+    startFaceAnimation()
     if (host.value) mount()
     else unmount()
   },
   { flush: 'post' },
 )
+watch(animatedFace, () => {
+  if (animatedFace.value) setRenderedFace?.(animatedFace.value)
+}, { flush: 'post' })
 </script>
 
 <style scoped lang="scss">

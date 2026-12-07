@@ -62,15 +62,11 @@ async function mountAndUseFirstTemplate() {
 }
 
 describe('CreateAgentModal 内置模板中英文', () => {
-  it('中文环境点选模板后名称、角色、指令均使用中文字段', async () => {
+  it('中文环境点选模板后名称与用途使用中文字段', async () => {
     H.locale = 'zh-CN'
     const wrapper = await mountAndUseFirstTemplate()
 
-    const inputs = wrapper.findAll('input')
-    expect((inputs[0].element as HTMLInputElement).value).toBe('系统架构师')
-    expect((inputs[1].element as HTMLInputElement).value).toBe(
-      '负责系统设计、可扩展性与技术决策的软件架构专家',
-    )
+    expect((wrapper.get('[data-testid="create-agent-name"]').element as HTMLInputElement).value).toBe('系统架构师')
     expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe(
       '负责系统设计、可扩展性与技术决策的软件架构专家。',
     )
@@ -80,8 +76,7 @@ describe('CreateAgentModal 内置模板中英文', () => {
     H.locale = 'en-US'
     const wrapper = await mountAndUseFirstTemplate()
 
-    const inputs = wrapper.findAll('input')
-    expect((inputs[0].element as HTMLInputElement).value).toBe('architect')
-    expect((inputs[1].element as HTMLInputElement).value).toBe('Software architecture specialist')
+    expect((wrapper.get('[data-testid="create-agent-name"]').element as HTMLInputElement).value).toBe('architect')
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('Software architecture specialist.')
   })
 })

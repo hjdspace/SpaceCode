@@ -72,6 +72,7 @@ export default {
     createAgent: {
       title: '新建助手',
       avatar: '头像',
+      avatarOption: '选择头像 {number}',
       color: '颜色',
       shape: '形状',
       face: '表情',
@@ -81,6 +82,9 @@ export default {
       rolePlaceholder: '如：代码审查员、架构师…',
       instructions: '指令',
       instructionsPlaceholder: '描述这个助手应该做什么、擅长什么…',
+      purpose: '这个助手想要做什么？',
+      purposePlaceholder: '规划行程、比较方案，或者处理日常工作。',
+      model: '模型',
       builtinTitle: '内置助手模板',
       builtinHint: '点击使用模板快速创建',
       create: '创建助手',

@@ -72,6 +72,7 @@ export default {
     createAgent: {
       title: 'New Assistant',
       avatar: 'Avatar',
+      avatarOption: 'Choose avatar {number}',
       color: 'Color',
       shape: 'Shape',
       face: 'Face',
@@ -81,6 +82,9 @@ export default {
       rolePlaceholder: 'e.g. Code Reviewer, Architect…',
       instructions: 'Instructions',
       instructionsPlaceholder: 'Describe what this assistant should do…',
+      purpose: 'What should this assistant help with?',
+      purposePlaceholder: 'Plan trips, compare options, or handle everyday work.',
+      model: 'Model',
       builtinTitle: 'Built-in Templates',
       builtinHint: 'Click a template to quick-start',
       create: 'Create',
