@@ -184,7 +184,13 @@ import { X, Plus, Loader2, Sparkles } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
 import { useSettingsStore } from '@/stores/settings'
 import type { AgentDef } from '@/stores/agents'
-import type { TeamCommand, TeamErrorPayload, TeammateDraft, TeammateSummary } from '@/shared/channels/team'
+import {
+  TEAMMATE_TITLE_MAX_LENGTH,
+  type TeamCommand,
+  type TeamErrorPayload,
+  type TeammateDraft,
+  type TeammateSummary,
+} from '@/shared/channels/team'
 import {
   TEAMMATE_AVATAR_FACES,
   TEAMMATE_AVATAR_HUES,
@@ -261,6 +267,13 @@ function firstLine(text: string | undefined): string {
   return text.split('\n')[0].trim()
 }
 
+/** 模板角色：按当前语言取描述首句，避免把英文 category 代码写进角色栏。 */
+function templateRole(agent: AgentDef): string {
+  const text = isZh.value ? (agent.descriptionZh || agent.description) : agent.description
+  const line = (text || '').split(/[\n。.]/)[0]?.trim() || agent.category || ''
+  return line.slice(0, TEAMMATE_TITLE_MAX_LENGTH)
+}
+
 function resetAvatarColor() {
   form.avatarHue = null
   form.avatarColor = null
@@ -281,7 +294,7 @@ function toggleFace(face: TeammateAvatarFace) {
 
 function useTemplate(agent: AgentDef) {
   form.name = isZh.value ? (agent.nameZh || agent.name) : agent.name
-  form.title = agent.category || ''
+  form.title = templateRole(agent)
   form.instructions = isZh.value ? (agent.descriptionZh || agent.description) : agent.description
   if (agent.avatar && agent.avatar.length <= 2) {
     // emoji avatar, keep as is
