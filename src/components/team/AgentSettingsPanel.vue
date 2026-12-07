@@ -114,6 +114,19 @@
       <div class="settings-group-label">{{ t('team.settingsGroupCore') }}</div>
       <div class="settings-rows">
         <div class="settings-row">
+          <Building2 :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.provider') }}</span>
+          <div class="row-control">
+            <TeamSelectField
+              :model-value="form.provider"
+              :options="providerOptions"
+              :placeholder="t('team.providerEmpty')"
+              @update:model-value="setProvider"
+            />
+          </div>
+        </div>
+        <div class="settings-row">
+          <Cpu :size="15" class="row-icon" aria-hidden="true" />
           <span class="row-label">{{ t('team.model') }}</span>
           <div class="row-control">
             <TeamSelectField
@@ -125,6 +138,7 @@
           </div>
         </div>
         <div class="settings-row">
+          <Gauge :size="15" class="row-icon" aria-hidden="true" />
           <span class="row-label">{{ t('team.reasoningEffort') }}</span>
           <div class="row-control">
             <TeamSelectField
@@ -134,16 +148,69 @@
             />
           </div>
         </div>
+      </div>
+
+      <div class="settings-group-label">{{ t('team.settingsGroupRules') }}</div>
+      <div class="settings-rows">
         <div class="settings-row">
-          <span class="row-label">{{ t('team.provider') }}</span>
+          <ShieldCheck :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.permissionProfile') }}</span>
           <div class="row-control">
             <TeamSelectField
-              :model-value="form.provider"
-              :options="providerOptions"
-              :placeholder="t('team.providerEmpty')"
-              @update:model-value="setProvider"
+              :model-value="form.permissionProfile"
+              :options="permissionOptions"
+              test-id="agent-permission"
+              @update:model-value="setPermission"
             />
           </div>
+        </div>
+        <div class="settings-row stack">
+          <div class="row-head">
+            <Folder :size="15" class="row-icon" aria-hidden="true" />
+            <span class="row-label">{{ t('team.directoryBindings') }}</span>
+          </div>
+          <div v-for="dir in form.directoryBindings" :key="dir" class="list-row">
+            <span class="list-text" :title="dir" dir="auto">{{ dir }}</span>
+            <button
+              type="button"
+              class="list-remove"
+              :aria-label="t('team.removeDirectory')"
+              @click="removeDirectory(dir)"
+            >
+              <X :size="13" />
+            </button>
+          </div>
+          <p v-if="form.directoryBindings.length === 0" class="list-empty">
+            {{ t('team.directoryNone') }}
+          </p>
+          <button type="button" class="list-add" @click="addDirectory">
+            <FolderPlus :size="13" aria-hidden="true" />
+            <span>{{ t('team.addDirectory') }}</span>
+          </button>
+        </div>
+        <div class="settings-row stack">
+          <div class="row-head">
+            <Puzzle :size="15" class="row-icon" aria-hidden="true" />
+            <span class="row-label">{{ t('team.skills') }}</span>
+          </div>
+          <TeamChipList
+            :model-value="form.skills"
+            :placeholder="t('team.skillsChipPlaceholder')"
+            test-id="agent-skills"
+            @update:model-value="setSkills"
+          />
+        </div>
+        <div class="settings-row stack">
+          <div class="row-head">
+            <Server :size="15" class="row-icon" aria-hidden="true" />
+            <span class="row-label">{{ t('team.mcpServers') }}</span>
+          </div>
+          <TeamChipList
+            :model-value="form.mcpServers"
+            :placeholder="t('team.mcpChipPlaceholder')"
+            test-id="agent-mcp"
+            @update:model-value="setMcpServers"
+          />
         </div>
       </div>
 
@@ -157,13 +224,28 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Pencil, Sparkles, X } from 'lucide-vue-next'
+import {
+  Building2,
+  Cpu,
+  Folder,
+  FolderPlus,
+  Gauge,
+  Pencil,
+  Puzzle,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useTeamStore } from '@/stores/team'
 import { useSettingsStore } from '@/stores/settings'
+import { api } from '@/services/electronAPI'
 import { FALLBACK_MODELS } from '@/lib/providerModels'
 import type { ProviderTarget } from '@/lib/providerConnection'
 import type { TeammatePatch, TeammateSummary } from '@/shared/channels/team'
+import { TEAMMATE_PERMISSION_PROFILES } from '@/shared/channels/team'
+import type { PermissionMode } from '@/shared/channels/claudeCode'
 import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
 import {
   TEAMMATE_AVATAR_FACES,
@@ -175,6 +257,7 @@ import {
   type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
+import TeamChipList from './TeamChipList.vue'
 import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
 
 const props = defineProps<{ teammateId: string }>()
@@ -194,6 +277,10 @@ const form = reactive({
   provider: '',
   model: '',
   reasoningEffort: 'high' as EffortLevel,
+  permissionProfile: 'default' as PermissionMode,
+  directoryBindings: [] as string[],
+  skills: [] as string[],
+  mcpServers: [] as string[],
 })
 
 const avatar = reactive<{
@@ -216,6 +303,10 @@ function syncFrom(teammateValue: TeammateSummary): void {
   form.provider = teammateValue.provider
   form.model = teammateValue.model
   form.reasoningEffort = teammateValue.reasoningEffort
+  form.permissionProfile = teammateValue.permissionProfile
+  form.directoryBindings = [...teammateValue.directoryBindings]
+  form.skills = [...teammateValue.skills]
+  form.mcpServers = [...teammateValue.mcpServers]
   avatar.hue = teammateValue.avatarHue
   avatar.color = teammateValue.avatarColor
   avatar.shape = teammateValue.avatarShape
@@ -290,6 +381,13 @@ const modelOptions = computed<TeamSelectOption[]>(() => {
 
 const effortOptions = computed<TeamSelectOption[]>(() =>
   EFFORT_LEVELS.map((level) => ({ value: level, label: level })),
+)
+
+const permissionOptions = computed<TeamSelectOption[]>(() =>
+  TEAMMATE_PERMISSION_PROFILES.map((mode) => ({
+    value: mode,
+    label: t(`permission.modeSelector.${mode}`),
+  })),
 )
 
 const shapeOptions = computed<TeamSelectOption[]>(() => [
@@ -380,6 +478,41 @@ function setEffort(value: string): void {
   if (!tm || value === tm.reasoningEffort) return
   form.reasoningEffort = value as EffortLevel
   void savePatch({ reasoningEffort: value as EffortLevel })
+}
+
+function setPermission(value: string): void {
+  const tm = current()
+  if (!tm || value === tm.permissionProfile) return
+  form.permissionProfile = value as PermissionMode
+  void savePatch({ permissionProfile: value as PermissionMode })
+}
+
+function setSkills(value: string[]): void {
+  const tm = current()
+  if (!tm) return
+  form.skills = value
+  void savePatch({ skills: value })
+}
+
+function setMcpServers(value: string[]): void {
+  const tm = current()
+  if (!tm) return
+  form.mcpServers = value
+  void savePatch({ mcpServers: value })
+}
+
+async function addDirectory(): Promise<void> {
+  const result = await api.selectFolder()
+  if (result.canceled || result.filePaths.length === 0) return
+  const path = result.filePaths[0]
+  if (form.directoryBindings.includes(path)) return
+  form.directoryBindings = [...form.directoryBindings, path]
+  void savePatch({ directoryBindings: form.directoryBindings })
+}
+
+function removeDirectory(path: string): void {
+  form.directoryBindings = form.directoryBindings.filter((entry) => entry !== path)
+  void savePatch({ directoryBindings: form.directoryBindings })
 }
 
 function saveAvatar(): void {
@@ -596,21 +729,40 @@ function setAvatarFace(value: string): void {
 
 .settings-rows {
   margin: 0 0 22px;
-  border-top: 1px solid var(--surface-border);
-  border-bottom: 1px solid var(--surface-border);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  overflow: hidden;
 }
 
 .settings-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 9px;
   min-height: 42px;
-  padding: 4px 0;
+  padding: 6px 12px;
 
   & + & {
     border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
   }
+
+  &.stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    padding-block: 10px;
+  }
+}
+
+.row-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.row-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .row-label {
@@ -623,8 +775,72 @@ function setAvatarFace(value: string): void {
 .row-control {
   flex: 1;
   min-width: 0;
+  max-width: 210px;
   display: flex;
   justify-content: flex-end;
+  margin-left: auto;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.list-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm-plus);
+  color: var(--text-secondary);
+}
+
+.list-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+}
+
+.list-empty {
+  margin: 0;
+  font-size: var(--text-sm-plus);
+  color: var(--text-muted);
+}
+
+.list-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 9px;
+  border: 1px dashed var(--surface-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm-plus);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+  }
 }
 
 .settings-error {
