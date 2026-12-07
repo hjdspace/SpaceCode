@@ -350,6 +350,28 @@ describe('chat session startup', () => {
     }))
   })
 
+  it('启动载荷可被结构化克隆：响应式数组不能直接过 IPC', async () => {
+    const { useSettingsStore } = await import('../settings')
+    const settings = useSettingsStore()
+    settings.authMethod = 'anthropic_compatible'
+    settings.anthropicConfig = { baseUrl: '', apiKey: 'key-A', haikuModel: '', sonnetModel: 'claude-sonnet', opusModel: '' }
+    const { useChatSessionStore } = await import('../chatSession')
+    const store = useChatSessionStore()
+    // 队友 DM 会把 skills/mcpServers 白名单写到会话记录上，读回来是响应式 Proxy
+    const session = store.createSession('Bot', 'D:/repo', 'dm-cloneable')
+    session.mcpServers = ['github']
+    mocks.getSessionStatus.mockResolvedValue({ isRunning: false })
+
+    await store.initClaudeCodeSession(session.id)
+
+    expect(mocks.startSession).toHaveBeenCalledTimes(1)
+    const config = mocks.startSession.mock.calls[0][1]
+    // Electron IPC 用结构化克隆序列化参数；Proxy 会抛 DataCloneError
+    //（表现为主进程日志「An object could not be cloned.」→ 会话永远起不来）
+    expect(() => structuredClone(config)).not.toThrow()
+    expect(config.mcpServers).toEqual(['github'])
+  })
+
   it('pi 引擎的普通会话同样保留真实模型 id，与定时任务共用一条规则', async () => {
     const { useSettingsStore } = await import('../settings')
     const settings = useSettingsStore()

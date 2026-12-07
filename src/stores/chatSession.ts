@@ -918,7 +918,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         // 队友 DM 的能力白名单（PA-08）：MCP 按清单裁剪 --mcp-config 注入；
         // 技能白名单映射为 Skill(<name>) deny 规则。非队友会话两项皆
         // undefined（不裁剪）；pi 引擎不消费这两项（见 EngineSessionConfig 注释）。
-        mcpServers: session.mcpServers,
+        // 同上：session 是 Vue 响应式 Proxy，数组本身也不是结构化可克隆对象
+        mcpServers: session.mcpServers ? [...session.mcpServers] : undefined,
         disallowedTools: session.skills !== undefined && desiredEngine === 'claude-code'
           ? await resolveDisallowedSkillRules(session.skills, cwd)
           : undefined,
