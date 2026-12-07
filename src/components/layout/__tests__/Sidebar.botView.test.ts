@@ -108,14 +108,15 @@ describe('Sidebar icon rail inside Bot view (fullscreen takeover)', () => {
     wrapper.unmount()
   })
 
-  it('settings button exits Bot view and opens the settings panel', async () => {
+  it('settings button keeps Bot view active and opens the settings overlay', async () => {
     const appStore = useAppStore()
     appStore.enterBotView()
     const wrapper = mountSidebar(pinia)
 
     await wrapper.find('button[aria-label="sidebar.settings"]').trigger('click')
 
-    expect(appStore.botViewActive).toBe(false)
+    // 设置是整页覆盖层：不退出接管，返回设置后仍留在 super agent 工作台
+    expect(appStore.botViewActive).toBe(true)
     expect(appStore.showSettings).toBe(true)
     wrapper.unmount()
   })

@@ -584,6 +584,76 @@ describe('PA-17 channel list & detail', () => {
   })
 })
 
+// ── 频道编辑与恢复 ─────────────────────────────────────────────────────
+
+describe('channel update & restore', () => {
+  it('patches only the provided fields', () => {
+    const db = makeDatabase()
+    const service = makeService(db)
+    const channel = createChannel(service, {
+      name: 'dev',
+      purpose: 'old purpose',
+      directories: ['/src'],
+      coordinatorId: 'tm-1',
+    })
+
+    const updated = service.execute({
+      type: 'team.channel.update',
+      channelId: channel.id,
+      patch: { name: 'dev-2', instructions: 'Coordinate the release.' },
+    }) as ChannelSummary
+
+    expect(updated.name).toBe('dev-2')
+    expect(updated.instructions).toBe('Coordinate the release.')
+    expect(updated.purpose).toBe('old purpose')
+    expect(updated.directories).toEqual(['/src'])
+    expect(updated.coordinatorId).toBe('tm-1')
+  })
+
+  it('rejects an empty patch', () => {
+    const db = makeDatabase()
+    const service = makeService(db)
+    const channel = createChannel(service, { name: 'dev' })
+
+    expectTeamError(
+      () => service.execute({ type: 'team.channel.update', channelId: channel.id, patch: {} }),
+      'invalidChannelInput',
+    )
+  })
+
+  it('rejects editing an archived channel', () => {
+    const db = makeDatabase()
+    const service = makeService(db)
+    const channel = createChannel(service, { name: 'dev' })
+    service.execute({ type: 'team.channel.archive', channelId: channel.id })
+
+    expectTeamError(
+      () => service.execute({
+        type: 'team.channel.update',
+        channelId: channel.id,
+        patch: { name: 'renamed' },
+      }),
+      'channelArchived',
+    )
+  })
+
+  it('restores an archived channel', () => {
+    const db = makeDatabase()
+    const service = makeService(db)
+    const channel = createChannel(service, { name: 'dev' })
+    service.execute({ type: 'team.channel.archive', channelId: channel.id })
+
+    const restored = service.execute({
+      type: 'team.channel.unarchive',
+      channelId: channel.id,
+    }) as ChannelSummary
+
+    expect(restored.archivedAt).toBeNull()
+    const active = service.execute({ type: 'team.channel.list' }) as ChannelSummary[]
+    expect(active.map((entry) => entry.id)).toContain(channel.id)
+  })
+})
+
 // ── 数据库迁移验证 ─────────────────────────────────────────────────────
 
 describe('PA-17 channel database schema', () => {

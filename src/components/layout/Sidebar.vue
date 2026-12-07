@@ -608,12 +608,8 @@ function handleBotClick() {
 }
 
 function handleSettingsClick() {
-  // Bot 视图里点设置：先退出接管，再打开设置面板
-  if (appStore.botViewActive) {
-    appStore.exitBotView()
-    appStore.showSettings = true
-    return
-  }
+  // 设置是整页覆盖层（盖住侧边栏与中间区域）：bot 视图下保持接管状态直接打开，
+  // 返回设置后仍留在 super agent 工作台
   appStore.toggleSettings()
 }
 

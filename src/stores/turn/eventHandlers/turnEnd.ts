@@ -332,13 +332,27 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
             try {
               const artifactsApi = getArtifactsApi()
               if (!artifactsApi?.list) return
-              const { artifacts } = await artifactsApi.list(workingDir, { scanWorkspaceRoot })
+              const { artifacts } = await artifactsApi.list(workingDir, { scanWorkspaceRoot, filterGitignored: true })
               const produced = (artifacts || []).filter((a) => a.mtime >= turnStart - 1000)
-              if (produced.length === 0) return
+              // 跨会话去重：mtime 窗口归因是全局的，同一工作目录下并行会话/进程
+              // 写出的文件谁收口谁认领，同一份文件会被挂到多个会话的产物卡片上。
+              // 同一路径同一 mtime = 同一次写入，只归第一个认领的会话；mtime 变了
+              // 说明文件被重新生成，仍归本会话。
+              const claimed = new Set<string>()
+              for (const other of sink.listSessions?.() ?? []) {
+                if (other.id === sessionId || other.workingDirectory !== workingDir) continue
+                for (const m of other.messages) {
+                  for (const a of m.metadata?.artifacts ?? []) claimed.add(`${a.path}\0${a.mtime}`)
+                }
+              }
+              const owned = claimed.size === 0
+                ? produced
+                : produced.filter(a => !claimed.has(`${a.path}\0${a.mtime}`))
+              if (owned.length === 0) return
               const sess = sink.get(sessionId)
               const target = sess?.messages.find(m => m.id === targetMsgId)
               if (!sess || !target) return
-              target.metadata = { ...(target.metadata || {}), artifacts: produced }
+              target.metadata = { ...(target.metadata || {}), artifacts: owned }
               sess.messages = [...sess.messages]
               sink.persist(sessionId)
 
@@ -347,7 +361,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
               // 正是 issue #40 问题 4 报的"生成的 Excel 看不到实时预览"。
               // design 模式跳过：它有 DesignFileWorkspace 自己的预览区，不去抢。
               if (s.mode !== 'design' && openArtifactPreview) {
-                const previewable = produced
+                const previewable = owned
                   .filter((a) => isAutoPreviewPath(a.path) && !autoPreviewedPaths.has(a.path))
                   .sort((a, b) => b.mtime - a.mtime)
                 if (previewable.length > 0) {

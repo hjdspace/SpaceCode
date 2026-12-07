@@ -10,7 +10,7 @@ import { memoryChannels } from '@/shared/channels/memory'
 import { voiceNamespace } from '@/shared/channels/voice'
 import { factoryNamespace } from '@/shared/channels/factory'
 import { superAgentNamespace } from '@/shared/channels/superAgent'
-import { teamNamespace } from '@/shared/channels/team'
+import { teamNamespace, teamWindowNamespace } from '@/shared/channels/team'
 import { todoNamespace } from '@/shared/channels/todo'
 import { createPreloadBridge, createEventBridge } from '@/shared/preloadBridge'
 import type { CronTask } from '@/services/electronAPI'
@@ -73,8 +73,10 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
     team: {
       ...createPreloadBridge(teamNamespace.channels, ipcRenderer, 'team:'),
       ...createEventBridge(teamNamespace.events, ipcRenderer, 'team:'),
+      ...createPreloadBridge(teamWindowNamespace.channels, ipcRenderer, 'team:'),
     } satisfies import('@/shared/channels/team').TeamRendererApi
-      & import('@/shared/channels/team').TeamEventApi,
+      & import('@/shared/channels/team').TeamEventApi
+      & import('@/shared/channels/team').TeamWindowApi,
 
     // Factory（AI 流水线）API — invoke channels 与事件订阅均表驱动注册
     factory: {

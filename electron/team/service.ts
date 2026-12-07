@@ -60,6 +60,7 @@ import {
   markChannelReadRow,
   normalizeAuthorKind,
   normalizeChannelDirectories,
+  normalizeChannelInstructions,
   normalizeChannelName,
   normalizeChannelPurpose,
   normalizeMemberId,
@@ -72,6 +73,8 @@ import {
   requireActiveChannel,
   requireChannelRow,
   sendChannelMessageRow,
+  unarchiveChannelRow,
+  updateChannelRow,
   listChannelMembersRow,
   getChannelLastMessageRow,
   getChannelUnreadCountRow,
@@ -551,12 +554,20 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return commitLayout(teamId, next)
   }
 
+  /** 布局成员可以是队友，也可以是频道（同一分组结构复用）。 */
+  function layoutMemberExists(teamId: string, memberId: string): boolean {
+    const teammate = withDatabase(() => findTeammateRow(db.connection, teamId, memberId))
+    if (teammate) return true
+    return withDatabase(() => getChannelSummary(db.connection, memberId)?.teamId === teamId)
+  }
+
   function moveLayoutMember(record: Record<string, unknown>): TeamSidebarLayout {
     const teamId = resolveWriteTeamId(record.teamId, false)
     const memberId = record.memberId
     if (!isTeammateId(memberId)) throw teamError('invalidTeammateId')
-    const row = withDatabase(() => findTeammateRow(db.connection, teamId, memberId))
-    if (!row) throw teamError('teammateNotFound', { teammateId: memberId })
+    if (!layoutMemberExists(teamId, memberId)) {
+      throw teamError('teammateNotFound', { teammateId: memberId })
+    }
 
     const layout = readLayout(teamId)
     let groupId: string | null = null
@@ -569,10 +580,9 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     if (rawBefore !== undefined && rawBefore !== null) {
       if (!isTeammateId(rawBefore)) throw teamError('invalidTeammateId')
       const anchor = rawBefore
-      const beforeRow = withDatabase(() =>
-        findTeammateRow(db.connection, teamId, anchor),
-      )
-      if (!beforeRow) throw teamError('teammateNotFound', { teammateId: anchor })
+      if (!layoutMemberExists(teamId, anchor)) {
+        throw teamError('teammateNotFound', { teammateId: anchor })
+      }
       // 锚点必须已在目标分组，否则插入位置无意义
       const anchorGroup = layout.memberAssignments[anchor] ?? null
       if (anchorGroup !== groupId) throw teamError('invalidLayout')
@@ -754,13 +764,16 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   function createChannel(record: Record<string, unknown>): ChannelSummary {
     const name = normalizeChannelName(record.name)
     const purpose = normalizeChannelPurpose(record.purpose)
+    const instructions = normalizeChannelInstructions(record.instructions)
     const directories = normalizeChannelDirectories(record.directories)
     const coordinatorId = record.coordinatorId == null ? null : normalizeMemberId(record.coordinatorId)
     const teamId = resolveWriteTeamId(record.teamId, true)
     const id = newChannelId()
     const at = now().toISOString()
     const channel = withDatabase(() =>
-      createChannelRow(db.connection, { id, teamId, name, purpose, directories, coordinatorId, at }),
+      createChannelRow(db.connection, {
+        id, teamId, name, purpose, instructions, directories, coordinatorId, at,
+      }),
     )
     publish('changed')
     return channel
@@ -777,6 +790,65 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const channel = withDatabase(() => {
       requireChannelRow(db.connection, channelId)
       return archiveChannelRow(db.connection, channelId, at)
+    })
+    publish('changed')
+    return channel
+  }
+
+  /** 恢复已归档频道：重新加入活跃列表，历史与成员保持不变。 */
+  function unarchiveChannel(record: Record<string, unknown>): ChannelSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    resolveWriteTeamId(record.teamId, false)
+    const at = now().toISOString()
+    const channel = withDatabase(() => {
+      requireChannelRow(db.connection, channelId)
+      return unarchiveChannelRow(db.connection, channelId, at)
+    })
+    publish('changed')
+    return channel
+  }
+
+  /** 编辑频道：只写显式提供的字段，未提供的保持原值。 */
+  function updateChannel(record: Record<string, unknown>): ChannelSummary {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const patchRecord = record.patch
+    if (typeof patchRecord !== 'object' || patchRecord === null || Array.isArray(patchRecord)) {
+      throw teamError('invalidChannelInput')
+    }
+    const patch = patchRecord as Record<string, unknown>
+    const next: {
+      name?: string
+      purpose?: string
+      instructions?: string
+      directories?: string[]
+      coordinatorId?: string | null
+    } = {}
+    if ('name' in patch) next.name = normalizeChannelName(patch.name)
+    if ('purpose' in patch) next.purpose = normalizeChannelPurpose(patch.purpose)
+    if ('instructions' in patch) next.instructions = normalizeChannelInstructions(patch.instructions)
+    if ('directories' in patch) next.directories = normalizeChannelDirectories(patch.directories)
+    if ('coordinatorId' in patch) {
+      next.coordinatorId = patch.coordinatorId == null
+        ? null
+        : normalizeMemberId(patch.coordinatorId)
+    }
+    if (Object.keys(next).length === 0) throw teamError('invalidChannelInput')
+
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const at = now().toISOString()
+    const channel = withDatabase(() => {
+      const existing = getChannelSummary(db.connection, channelId)
+      if (!existing || existing.teamId !== teamId) {
+        throw teamError('channelNotFound', { channelId })
+      }
+      requireActiveChannel(db.connection, channelId)
+      return updateChannelRow(db.connection, { channelId, patch: next, at })
     })
     publish('changed')
     return channel
@@ -1545,6 +1617,10 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return createChannel(record)
       case 'team.channel.archive':
         return archiveChannel(record)
+      case 'team.channel.update':
+        return updateChannel(record)
+      case 'team.channel.unarchive':
+        return unarchiveChannel(record)
       case 'team.channel.addMember':
         return addChannelMember(record)
       case 'team.channel.removeMember':

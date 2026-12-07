@@ -201,7 +201,12 @@ async function handleNewTopic() {
 }
 
 onMounted(() => {
-  if (!appStore.activeCenterTab || appStore.activeCenterTab === 'chat') {
+  // 从会话等非 bot 标签进入时落到 Router DM（super agent 工作台主页）；
+  // 已在 bot 标签（Router/队友/频道）上则保持原样
+  const tab = appStore.activeCenterTab
+  const isBotTab = tab === 'teammate-router' || tab === 'super-agent'
+    || tab.startsWith('teammate-') || tab.startsWith('channel-')
+  if (!tab || !isBotTab) {
     appStore.openRouterTab()
   }
 })

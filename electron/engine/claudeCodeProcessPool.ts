@@ -60,7 +60,6 @@ export class ClaudeCodeProcessPool {
   /** 预热拉起且从未转发过用户消息的 sessionId → 预热时刻；超时由 sweep 挂起回收。 */
   private warmedSessions: Map<string, number> = new Map()
   private recycleTimer: ReturnType<typeof setInterval> | null = null
-  private mainWindow: BrowserWindow | null = null
   private routeEventListeners: Array<(sessionId: string, eventType: string, data: unknown) => void> = []
   private poolHandlers: Map<
     string,
@@ -75,8 +74,9 @@ export class ClaudeCodeProcessPool {
     }
   > = new Map()
 
-  setMainWindow(window: BrowserWindow) {
-    this.mainWindow = window
+  // 事件改为广播到所有窗口（独立助手窗口也算），不再持有单个主窗口引用。
+  setMainWindow(_window: BrowserWindow): void {
+    // no-op：保留接口，供 EngineFactory 统一装配。
   }
 
   /** 注册事件路由监听器，返回取消订阅函数 */
@@ -785,7 +785,9 @@ export class ClaudeCodeProcessPool {
 
   private routeEvent(sessionId: string, eventType: string, data: unknown) {
     const shortSid = sessionId.slice(0, 8)
-    const windowAvailable = this.mainWindow && !this.mainWindow.isDestroyed()
+    // 事件广播到所有窗口：独立助手窗口（agentWindow）也要看到同一会话的流式输出。
+    const rendererWindows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed())
+    const windowAvailable = rendererWindows.length > 0
 
     // 路由日志只留低频边界事件。逐消息/逐 delta 的类型（user、assistant、tool_use、
     // tool_result、stream_event、log…）不再逐条输出：sdkMessage / processRaw 已逐条落盘，
@@ -813,7 +815,9 @@ export class ClaudeCodeProcessPool {
       if (!channel) {
         warn('ProcessPool', `[${shortSid}] Event type not in channel table, dropped: ${eventType}`)
       } else {
-        this.mainWindow!.webContents.send(channel, { sessionId, data })
+        for (const win of rendererWindows) {
+          win.webContents.send(channel, { sessionId, data })
+        }
       }
     } else {
       warn('ProcessPool', `[${shortSid}] Cannot route event to renderer | windowAvailable=${windowAvailable} | type=${eventType}`)

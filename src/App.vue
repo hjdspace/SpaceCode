@@ -1,5 +1,9 @@
 <template>
-  <div class="app-container" :data-theme="appStore.theme">
+  <AgentWindowView
+    v-if="agentWindowTeammateId"
+    :teammate-id="agentWindowTeammateId"
+  />
+  <div v-else class="app-container" :data-theme="appStore.theme">
     <TitleBar @open-changelog="handleOpenChangelog" />
     <div class="main-content" ref="mainContent">
       <!-- Bot UI 模式：保留最左侧图标导航栏，右侧由 BotLayout 接管 -->
@@ -34,10 +38,7 @@
         <div class="center-panel" v-show="!appStore.infoPanelFullscreen">
           <OnboardingBanner v-if="!appStore.showSettings" />
           <div class="center-content">
-            <KeepAlive v-if="appStore.showSettings">
-              <SettingsPanel />
-            </KeepAlive>
-            <SkillsManager v-else-if="appStore.showSkillsManager" />
+            <SkillsManager v-if="appStore.showSkillsManager" />
             <OldSkillsManager v-else-if="appStore.showOldSkills" />
             <AgentManager v-else-if="appStore.showAgentManager" />
             <McpManager v-else-if="appStore.showMCPManager" />
@@ -81,6 +82,12 @@
           :style="appStore.infoPanelFullscreen ? undefined : { width: rightWidth + 'px' }"
         />
       </template>
+
+      <!-- 设置整页覆盖层：盖住侧边栏（会话列表 / Bot 工作台）与中间聊天区域。
+           底层布局保持挂载，返回后原样恢复 —— 会话模式回到之前的 chat，bot 模式仍留在 super agent -->
+      <KeepAlive>
+        <SettingsPanel v-if="appStore.showSettings" class="settings-overlay" />
+      </KeepAlive>
     </div>
     <ConnectMobileDialog
       v-if="appStore.showConnectMobile"
@@ -120,6 +127,7 @@ import { useH5Mirror } from '@/composables/useH5Mirror'
 import { useGlobalKeydown } from '@/composables/useGlobalKeydown'
 import { useResizablePanel } from '@/composables/useResizablePanel'
 import { recordRecentProjectRoot } from '@/utils/recentProjectRoots'
+import { readAgentWindowTarget } from '@/lib/agentWindowLaunch'
 
 /** 统一的页面级异步组件配置：chunk 加载期间渲染骨架屏，避免白屏。 */
 function lazyPage(loader: () => Promise<{ default: Component }>) {
@@ -131,6 +139,10 @@ function lazyPage(loader: () => Promise<{ default: Component }>) {
 }
 
 const BotLayout = defineAsyncComponent(() => import('./components/bot/BotLayout.vue'))
+const AgentWindowView = defineAsyncComponent(() => import('./components/bot/AgentWindowView.vue'))
+
+/** 独立助手窗口：只渲染该助手的对话，不初始化主界面布局。 */
+const agentWindowTeammateId = readAgentWindowTarget()
 const DesignPage = lazyPage(() => import('./components/design/DesignPage.vue'))
 // 右侧面板整棵模块树（xterm / @git-diff-view / 各 viewer）随此 chunk 首次加载。
 // 抽出 loader 供启动后空闲预热，避免首次点击 subagent 卡片等入口时现场加载导致数秒卡顿。
@@ -535,6 +547,15 @@ onUnmounted(() => {
   flex: 1;
   display: flex;
   overflow: hidden;
+  position: relative;
+}
+
+/* 设置整页覆盖层：压在整个 .main-content（侧边栏 + 中间区域）之上，TitleBar 之下 */
+.settings-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 300;
+  background: var(--bg-primary);
 }
 
 /*

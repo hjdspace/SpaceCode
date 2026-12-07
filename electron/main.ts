@@ -85,6 +85,7 @@ import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize
 import { TeamDatabaseError } from './team/database'
 import { createTeamService } from './team/service'
 import { registerTeamIPCHandlers } from './team/teamIpc'
+import { registerAgentWindowIPC } from './windows/agentWindow'
 import { registerVoiceShortcut, unregisterVoiceShortcut } from './voice/voiceShortcut'
 
 // claudeCode handler channel 名从表派生 — main.ts 侧仅 engineSourceChanged 一个 handler
@@ -313,6 +314,9 @@ app.whenReady().then(async () => {
   const { createMenu } = await import('./windows/menu')
   createWindow(terminalManager, createMenu)
   info('Startup', `Window created | elapsed=${Date.now() - startTime}ms`)
+
+  registerAgentWindowIPC()
+  info('Startup', 'Agent window IPC registered')
 
   // ── Register domain IPC handlers ──────────────────────────────
   registerGitIPCHandlers()

@@ -91,6 +91,14 @@ export function normalizeChannelPurpose(value: unknown): string {
   return value
 }
 
+/** 校验频道指令（长文本）：缺省空串，非空时不超 message 长度上限。 */
+export function normalizeChannelInstructions(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw teamError('invalidChannelInput')
+  if (value.length > TEAM_CHANNEL_MESSAGE_MAX_LENGTH) throw teamError('invalidChannelInput')
+  return value
+}
+
 /** 校验绑定目录列表：不超数量上限，每条非空且长度受限。 */
 export function normalizeChannelDirectories(value: unknown): string[] {
   if (value === undefined || value === null) return []
@@ -227,12 +235,14 @@ function rowToChannelSummary(row: ChannelRow): ChannelSummary {
   let dirs: string[] = []
   let name = ''
   let purpose = ''
+  let instructions = ''
   let coordinatorId: string | null = null
   try {
     const json = JSON.parse(row.channel_json) as unknown
     if (isRecord(json)) {
       if (typeof json.name === 'string') name = json.name
       if (typeof json.purpose === 'string') purpose = json.purpose
+      if (typeof json.instructions === 'string') instructions = json.instructions
       if (typeof json.coordinatorId === 'string') coordinatorId = json.coordinatorId
       if (Array.isArray(json.directories)) {
         dirs = json.directories.filter(
@@ -248,6 +258,7 @@ function rowToChannelSummary(row: ChannelRow): ChannelSummary {
     teamId: row.team_id,
     name,
     purpose,
+    instructions,
     directories: dirs,
     coordinatorId,
     archivedAt: row.archived_at,
@@ -285,6 +296,7 @@ export interface CreateChannelOptions {
   teamId: string
   name: string
   purpose: string
+  instructions?: string
   directories: string[]
   coordinatorId?: string | null
   at: string
@@ -294,8 +306,10 @@ export function createChannelRow(
   db: DatabaseType,
   options: CreateChannelOptions,
 ): ChannelSummary {
-  const { id, teamId, name, purpose, directories, coordinatorId = null, at } = options
-  const channelJson = JSON.stringify({ name, purpose, directories, coordinatorId })
+  const {
+    id, teamId, name, purpose, instructions = '', directories, coordinatorId = null, at,
+  } = options
+  const channelJson = JSON.stringify({ name, purpose, instructions, directories, coordinatorId })
   db.prepare(
     `INSERT INTO channels(id, team_id, channel_json, archived_at, created_at, updated_at)
      VALUES (?, ?, ?, NULL, ?, ?)`,
@@ -501,6 +515,59 @@ export function archiveChannelRow(
   db.prepare(
     'UPDATE channels SET archived_at = ?, updated_at = ? WHERE id = ?',
   ).run(at, at, channelId)
+
+  const row = db
+    .prepare('SELECT * FROM channels WHERE id = ?')
+    .get(channelId) as ChannelRow
+  return rowToChannelSummary(row)
+}
+
+/** 恢复归档频道：清除 archived_at，频道重新出现在活跃列表。 */
+export function unarchiveChannelRow(
+  db: DatabaseType,
+  channelId: string,
+  at: string,
+): ChannelSummary {
+  db.prepare(
+    'UPDATE channels SET archived_at = NULL, updated_at = ? WHERE id = ?',
+  ).run(at, channelId)
+
+  const row = db
+    .prepare('SELECT * FROM channels WHERE id = ?')
+    .get(channelId) as ChannelRow
+  return rowToChannelSummary(row)
+}
+
+/** 更新频道可编辑字段；缺省字段保持原值。 */
+export function updateChannelRow(
+  db: DatabaseType,
+  options: {
+    channelId: string
+    patch: {
+      name?: string
+      purpose?: string
+      instructions?: string
+      directories?: string[]
+      coordinatorId?: string | null
+    }
+    at: string
+  },
+): ChannelSummary {
+  const { channelId, patch, at } = options
+  const current = getChannelSummary(db, channelId)
+  if (!current) throw teamError('channelNotFound', { channelId })
+  const next = {
+    name: patch.name ?? current.name,
+    purpose: patch.purpose ?? current.purpose,
+    instructions: patch.instructions ?? current.instructions ?? '',
+    directories: patch.directories ?? current.directories,
+    coordinatorId: patch.coordinatorId === undefined
+      ? current.coordinatorId ?? null
+      : patch.coordinatorId,
+  }
+  db.prepare(
+    'UPDATE channels SET channel_json = ?, updated_at = ? WHERE id = ?',
+  ).run(JSON.stringify(next), at, channelId)
 
   const row = db
     .prepare('SELECT * FROM channels WHERE id = ?')

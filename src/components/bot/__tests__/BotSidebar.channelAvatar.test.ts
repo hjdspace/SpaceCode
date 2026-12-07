@@ -2,14 +2,52 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 const stores = vi.hoisted(() => ({
-  app: { activeCenterTab: '', exitBotView: vi.fn() },
+  app: {
+    activeCenterTab: '',
+    exitBotView: vi.fn(),
+    openTeammateTab: vi.fn(),
+    openChannelTab: vi.fn(),
+    openWorkerTab: vi.fn(),
+    openRouterTab: vi.fn(),
+    openTeammateSettings: vi.fn(),
+    openChannelSettings: vi.fn(),
+    closeCenterTab: vi.fn(),
+    closeInfoTab: vi.fn(),
+    centerTabs: [] as unknown[],
+  },
   team: {
     teammates: [] as unknown[],
-    layout: { memberAssignments: {}, memberOrder: [] as string[] },
+    layout: { memberAssignments: {}, memberOrder: [] as string[], groups: [] as unknown[] },
     ensureLoaded: vi.fn(async () => {}),
     teammateById: vi.fn(() => null),
+    moveMember: vi.fn(async () => null),
+    archiveTeammate: vi.fn(async () => null),
+    createTeammate: vi.fn(),
   },
-  channel: { channels: [] as unknown[], ensureLoaded: vi.fn(async () => {}) },
+  channel: {
+    channels: [] as unknown[],
+    archivedChannels: [] as unknown[],
+    ensureLoaded: vi.fn(async () => {}),
+    channelById: vi.fn(() => undefined),
+    markRead: vi.fn(async () => {}),
+    unarchiveChannel: vi.fn(async () => null),
+    archiveChannel: vi.fn(async () => null),
+  },
+  teamDm: {
+    dmSessionByTeammate: vi.fn(() => null),
+    unreadCount: vi.fn(() => 0),
+    markTeammateRead: vi.fn(),
+    markTeammateUnread: vi.fn(),
+    createDmTopic: vi.fn(),
+  },
+  prefs: {
+    pinnedItems: vi.fn(() => []),
+    isAgentHidden: vi.fn(() => false),
+    togglePin: vi.fn(),
+    hideAgent: vi.fn(),
+    restoreAgent: vi.fn(),
+    forget: vi.fn(),
+  },
   superAgent: {
     attentionCount: 0,
     reviewRemindedCount: 0,
@@ -25,6 +63,9 @@ vi.mock('vue-i18n', () => ({
 vi.mock('@/stores/app', () => ({ useAppStore: () => stores.app }))
 vi.mock('@/stores/team', () => ({ useTeamStore: () => stores.team }))
 vi.mock('@/stores/channel', () => ({ useChannelStore: () => stores.channel }))
+vi.mock('@/stores/teamDm', () => ({ useTeamDmStore: () => stores.teamDm }))
+vi.mock('@/stores/teamSidebarPrefs', () => ({ useTeamSidebarPrefsStore: () => stores.prefs }))
+vi.mock('@/stores/turn', () => ({ useTurnStore: () => ({ getIsLoading: () => false }) }))
 vi.mock('@/stores/chatSession', () => ({ useChatSessionStore: () => ({ getSession: () => null }) }))
 vi.mock('@/stores/superAgent', () => ({ useSuperAgentStore: () => stores.superAgent }))
 

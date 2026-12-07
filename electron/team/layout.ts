@@ -167,11 +167,11 @@ function walksBackToSelf(group: TeamGroup, byId: Map<string, TeamGroup>): boolea
  * 读取修复：
  *  - 父级不存在 / 指向自己或祖先（环）→ 提升为顶层；
  *  - 嵌套超过层数上限 → 重挂到「恰好达上限」的祖先下（OpenBot 同款语义）；
- *  - 成员引用对齐当前队友名单：失效条目剔除，缺失队友按创建顺序补到末尾。
+ *  - 成员引用对齐当前成员名单（队友 + 频道）：失效条目剔除，缺失成员按创建顺序补到末尾。
  */
 export function healTeamSidebarLayout(
   layout: TeamSidebarLayout,
-  teammateIds: string[],
+  memberIds: string[],
 ): TeamSidebarLayout {
   const byId = new Map(layout.groups.map((group) => [group.id, group]))
   const groups: TeamGroup[] = []
@@ -198,14 +198,14 @@ export function healTeamSidebarLayout(
   const groupIds = new Set(groups.map((group) => group.id))
   const memberAssignments: Record<string, string> = {}
   for (const [memberId, groupId] of Object.entries(layout.memberAssignments)) {
-    if (teammateIds.includes(memberId) && groupIds.has(groupId)) {
+    if (memberIds.includes(memberId) && groupIds.has(groupId)) {
       memberAssignments[memberId] = groupId
     }
   }
 
-  const known = new Set(teammateIds)
+  const known = new Set(memberIds)
   const memberOrder = layout.memberOrder.filter((id) => known.has(id))
-  for (const id of teammateIds) {
+  for (const id of memberIds) {
     if (!memberOrder.includes(id)) memberOrder.push(id)
   }
 
@@ -221,13 +221,22 @@ export function readTeamSidebarLayout(db: DatabaseType, teamId: string): TeamSid
   const snapshot = parseTeamLayoutSnapshot(row.snapshot_json)
   if (!snapshot) return defaultTeamSidebarLayout()
   const { version: _version, ...layout } = snapshot
-  return healTeamSidebarLayout(layout, listTeammateIds(db))
+  // 成员 ID 同时接受队友与频道：分组成员可以和队友同构复用（见 TeamSidebarLayout 注释）。
+  return healTeamSidebarLayout(layout, [...listTeammateIds(db), ...listChannelIds(db)])
 }
 
 /** 全量队友 ID（含已归档），按创建顺序；布局修复用它对齐成员引用。 */
 export function listTeammateIds(db: DatabaseType): string[] {
   const rows = db
     .prepare('SELECT id FROM teammates ORDER BY created_at ASC, id ASC')
+    .all() as Array<{ id: string }>
+  return rows.map((row) => row.id)
+}
+
+/** 全量频道 ID（含已归档），按创建顺序；频道也可作为布局成员。 */
+export function listChannelIds(db: DatabaseType): string[] {
+  const rows = db
+    .prepare('SELECT id FROM channels ORDER BY created_at ASC, id ASC')
     .all() as Array<{ id: string }>
   return rows.map((row) => row.id)
 }

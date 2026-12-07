@@ -21,6 +21,15 @@
       />
       <ToolDiffViewer v-else-if="mode === 'tool-diff'" />
 
+      <AgentSettingsPanel
+        v-else-if="mode === 'team-agent-settings' && agentSettingsId"
+        :teammate-id="agentSettingsId"
+      />
+      <ChannelSettingsPanel
+        v-else-if="mode === 'team-channel-settings' && channelSettingsId"
+        :channel-id="channelSettingsId"
+      />
+
       <ArtifactsPanel v-else-if="mode === 'artifacts'" />
 
       <ImageViewer
@@ -175,7 +184,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { WebviewTag } from 'electron'
-import { useAppStore } from '@/stores/app'
+import { useAppStore, type TeamAgentSettingsTabData, type TeamChannelSettingsTabData } from '@/stores/app'
 import { api } from '@/services/electronAPI'
 import { useI18n } from 'vue-i18n'
 import { Loader2, ArrowLeft, ArrowRight, RotateCw, ExternalLink, Camera, MousePointerSquareDashed, ArrowUp, ChevronUp, ChevronDown } from 'lucide-vue-next'
@@ -192,6 +201,8 @@ import ImageViewer from '../common/ImageViewer.vue'
 import ToolDiffViewer from '../common/ToolDiffViewer.vue'
 import SubagentPanel from './SubagentPanel.vue'
 import SideTaskPanel from './SideTaskPanel.vue'
+import AgentSettingsPanel from '../team/AgentSettingsPanel.vue'
+import ChannelSettingsPanel from '../team/ChannelSettingsPanel.vue'
 import WorkerLivePanel from '../superAgent/WorkerLivePanel.vue'
 import {
   INSPECTOR_SCRIPT,
@@ -206,6 +217,18 @@ const { t } = useI18n()
 
 const mode = computed(() => appStore.infoPanelMode)
 const showLauncher = computed(() => appStore.panelHome || appStore.infoPanelTabs.length === 0)
+
+const agentSettingsId = computed(() => {
+  const tab = appStore.activeInfoTab
+  if (tab?.type !== 'team-agent-settings') return ''
+  return (tab.data as TeamAgentSettingsTabData | null)?.teammateId ?? ''
+})
+
+const channelSettingsId = computed(() => {
+  const tab = appStore.activeInfoTab
+  if (tab?.type !== 'team-channel-settings') return ''
+  return (tab.data as TeamChannelSettingsTabData | null)?.channelId ?? ''
+})
 
 /** Electron <webview> DOM 事件参数的最小局部声明（模板中为原生自定义元素，无组件类型可依赖） */
 interface WebviewNavigateEvent {
@@ -532,6 +555,12 @@ watch(() => appStore.webviewUrl, () => {
 
 // Worker 镜像面板：时间线自己滚动，外层不滚 —— 底部悬浮的接管按钮才能固定在可见区域
 .info-panel.worker .panel-content {
+  overflow: hidden;
+}
+
+// 助手/频道设置：面板内部自己滚动，外层不滚
+.info-panel.team-agent-settings .panel-content,
+.info-panel.team-channel-settings .panel-content {
   overflow: hidden;
 }
 

@@ -20,6 +20,8 @@ import {
   type TeamCommand,
   type TeamErrorPayload,
   type TeamSidebarLayout,
+  type TeammateDraft,
+  type TeammatePatch,
   type TeammateSummary,
 } from '@/shared/channels/team'
 
@@ -147,12 +149,75 @@ export const useTeamStore = defineStore('team', () => {
     })
   }
 
+  /** 编辑队友；成功后投影回流，侧边栏与设置面板同步更新。 */
+  async function updateTeammate(
+    teammateId: string,
+    patch: TeammatePatch,
+  ): Promise<TeamErrorPayload | null> {
+    return runTeammateCommand({
+      type: 'team.teammate.update',
+      teammateId,
+      patch,
+    })
+  }
+
+  /** 创建队友；成功返回新实体，失败返回稳定错误载荷。 */
+  async function createTeammate(
+    draft: TeammateDraft,
+  ): Promise<TeammateSummary | TeamErrorPayload> {
+    try {
+      const result = await api.team.command({ type: 'team.teammate.create', teammate: draft })
+      if (result.ok) return result.value as TeammateSummary
+      return result.error
+    } catch (err) {
+      console.warn('[team] create teammate failed:', err)
+      return {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+    }
+  }
+
+  /** 归档队友（UI 中的「删除助手」）：未完成工单交接后从名单移除。 */
+  async function archiveTeammate(
+    teammateId: string,
+    handoverTeammateId?: string,
+  ): Promise<TeamErrorPayload | null> {
+    return runTeammateCommand({
+      type: 'team.teammate.archive',
+      teammateId,
+      ...(handoverTeammateId ? { handoverTeammateId } : {}),
+    })
+  }
+
+  async function runTeammateCommand(command: TeamCommand): Promise<TeamErrorPayload | null> {
+    try {
+      const result = await api.team.command(command)
+      return result.ok ? null : result.error
+    } catch (err) {
+      console.warn('[team] teammate command failed:', err)
+      return {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+    }
+  }
+
   return {
     teammates,
     layout,
     loaded,
     ensureLoaded,
     teammateById,
+    createTeammate,
+    updateTeammate,
+    archiveTeammate,
     createGroup,
     renameGroup,
     deleteGroup,

@@ -2,7 +2,7 @@ import { electronAPI } from './_context'
 import type { ArtifactEntry, ArtifactsWatchStatus } from '../electronAPI'
 
 export const artifacts = {
-  list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean }): Promise<{ artifacts: ArtifactEntry[] }> =>
+  list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean; filterGitignored?: boolean }): Promise<{ artifacts: ArtifactEntry[] }> =>
     electronAPI?.artifacts?.list(workingDir, options) || Promise.resolve({ artifacts: [] }),
   open: (filePath: string): Promise<{ success: boolean; error?: string }> =>
     electronAPI?.artifacts?.open(filePath) || Promise.resolve({ success: false }),

@@ -12,8 +12,9 @@
  */
 
 import { ipcMain, shell, BrowserWindow } from 'electron'
-import { join } from 'path'
+import { join, relative, sep } from 'path'
 import { readdirSync, statSync, existsSync, watch, type FSWatcher } from 'fs'
+import { spawn } from 'child_process'
 
 export interface ArtifactEntry {
   name: string
@@ -54,6 +55,12 @@ export interface ArtifactListOptions {
    * 所以这一路只收交付物类型，避免把整棵项目树报成"本次产物"。
    */
   scanWorkspaceRoot?: boolean
+  /**
+   * 用 git check-ignore 过滤被 gitignore 的文件：被忽略的路径是应用/工具自身
+   * 资源（构建产物、构建期生成的素材），不是会话交付物。只对回合收口的
+   * 产物卡片生效；outputs/ 实时面板不受影响。
+   */
+  filterGitignored?: boolean
 }
 
 /**
@@ -69,6 +76,67 @@ const DELIVERABLE_EXTS = new Set([
   // 网页与图片
   'html', 'htm', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp',
 ])
+
+const GIT_BINARY = process.platform === 'win32' ? 'git.exe' : 'git'
+// 实测部分 Windows 环境（AV/EDR 逐进程扫描）git.exe 冷启动要 4~9s；
+// 给足余量，超时按失败处理、原样放行。
+const GIT_CHECK_IGNORE_TIMEOUT_MS = 15_000
+
+/**
+ * 用 git check-ignore 过滤被 gitignore 的文件。
+ *
+ * mtime 窗口归因区分不了"文件是谁写的"：应用/工具自身的构建期资源
+ * （如 predev/prebuild 重新生成的 public/bloub 头像素材，一次上百个
+ * webp）mtime 落进回合窗口就被整批挂成"本轮产物"。被 gitignore 的
+ * 路径不是会话交付物 —— 过滤掉。
+ *
+ * outputs/ 约定目录（含 .claude/commands 下各命令的 outputs/ 后备路径）豁免：
+ * 目录本身就是交付物承诺，用户把 outputs/ 写进 .gitignore 不能让
+ * 产物卡片消失。非 git 工作区或 git 调用失败时原样放行（宁可多报
+ * 不可漏报）。
+ */
+export async function filterGitIgnored(workingDir: string, artifacts: ArtifactEntry[]): Promise<ArtifactEntry[]> {
+  if (!workingDir || artifacts.length === 0) return artifacts
+  const outputsPrefix = join(workingDir, OUTPUTS_DIRNAME) + sep
+  const commandsPrefix = join(workingDir, '.claude', 'commands') + sep
+  const isConventional = (path: string) => path.startsWith(outputsPrefix) || path.startsWith(commandsPrefix)
+  const candidates = artifacts.filter(a => !isConventional(a.path))
+  if (candidates.length === 0) return artifacts
+
+  const relOf = (p: string) => relative(workingDir, p).split(sep).join('/')
+  let ignored: Set<string>
+  try {
+    ignored = await gitCheckIgnore(workingDir, candidates.map(a => relOf(a.path)))
+  } catch {
+    return artifacts
+  }
+  if (ignored.size === 0) return artifacts
+  return artifacts.filter(a => isConventional(a.path) || !ignored.has(relOf(a.path)))
+}
+
+/**
+ * check-ignore 退出码 1 = 没有任何路径被忽略（正常情形），其余非零按失败处理。
+ * 路径清单走 stdin：`--stdin` 要求 EOF 才结算，必须显式 end —— execFile 挂起
+ * 不写 stdin 会让 git 永远等下去。
+ */
+function gitCheckIgnore(workingDir: string, relPaths: string[]): Promise<Set<string>> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(GIT_BINARY, ['-C', workingDir, 'check-ignore', '--stdin', '-z'], {
+      timeout: GIT_CHECK_IGNORE_TIMEOUT_MS,
+      windowsHide: true,
+    })
+    let stdout = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stdin.on('error', () => { /* git 提前退出时的 EPIPE，交给 close 判定 */ })
+    child.on('error', reject)
+    child.on('close', code => {
+      if (code === 0) return resolve(new Set(stdout.split('\0').filter(Boolean)))
+      if (code === 1 && !stdout) return resolve(new Set())
+      reject(new Error(`git check-ignore exited with ${code ?? 'signal'}`))
+    })
+    child.stdin.end(relPaths.join('\0') + '\0')
+  })
+}
 
 export function listArtifacts(
   workingDir: string,
@@ -301,7 +369,9 @@ export function stopArtifactsWatch(): void {
 
 export function registerArtifactsIPCHandlers(): void {
   ipcMain.handle('artifacts:list', async (_e, workingDir: string, options?: ArtifactListOptions) => {
-    return { artifacts: listArtifacts(workingDir, options) }
+    const artifacts = listArtifacts(workingDir, options)
+    if (!options?.filterGitignored) return { artifacts }
+    return { artifacts: await filterGitIgnored(workingDir, artifacts) }
   })
 
   ipcMain.handle('artifacts:open', async (_e, filePath: string) => {

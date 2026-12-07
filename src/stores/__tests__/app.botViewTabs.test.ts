@@ -120,3 +120,56 @@ describe('队友新话题 tab', () => {
     expect(app.activeCenterTab).toBe('teammate-router')
   })
 })
+
+describe('退出 Bot 视图恢复进入前的中置标签', () => {
+  it('会话 tab：bot 视图切到 Router 后退出，恢复之前的会话聊天页', () => {
+    const app = useAppStore()
+    app.activeCenterTab = 'session-before-bot'
+    app.enterBotView()
+    app.openRouterTab()
+    expect(app.activeCenterTab).toBe('teammate-router')
+
+    app.exitBotView()
+
+    expect(app.activeCenterTab).toBe('session-before-bot')
+  })
+
+  it('默认 chat：退出后回到 chat', () => {
+    const app = useAppStore()
+    app.enterBotView()
+    app.openRouterTab()
+
+    app.exitBotView()
+
+    expect(app.activeCenterTab).toBe('chat')
+  })
+
+  it('进入前的 tab 已在 bot 视图里被关闭时，回退到 chat', () => {
+    const app = useAppStore()
+    app.openTeammateTab('tm-1', 'Scout')
+    expect(app.activeCenterTab).toBe('teammate-tm-1')
+
+    app.enterBotView()
+    app.openRouterTab()
+    app.closeCenterTab('teammate-tm-1')
+    app.exitBotView()
+
+    expect(app.activeCenterTab).toBe('chat')
+  })
+
+  it('再进入 bot 视图时重新记录当前标签，重复退出不复活旧值', () => {
+    const app = useAppStore()
+    app.activeCenterTab = 'session-first'
+    app.enterBotView()
+    app.exitBotView()
+    expect(app.activeCenterTab).toBe('session-first')
+
+    // 第二次进入后切到别的会话，退出应恢复第二段的标签而不是 session-first
+    app.activeCenterTab = 'session-second'
+    app.enterBotView()
+    app.openRouterTab()
+    app.exitBotView()
+
+    expect(app.activeCenterTab).toBe('session-second')
+  })
+})

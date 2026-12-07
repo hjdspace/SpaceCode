@@ -88,77 +88,222 @@
         </button>
       </div>
 
-      <!-- 队友列表 -->
-      <div class="sidebar-section">
-        <div class="section-label">
-          <span>{{ t('sidebar.botView.sidebar.agents') }}</span>
+      <!-- 搜索模式：平铺结果，不渲染分组/置顶/隐藏 -->
+      <template v-if="query">
+        <div v-if="filteredAgents.length > 0" class="sidebar-section">
+          <div class="section-label"><span>{{ t('sidebar.botView.sidebar.agents') }}</span></div>
+          <BotAgentRow
+            v-for="tm in filteredAgents"
+            :key="tm.id"
+            :teammate="tm"
+            :active="selectedKind === 'teammate' && selectedId === tm.id"
+            @select="selectTeammate(tm.id, tm.name)"
+            @menu="openAgentMenu($event, tm)"
+          />
         </div>
-        <!-- 空状态引导（参考 openbot SidebarEmptyState） -->
-        <div v-if="sortedTeammates.length === 0 && !searchQuery" class="empty-state">
-          <div class="empty-state-icon">
-            <UserPlus :size="20" />
-          </div>
-          <p class="empty-state-text">{{ t('sidebar.botView.sidebar.emptyAgentsHint') }}</p>
-          <button class="empty-state-action" @click="handleNewAgent">
-            <Plus :size="12" />
-            <span>{{ t('sidebar.botView.sidebar.newAgent') }}</span>
-          </button>
+        <div v-if="filteredChannels.length > 0" class="sidebar-section">
+          <div class="section-label"><span>{{ t('sidebar.botView.sidebar.channels') }}</span></div>
+          <BotChannelRow
+            v-for="ch in filteredChannels"
+            :key="ch.channel.id"
+            :channel-id="ch.channel.id"
+            :name="ch.channel.name"
+            :members="ch.members"
+            :last-message="ch.lastMessage?.body ?? null"
+            :unread="ch.unreadCount"
+            :active="selectedKind === 'channel' && selectedId === ch.channel.id"
+            @select="selectChannel(ch.channel.id, ch.channel.name)"
+            @menu="openChannelMenu($event, ch)"
+          />
         </div>
-        <p v-else-if="filteredTeammates.length === 0 && searchQuery" class="section-empty">
-          {{ t('sidebar.botView.sidebar.noSearchResult') }}
-        </p>
-        <button
-          v-for="tm in filteredTeammates"
-          :key="tm.id"
-          class="sidebar-row"
-          :class="{ active: selectedKind === 'teammate' && selectedId === tm.id }"
-          @click="selectTeammate(tm.id, tm.name)"
-        >
-          <span class="row-avatar">
-            <TeammateAvatar
-              :seed="tm.avatarSeed"
-              :hue="tm.avatarHue"
-              :color="tm.avatarColor"
-              :url="tm.avatarUrl"
-              :shape="tm.avatarShape"
-              :face="tm.avatarFace"
-              :size="40"
-              :label="tm.name"
-            />
-            <span class="status-dot" :class="`status-${teammateState(tm.id)}`" aria-hidden="true"></span>
-          </span>
-          <span class="row-main">
-            <span class="row-name" dir="auto">{{ tm.name }}</span>
-            <span v-if="tm.title" class="row-role" dir="auto">{{ tm.title }}</span>
-            <span v-else-if="teammateTicketInfo(tm.id)" class="row-preview">{{ teammateTicketInfo(tm.id) }}</span>
-          </span>
-          <span v-if="teammateBadge(tm.id) > 0" class="unread-badge">{{ teammateBadge(tm.id) }}</span>
-        </button>
-      </div>
+        <p
+          v-if="filteredAgents.length === 0 && filteredChannels.length === 0"
+          class="section-empty"
+        >{{ t('sidebar.botView.sidebar.noSearchResult') }}</p>
+      </template>
 
-      <!-- 频道列表 -->
-      <div v-if="channels.length > 0" class="sidebar-section">
-        <div class="section-label">
-          <span>{{ t('sidebar.botView.sidebar.channels') }}</span>
+      <template v-else>
+        <!-- 置顶（助手 + 频道统一顺序） -->
+        <section v-if="resolvedPinned.length > 0" class="sidebar-section pinned-section">
+          <div class="section-label"><span>{{ t('team.pinnedSection') }}</span></div>
+          <div class="pinned-grid">
+            <button
+              v-for="entry in resolvedPinned"
+              :key="`${entry.kind}:${entry.id}`"
+              type="button"
+              class="pinned-tile"
+              :class="{ active: isPinnedEntryActive(entry) }"
+              :title="entry.name"
+              @click="selectPinned(entry)"
+              @contextmenu.prevent="openPinnedMenu($event, entry)"
+            >
+              <TeammateAvatar
+                v-if="entry.kind === 'agent' && entry.teammate"
+                :seed="entry.teammate.avatarSeed"
+                :hue="entry.teammate.avatarHue"
+                :color="entry.teammate.avatarColor"
+                :url="entry.teammate.avatarUrl"
+                :shape="entry.teammate.avatarShape"
+                :face="entry.teammate.avatarFace"
+                :size="38"
+                :label="entry.name"
+              />
+              <ChannelAvatar
+                v-else-if="entry.channel"
+                :members="entry.channel.members"
+                :size="38"
+                :max-avatars="2"
+                layout="cluster"
+              />
+              <span class="pinned-name" dir="auto">{{ entry.name }}</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 队友 -->
+        <div class="sidebar-section">
+          <div class="section-label"><span>{{ t('sidebar.botView.sidebar.agents') }}</span></div>
+          <div
+            v-if="visibleAgents.length === 0 && hiddenAgents.length === 0 && !searchQuery"
+            class="empty-state"
+          >
+            <div class="empty-state-icon">
+              <UserPlus :size="20" />
+            </div>
+            <p class="empty-state-text">{{ t('sidebar.botView.sidebar.emptyAgentsHint') }}</p>
+            <button class="empty-state-action" @click="handleNewAgent">
+              <Plus :size="12" />
+              <span>{{ t('sidebar.botView.sidebar.newAgent') }}</span>
+            </button>
+          </div>
+          <template v-for="group in agentGroups" :key="group.id">
+            <button
+              type="button"
+              class="group-header"
+              :class="{ collapsed: isGroupCollapsed(group.id) }"
+              :style="{ paddingLeft: `${8 + group.depth * 10}px` }"
+              @click="toggleGroup(group.id)"
+            >
+              <ChevronDown :size="12" class="group-chevron" aria-hidden="true" />
+              <span class="group-name" dir="auto">{{ group.name }}</span>
+              <span class="group-count">{{ group.agents.length }}</span>
+            </button>
+            <template v-if="!isGroupCollapsed(group.id)">
+              <BotAgentRow
+                v-for="tm in group.agents"
+                :key="tm.id"
+                :teammate="tm"
+                :active="selectedKind === 'teammate' && selectedId === tm.id"
+                @select="selectTeammate(tm.id, tm.name)"
+                @menu="openAgentMenu($event, tm)"
+              />
+            </template>
+          </template>
+          <BotAgentRow
+            v-for="tm in ungroupedAgents"
+            :key="tm.id"
+            :teammate="tm"
+            :active="selectedKind === 'teammate' && selectedId === tm.id"
+            @select="selectTeammate(tm.id, tm.name)"
+            @menu="openAgentMenu($event, tm)"
+          />
         </div>
-        <p v-if="filteredChannels.length === 0" class="section-empty">
-          {{ t('sidebar.botView.sidebar.noSearchResult') }}
-        </p>
-        <button
-          v-for="ch in filteredChannels"
-          :key="ch.channel.id"
-          class="sidebar-row channel-row"
-          :class="{ active: selectedKind === 'channel' && selectedId === ch.channel.id }"
-          @click="selectChannel(ch.channel.id, ch.channel.name)"
-        >
-          <ChannelAvatar :members="ch.members" :size="46" :max-avatars="3" layout="cluster" />
-          <span class="row-main">
-            <span class="row-name">{{ ch.channel.name }}</span>
-            <span class="row-preview">{{ channelPreview(ch) }}</span>
-          </span>
-          <span v-if="channelBadge(ch) > 0" class="unread-badge">{{ channelBadge(ch) }}</span>
-        </button>
-      </div>
+
+        <!-- 频道 -->
+        <div v-if="channels.length > 0 || channelGroups.length > 0" class="sidebar-section">
+          <div class="section-label"><span>{{ t('sidebar.botView.sidebar.channels') }}</span></div>
+          <template v-for="group in channelGroups" :key="group.id">
+            <button
+              type="button"
+              class="group-header"
+              :class="{ collapsed: isGroupCollapsed(group.id) }"
+              :style="{ paddingLeft: `${8 + group.depth * 10}px` }"
+              @click="toggleGroup(group.id)"
+            >
+              <ChevronDown :size="12" class="group-chevron" aria-hidden="true" />
+              <span class="group-name" dir="auto">{{ group.name }}</span>
+              <span class="group-count">{{ group.channels.length }}</span>
+            </button>
+            <template v-if="!isGroupCollapsed(group.id)">
+              <BotChannelRow
+                v-for="ch in group.channels"
+                :key="ch.channel.id"
+                :channel-id="ch.channel.id"
+                :name="ch.channel.name"
+                :members="ch.members"
+                :last-message="ch.lastMessage?.body ?? null"
+                :unread="ch.unreadCount"
+                :active="selectedKind === 'channel' && selectedId === ch.channel.id"
+                @select="selectChannel(ch.channel.id, ch.channel.name)"
+                @menu="openChannelMenu($event, ch)"
+              />
+            </template>
+          </template>
+          <BotChannelRow
+            v-for="ch in ungroupedChannels"
+            :key="ch.channel.id"
+            :channel-id="ch.channel.id"
+            :name="ch.channel.name"
+            :members="ch.members"
+            :last-message="ch.lastMessage?.body ?? null"
+            :unread="ch.unreadCount"
+            :active="selectedKind === 'channel' && selectedId === ch.channel.id"
+            @select="selectChannel(ch.channel.id, ch.channel.name)"
+            @menu="openChannelMenu($event, ch)"
+          />
+        </div>
+
+        <!-- 已隐藏的助手 -->
+        <div v-if="hiddenAgents.length > 0" class="sidebar-section hidden-section">
+          <button
+            type="button"
+            class="section-toggle"
+            :aria-expanded="hiddenOpen ? 'true' : 'false'"
+            @click="hiddenOpen = !hiddenOpen"
+          >
+            <ChevronDown :size="12" class="group-chevron" :class="{ 'is-collapsed': !hiddenOpen }" aria-hidden="true" />
+            <span class="section-toggle-label">{{ t('team.hiddenSection') }}</span>
+            <span class="group-count">({{ hiddenAgents.length }})</span>
+          </button>
+          <template v-if="hiddenOpen">
+            <BotAgentRow
+              v-for="tm in hiddenAgents"
+              :key="tm.id"
+              :teammate="tm"
+              hidden
+              :active="selectedKind === 'teammate' && selectedId === tm.id"
+              @select="selectTeammate(tm.id, tm.name)"
+              @menu="openAgentMenu($event, tm, true)"
+            />
+          </template>
+        </div>
+
+        <!-- 已删除的频道 -->
+        <div v-if="channelStore.archivedChannels.length > 0" class="sidebar-section deleted-section">
+          <button
+            type="button"
+            class="section-toggle"
+            :aria-expanded="archivedOpen ? 'true' : 'false'"
+            @click="archivedOpen = !archivedOpen"
+          >
+            <ChevronDown :size="12" class="group-chevron" :class="{ 'is-collapsed': !archivedOpen }" aria-hidden="true" />
+            <span class="section-toggle-label">{{ t('team.deletedChannelsSection') }}</span>
+            <span class="group-count">({{ channelStore.archivedChannels.length }})</span>
+          </button>
+          <template v-if="archivedOpen">
+            <BotChannelRow
+              v-for="channel in channelStore.archivedChannels"
+              :key="channel.id"
+              :channel-id="channel.id"
+              :name="channel.name"
+              archived
+              :active="false"
+              @select="channelStore.unarchiveChannel(channel.id)"
+              @menu="openArchivedChannelMenu($event, channel.id)"
+            />
+          </template>
+        </div>
+      </template>
 
       <!-- 工单列表 -->
       <div v-if="ticketCards.length > 0" class="sidebar-section">
@@ -185,23 +330,103 @@
         </button>
       </div>
     </div>
+
+    <SidebarContextMenu
+      :open="menu.open"
+      :x="menu.x"
+      :y="menu.y"
+      :items="menuItems"
+      :aria-label="menu.kind === 'channel' ? t('team.channelMenuLabel') : t('team.agentMenuLabel')"
+      @select="onMenuSelect"
+      @close="menu.open = false"
+    />
+
+    <TeamDeleteDialog
+      :visible="deleteState.open"
+      :title="deleteTitle"
+      :description="deleteDescription"
+      :cancel-text="t('common.cancel')"
+      :confirm-text="t('team.deleteConfirm')"
+      :pending-text="t('team.deletePending')"
+      :pending="deleteState.pending"
+      :error="deleteState.error"
+      @cancel="deleteState.open = false"
+      @confirm="confirmDelete"
+    >
+      <template #media>
+        <TeammateAvatar
+          v-if="deleteState.kind === 'agent' && deleteTeammate"
+          :seed="deleteTeammate.avatarSeed"
+          :hue="deleteTeammate.avatarHue"
+          :color="deleteTeammate.avatarColor"
+          :url="deleteTeammate.avatarUrl"
+          :shape="deleteTeammate.avatarShape"
+          :face="deleteTeammate.avatarFace"
+          :size="44"
+          :label="deleteTeammate.name"
+        />
+        <ChannelAvatar
+          v-else-if="deleteState.kind === 'channel' && deleteChannelMembers"
+          :members="deleteChannelMembers"
+          :size="44"
+          :max-avatars="3"
+          layout="cluster"
+        />
+        <Hash v-else :size="36" />
+      </template>
+    </TeamDeleteDialog>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import {
+  ArrowLeft,
+  AppWindow,
+  CheckCheck,
+  ChevronDown,
+  CircleDot,
+  Copy,
+  Folder,
+  FolderInput,
+  FolderPlus,
+  Hash,
+  MessageCirclePlus,
+  Moon,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  RotateCcw,
+  Search,
+  Ticket as TicketIcon,
+  Trash2,
+  UserPlus,
+  Bot,
+  X,
+} from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useTeamStore } from '@/stores/team'
 import { useChannelStore } from '@/stores/channel'
+import { useTeamDmStore } from '@/stores/teamDm'
+import { useTeamSidebarPrefsStore } from '@/stores/teamSidebarPrefs'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useSuperAgentStore } from '@/stores/superAgent'
-import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
-import type { TeammateSummary, ChannelSidebarItem } from '@/shared/channels/team'
+import { api } from '@/services/electronAPI'
+import { flattenTeamGroups, sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
+import type {
+  ChannelSidebarItem,
+  TeammateSummary,
+} from '@/shared/channels/team'
 import type { SuperAgentTicketCard } from '@/shared/channels/superAgent'
+import type { SidebarMenuEntry } from '../team/SidebarContextMenu.vue'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
 import ChannelAvatar from '../team/ChannelAvatar.vue'
-import { ArrowLeft, Search, X, Plus, Ticket as TicketIcon, Bot, UserPlus, FolderPlus, Hash } from 'lucide-vue-next'
+import BotAgentRow from './BotAgentRow.vue'
+import BotChannelRow from './BotChannelRow.vue'
+import SidebarContextMenu from '../team/SidebarContextMenu.vue'
+import TeamDeleteDialog from '../team/TeamDeleteDialog.vue'
 
 const emit = defineEmits(['addAgent', 'addChannel', 'addFolder'])
 
@@ -209,6 +434,8 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const teamStore = useTeamStore()
 const channelStore = useChannelStore()
+const teamDm = useTeamDmStore()
+const prefs = useTeamSidebarPrefsStore()
 const sessionStore = useChatSessionStore()
 const superAgentStore = useSuperAgentStore()
 
@@ -226,7 +453,6 @@ const selectedKind = computed<'router' | 'teammate' | 'channel' | 'ticket'>(() =
 const selectedId = computed(() => {
   const tab = appStore.activeCenterTab
   if (tab.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) {
-    // 话题 tab 的 id 是会话 id：从话题会话反查队友，保持队友行高亮
     return sessionStore.getSession(tab.slice(TEAMMATE_TOPIC_TAB_PREFIX.length))?.dmTeammateId ?? ''
   }
   if (selectedKind.value === 'teammate') return tab.slice('teammate-'.length)
@@ -295,83 +521,200 @@ const routerState = computed<'idle' | 'working' | 'waiting'>(() => {
   return 'idle'
 })
 
-// ── 队友 ──
+// ── 名单投影 ──
 const activeTeammates = computed<TeammateSummary[]>(() =>
   teamStore.teammates.filter((tm) => tm.archivedAt === null),
+)
+
+/** 置顶集合：助手与频道共用同一顺序数组。 */
+const pinnedKeys = computed(() => new Set(
+  prefs.pinnedItems().map((entry) => `${entry.kind}:${entry.id}`),
+))
+
+function isPinned(kind: 'agent' | 'channel', id: string): boolean {
+  return pinnedKeys.value.has(`${kind}:${id}`)
+}
+
+/** 正常列表里的助手：未归档、未隐藏、未置顶。 */
+const visibleAgents = computed<TeammateSummary[]>(() =>
+  activeTeammates.value.filter(
+    (tm) => !prefs.isAgentHidden(tm.id) && !isPinned('agent', tm.id),
+  ),
+)
+
+const hiddenAgents = computed<TeammateSummary[]>(() =>
+  sortTeammatesByLayoutOrder(
+    activeTeammates.value.filter((tm) => prefs.isAgentHidden(tm.id)),
+    teamStore.layout.memberOrder,
+  ),
+)
+
+const channels = computed(() => channelStore.channels)
+const unpinnedChannels = computed(() =>
+  channels.value.filter((item) => !isPinned('channel', item.channel.id)),
+)
+const ungroupedChannels = computed(() =>
+  sortChannelItems(
+    unpinnedChannels.value.filter(
+      (item) => !teamStore.layout.memberAssignments[item.channel.id],
+    ),
+    teamStore.layout.memberOrder,
+  ),
 )
 
 const groupedMemberIds = computed(
   () => new Set(Object.keys(teamStore.layout.memberAssignments)),
 )
 
-const sortedTeammates = computed<TeammateSummary[]>(() =>
+const ungroupedAgents = computed<TeammateSummary[]>(() =>
   sortTeammatesByLayoutOrder(
-    activeTeammates.value.filter((tm) => !groupedMemberIds.value.has(tm.id)),
+    visibleAgents.value.filter((tm) => !groupedMemberIds.value.has(tm.id)),
     teamStore.layout.memberOrder,
   ),
 )
 
-// ── 频道 ──
-const channels = computed(() => channelStore.channels)
+interface AgentGroupView {
+  id: string
+  name: string
+  depth: number
+  agents: TeammateSummary[]
+}
 
-// ── 工单 ──
-const ticketCards = computed<SuperAgentTicketCard[]>(() =>
-  superAgentStore.ticketBoard?.tickets ?? [],
-)
+interface ChannelGroupView {
+  id: string
+  name: string
+  depth: number
+  channels: ChannelSidebarItem[]
+}
+
+const flatGroups = computed(() => flattenTeamGroups(teamStore.layout.groups))
+
+const agentGroups = computed<AgentGroupView[]>(() => {
+  const byGroup = new Map<string, TeammateSummary[]>()
+  for (const tm of visibleAgents.value) {
+    const groupId = teamStore.layout.memberAssignments[tm.id]
+    if (!groupId) continue
+    const list = byGroup.get(groupId) ?? []
+    list.push(tm)
+    byGroup.set(groupId, list)
+  }
+  return flatGroups.value
+    .map((group) => ({
+      ...group,
+      agents: sortTeammatesByLayoutOrder(byGroup.get(group.id) ?? [], teamStore.layout.memberOrder),
+    }))
+    .filter((group) => group.agents.length > 0)
+})
+
+const channelGroups = computed<ChannelGroupView[]>(() => {
+  const byGroup = new Map<string, ChannelSidebarItem[]>()
+  for (const item of unpinnedChannels.value) {
+    const groupId = teamStore.layout.memberAssignments[item.channel.id]
+    if (!groupId) continue
+    const list = byGroup.get(groupId) ?? []
+    list.push(item)
+    byGroup.set(groupId, list)
+  }
+  return flatGroups.value
+    .map((group) => ({
+      ...group,
+      channels: sortChannelItems(byGroup.get(group.id) ?? [], teamStore.layout.memberOrder),
+    }))
+    .filter((group) => group.channels.length > 0)
+})
+
+function sortChannelItems(items: ChannelSidebarItem[], order: string[]): ChannelSidebarItem[] {
+  const rank = new Map(order.map((id, index) => [id, index] as const))
+  return [...items].sort(
+    (a, b) =>
+      (rank.get(a.channel.id) ?? Number.MAX_SAFE_INTEGER)
+      - (rank.get(b.channel.id) ?? Number.MAX_SAFE_INTEGER),
+  )
+}
+
+/** 折叠状态：会话内有效；默认全部展开。 */
+const collapsedGroups = ref<Set<string>>(new Set())
+const hiddenOpen = ref(true)
+const archivedOpen = ref(true)
+
+function isGroupCollapsed(groupId: string): boolean {
+  return collapsedGroups.value.has(groupId)
+}
+
+function toggleGroup(groupId: string): void {
+  const next = new Set(collapsedGroups.value)
+  if (next.has(groupId)) next.delete(groupId)
+  else next.add(groupId)
+  collapsedGroups.value = next
+}
+
+// ── 置顶条目解析 ──
+interface ResolvedPin {
+  kind: 'agent' | 'channel'
+  id: string
+  name: string
+  teammate?: TeammateSummary
+  channel?: ChannelSidebarItem
+}
+
+const resolvedPinned = computed<ResolvedPin[]>(() => {
+  const result: ResolvedPin[] = []
+  for (const entry of prefs.pinnedItems()) {
+    if (entry.kind === 'agent') {
+      const teammate = teamStore.teammateById(entry.id)
+      if (!teammate || teammate.archivedAt !== null || prefs.isAgentHidden(teammate.id)) continue
+      result.push({ kind: 'agent', id: teammate.id, name: teammate.name, teammate })
+    } else {
+      const channel = channelStore.channelById(entry.id)
+      if (!channel) continue
+      result.push({
+        kind: 'channel',
+        id: channel.channel.id,
+        name: channel.channel.name,
+        channel,
+      })
+    }
+  }
+  return result
+})
+
+function isPinnedEntryActive(entry: ResolvedPin): boolean {
+  return entry.kind === 'agent'
+    ? selectedKind.value === 'teammate' && selectedId.value === entry.id
+    : selectedKind.value === 'channel' && selectedId.value === entry.id
+}
+
+function selectPinned(entry: ResolvedPin): void {
+  if (entry.kind === 'agent') selectTeammate(entry.id, entry.name)
+  else selectChannel(entry.id, entry.name)
+}
 
 // ── 搜索过滤 ──
 const query = computed(() => searchQuery.value.trim().toLowerCase())
 
-const filteredTeammates = computed(() => {
-  if (!query.value) return sortedTeammates.value
-  return sortedTeammates.value.filter((tm) =>
-    tm.name.toLowerCase().includes(query.value) ||
-    (tm.title ?? '').toLowerCase().includes(query.value),
-  )
+const filteredAgents = computed(() => {
+  if (!query.value) return activeTeammates.value
+  return activeTeammates.value
+    .filter((tm) => !prefs.isAgentHidden(tm.id))
+    .filter((tm) =>
+      tm.name.toLowerCase().includes(query.value)
+      || (tm.title ?? '').toLowerCase().includes(query.value),
+    )
 })
 
 const filteredChannels = computed(() => {
   if (!query.value) return channels.value
-  return channels.value.filter((ch) =>
-    ch.channel.name.toLowerCase().includes(query.value),
-  )
+  return channels.value.filter((ch) => ch.channel.name.toLowerCase().includes(query.value))
 })
+
+const ticketCards = computed<SuperAgentTicketCard[]>(() =>
+  superAgentStore.ticketBoard?.tickets ?? [],
+)
 
 const filteredTickets = computed(() => {
   if (!query.value) return ticketCards.value
-  return ticketCards.value.filter((card) =>
-    card.title.toLowerCase().includes(query.value),
-  )
+  return ticketCards.value.filter((card) => card.title.toLowerCase().includes(query.value))
 })
-
-// ── 队友状态与徽标 ──
-function teammateState(_id: string): 'idle' | 'working' | 'waiting' {
-  // 检查该队友是否有正在执行的工单
-  const hasActiveTicket = ticketCards.value.some(
-    (card) => card.state === 'working' || card.state === 'preparing',
-  )
-  return hasActiveTicket ? 'working' : 'idle'
-}
-
-function teammateBadge(_id: string): number {
-  return 0
-}
-
-/** 队友行的工单预览文本 */
-function teammateTicketInfo(_teammateId: string): string | null {
-  // 当前工单卡片没有直接关联 teammateId 字段
-  // 后续可通过 workerSessionId → teammateId 映射来补全
-  return null
-}
-
-// ── 频道预览与徽标 ──
-function channelPreview(item: ChannelSidebarItem): string {
-  return item.lastMessage?.body ?? t('team.channelNoMessages')
-}
-
-function channelBadge(item: ChannelSidebarItem): number {
-  return item.unreadCount
-}
 
 // ── 工单状态 ──
 function ticketStateKey(card: SuperAgentTicketCard): string {
@@ -400,10 +743,361 @@ function selectTeammate(id: string, name: string) {
 
 function selectChannel(id: string, name: string) {
   appStore.openChannelTab(id, name)
+  void channelStore.markRead(id)
 }
 
 function selectTicket(ticketId: string, title: string) {
   appStore.openWorkerTab(ticketId, title)
+}
+
+// ── 右键菜单 ──
+const menu = reactive({
+  open: false,
+  x: 0,
+  y: 0,
+  kind: 'agent' as 'agent' | 'channel',
+  id: '',
+  hidden: false,
+  archived: false,
+})
+const menuItems = ref<SidebarMenuEntry[]>([])
+const duplicatingAgentId = ref<string | null>(null)
+
+function moveSubmenu(currentGroupId: string | null): SidebarMenuEntry[] {
+  const groups = flatGroups.value
+  return [
+    ...groups.map((group) => ({
+      id: `move:${group.id}`,
+      label: group.name,
+      icon: Folder,
+      checked: currentGroupId === group.id,
+    })),
+    { separator: true as const },
+    {
+      id: 'move:__none',
+      label: t('team.groupUngrouped'),
+      icon: Folder,
+      checked: currentGroupId === null,
+    },
+  ]
+}
+
+function openAgentMenu(event: MouseEvent, teammate: TeammateSummary, hidden = false): void {
+  menu.open = true
+  menu.x = event.clientX
+  menu.y = event.clientY
+  menu.kind = 'agent'
+  menu.id = teammate.id
+  menu.hidden = hidden
+  menu.archived = false
+
+  const pinned = isPinned('agent', teammate.id)
+  const unread = teamDm.unreadCount(teammate.id)
+  const currentGroup = teamStore.layout.memberAssignments[teammate.id] ?? null
+  const items: SidebarMenuEntry[] = []
+  if (!hidden) {
+    items.push(
+      { id: 'new-topic', label: t('team.agentMenu.newThread'), icon: MessageCirclePlus },
+      { id: 'open-window', label: t('team.agentMenu.openWindow'), icon: AppWindow },
+      { separator: true },
+    )
+  }
+  items.push(
+    { id: 'toggle-pin', label: pinned ? t('team.agentMenu.unpin') : t('team.agentMenu.pin'), icon: pinned ? PinOff : Pin },
+    unread > 0
+      ? { id: 'toggle-read', label: t('team.agentMenu.markRead'), icon: CheckCheck }
+      : { id: 'toggle-read', label: t('team.agentMenu.markUnread'), icon: CircleDot },
+    { separator: true },
+    { id: 'edit', label: t('team.agentMenu.edit'), icon: Pencil },
+    {
+      id: 'duplicate',
+      label: duplicatingAgentId.value === teammate.id
+        ? t('team.agentMenu.duplicating')
+        : t('team.agentMenu.duplicate'),
+      icon: Copy,
+      disabled: duplicatingAgentId.value === teammate.id,
+    },
+    {
+      id: 'move',
+      label: t('team.moveTo'),
+      icon: FolderInput,
+      submenu: moveSubmenu(currentGroup),
+    },
+    hidden
+      ? { id: 'toggle-hidden', label: t('team.agentMenu.restore'), icon: RotateCcw }
+      : { id: 'toggle-hidden', label: t('team.agentMenu.hide'), icon: Moon },
+    { separator: true },
+    { id: 'delete', label: t('team.agentMenu.delete'), icon: Trash2, danger: true },
+  )
+  menuItems.value = items
+}
+
+function openChannelMenu(event: MouseEvent, item: ChannelSidebarItem): void {
+  menu.open = true
+  menu.x = event.clientX
+  menu.y = event.clientY
+  menu.kind = 'channel'
+  menu.id = item.channel.id
+  menu.hidden = false
+  menu.archived = false
+
+  const pinned = isPinned('channel', item.channel.id)
+  const currentGroup = teamStore.layout.memberAssignments[item.channel.id] ?? null
+  menuItems.value = [
+    { id: 'new-channel', label: t('sidebar.botView.sidebar.newChannel'), icon: Hash },
+    {
+      id: 'toggle-pin',
+      label: pinned ? t('team.agentMenu.unpin') : t('team.agentMenu.pin'),
+      icon: pinned ? PinOff : Pin,
+    },
+    {
+      id: 'move',
+      label: t('team.moveTo'),
+      icon: FolderInput,
+      submenu: moveSubmenu(currentGroup),
+    },
+    { id: 'edit', label: t('team.channelMenu.edit'), icon: Pencil },
+    { separator: true },
+    { id: 'delete', label: t('team.channelMenu.delete'), icon: Trash2, danger: true },
+  ]
+}
+
+function openArchivedChannelMenu(event: MouseEvent, channelId: string): void {
+  menu.open = true
+  menu.x = event.clientX
+  menu.y = event.clientY
+  menu.kind = 'channel'
+  menu.id = channelId
+  menu.archived = true
+  menuItems.value = [
+    { id: 'restore-channel', label: t('team.channelMenu.restore'), icon: RotateCcw },
+  ]
+}
+
+function openPinnedMenu(event: MouseEvent, entry: ResolvedPin): void {
+  if (entry.kind === 'agent' && entry.teammate) {
+    openAgentMenu(event, entry.teammate)
+  } else if (entry.channel) {
+    openChannelMenu(event, entry.channel)
+  }
+}
+
+async function onMenuSelect(itemId: string): Promise<void> {
+  const kind = menu.kind
+  const id = menu.id
+
+  if (itemId.startsWith('move:')) {
+    const groupId = itemId === 'move:__none' ? null : itemId.slice('move:'.length)
+    await teamStore.moveMember(id, groupId)
+    return
+  }
+
+  if (kind === 'agent') {
+    const teammate = teamStore.teammateById(id)
+    if (!teammate) return
+    switch (itemId) {
+      case 'new-topic':
+        await startNewTopic(teammate)
+        break
+      case 'open-window':
+        api.team.openAgentWindow(teammate.id, teammate.name)
+        break
+      case 'toggle-pin':
+        prefs.togglePin('agent', teammate.id)
+        break
+      case 'toggle-read':
+        if (teamDm.unreadCount(teammate.id) > 0) teamDm.markTeammateRead(teammate.id)
+        else teamDm.markTeammateUnread(teammate.id)
+        break
+      case 'edit':
+        appStore.openTeammateSettings(teammate.id, teammate.name)
+        break
+      case 'duplicate':
+        await duplicateAgent(teammate)
+        break
+      case 'toggle-hidden':
+        if (menu.hidden) prefs.restoreAgent(teammate.id)
+        else prefs.hideAgent(teammate.id)
+        break
+      case 'delete':
+        requestDeleteAgent(teammate)
+        break
+    }
+    return
+  }
+
+  // 频道
+  switch (itemId) {
+    case 'new-channel':
+      emit('addChannel')
+      break
+    case 'toggle-pin':
+      prefs.togglePin('channel', id)
+      break
+    case 'edit': {
+      const item = channelStore.channelById(id)
+      if (item) appStore.openChannelSettings(id, item.channel.name)
+      break
+    }
+    case 'delete': {
+      const item = channelStore.channelById(id)
+      if (item) requestDeleteChannel(item)
+      break
+    }
+    case 'restore-channel':
+      await channelStore.unarchiveChannel(id)
+      break
+  }
+}
+
+// ── 新话题 ──
+async function startNewTopic(teammate: TeammateSummary): Promise<void> {
+  const session = await teamDm.createDmTopic(teammate)
+  const topicIndex = appStore.centerTabs.filter((tab) => {
+    if (!tab.id.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) return false
+    return sessionStore.getSession(tab.id.slice(TEAMMATE_TOPIC_TAB_PREFIX.length))?.dmTeammateId === teammate.id
+  }).length + 1
+  appStore.openTeammateTopicTab(
+    `${teammate.name} · ${t('sidebar.botView.sidebar.newTopic')} ${topicIndex}`,
+    session.id,
+  )
+}
+
+// ── 复制助手 ──
+function duplicateName(base: string): string {
+  const existing = new Set(teamStore.teammates.map((tm) => tm.name))
+  const baseName = `${base} ${t('team.duplicateSuffix')}`.slice(0, 80)
+  let candidate = baseName
+  let index = 2
+  while (existing.has(candidate)) {
+    candidate = `${baseName} ${index}`.slice(0, 80)
+    index += 1
+  }
+  return candidate
+}
+
+async function duplicateAgent(teammate: TeammateSummary): Promise<void> {
+  if (duplicatingAgentId.value) return
+  duplicatingAgentId.value = teammate.id
+  try {
+    const result = await teamStore.createTeammate({
+      name: duplicateName(teammate.name),
+      title: teammate.title,
+      instructions: teammate.instructions,
+      provider: teammate.provider,
+      model: teammate.model,
+      reasoningEffort: teammate.reasoningEffort,
+      avatarSeed: teammate.avatarSeed,
+      avatarHue: teammate.avatarHue,
+      avatarColor: teammate.avatarColor,
+      avatarUrl: teammate.avatarUrl,
+      avatarShape: teammate.avatarShape,
+      avatarFace: teammate.avatarFace,
+      directoryBindings: [...teammate.directoryBindings],
+      skills: [...teammate.skills],
+      mcpServers: [...teammate.mcpServers],
+      permissionProfile: teammate.permissionProfile,
+    })
+    if ('id' in result) {
+      const group = teamStore.layout.memberAssignments[teammate.id]
+      if (group) await teamStore.moveMember(result.id, group)
+      appStore.openTeammateTab(result.id, result.name)
+    }
+  } finally {
+    duplicatingAgentId.value = null
+  }
+}
+
+// ── 删除助手 / 频道 ──
+const deleteState = reactive({
+  open: false,
+  kind: 'agent' as 'agent' | 'channel',
+  id: '',
+  name: '',
+  pending: false,
+  error: '',
+})
+
+const deleteTeammate = computed(() =>
+  deleteState.kind === 'agent' ? teamStore.teammateById(deleteState.id) : undefined,
+)
+
+const deleteChannel = computed(() =>
+  deleteState.kind === 'channel' ? channelStore.channelById(deleteState.id) : undefined,
+)
+
+const deleteChannelMembers = computed(() => deleteChannel.value?.members)
+
+const deleteTitle = computed(() => t('team.deleteTitle', { name: deleteState.name }))
+
+const deleteDescription = computed(() =>
+  deleteState.kind === 'agent'
+    ? t('team.deleteAgentDescription')
+    : t('team.deleteChannelDescription'),
+)
+
+function requestDeleteAgent(teammate: TeammateSummary): void {
+  deleteState.kind = 'agent'
+  deleteState.id = teammate.id
+  deleteState.name = teammate.name
+  deleteState.error = ''
+  deleteState.pending = false
+  deleteState.open = true
+}
+
+function requestDeleteChannel(item: ChannelSidebarItem): void {
+  deleteState.kind = 'channel'
+  deleteState.id = item.channel.id
+  deleteState.name = item.channel.name
+  deleteState.error = ''
+  deleteState.pending = false
+  deleteState.open = true
+}
+
+async function confirmDelete(): Promise<void> {
+  if (deleteState.pending) return
+  deleteState.pending = true
+  deleteState.error = ''
+  if (deleteState.kind === 'agent') {
+    const id = deleteState.id
+    const error = await teamStore.archiveTeammate(id)
+    deleteState.pending = false
+    if (error) {
+      deleteState.error = error.known ? t(error.i18nKey, error.params) : t('team.errors.unknown')
+      return
+    }
+    prefs.forget('agent', id)
+    closeTeammateTabs(id)
+    appStore.closeInfoTab(`team-agent-settings:${id}`)
+    deleteState.open = false
+    return
+  }
+
+  const channelId = deleteState.id
+  const error = await channelStore.archiveChannel(channelId)
+  deleteState.pending = false
+  if (error) {
+    deleteState.error = error.known ? t(error.i18nKey, error.params) : t('team.errors.unknown')
+    return
+  }
+  prefs.forget('channel', channelId)
+  appStore.closeCenterTab(`channel-${channelId}`)
+  appStore.closeInfoTab(`team-channel-settings:${channelId}`)
+  deleteState.open = false
+}
+
+function closeTeammateTabs(teammateId: string): void {
+  const tabs = [...appStore.centerTabs]
+  for (const tab of tabs) {
+    if (tab.id === `teammate-${teammateId}`) {
+      appStore.closeCenterTab(tab.id)
+      continue
+    }
+    if (tab.id.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) {
+      const session = sessionStore.getSession(tab.id.slice(TEAMMATE_TOPIC_TAB_PREFIX.length))
+      if (session?.dmTeammateId === teammateId) appStore.closeCenterTab(tab.id)
+    }
+  }
 }
 </script>
 
@@ -709,7 +1403,7 @@ function selectTicket(ticketId: string, title: string) {
   }
 }
 
-// ── 行：openbot agent-row 规格（62px 行高、40px 头像、15px/500 名称、13px 描述）──
+// ── Router / 工单行：openbot agent-row 规格 ──
 .sidebar-row {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
@@ -744,10 +1438,6 @@ function selectTicket(ticketId: string, title: string) {
   display: inline-flex;
 }
 
-.channel-row {
-  grid-template-columns: 46px minmax(0, 1fr) auto;
-}
-
 .status-dot {
   position: absolute;
   right: -2px;
@@ -763,11 +1453,6 @@ function selectTicket(ticketId: string, title: string) {
 
   &.status-working {
     background: var(--success);
-    animation: status-pulse 1.6s ease-in-out infinite;
-  }
-
-  &.status-waiting {
-    background: var(--warning);
     animation: status-pulse 1.6s ease-in-out infinite;
   }
 }
@@ -788,14 +1473,6 @@ function selectTicket(ticketId: string, title: string) {
   font-size: var(--text-base-plus);
   font-weight: 500;
   color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.row-role {
-  font-size: 13px;
-  color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -861,5 +1538,133 @@ function selectTicket(ticketId: string, title: string) {
 
 .router-row {
   margin-bottom: 2px;
+}
+
+// ── 置顶瓦片（openbot SidebarPinnedGroup 风格）──
+.pinned-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 6px;
+  padding: 2px 4px 6px;
+}
+
+.pinned-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 4px 6px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+
+  &.active {
+    background: var(--surface-glass-active);
+    color: var(--text-primary);
+  }
+}
+
+.pinned-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+// ── 分组头 ──
+.group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+
+  &.collapsed .group-chevron {
+    transform: rotate(-90deg);
+  }
+}
+
+.group-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform var(--transition-fast);
+
+  &.is-collapsed {
+    transform: rotate(-90deg);
+  }
+}
+
+.group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+// ── 隐藏 / 已删除分组头 ──
+.section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+}
+
+.section-toggle-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

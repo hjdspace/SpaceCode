@@ -2,8 +2,8 @@
  * 团队域 renderer API（PA-03 #132）— invoke 与事件从 shared 定义表驱动生成。
  * 非桌面桥接没有团队库：读投影返回空状态，写命令明确返回 unavailable 信封。
  */
-import { teamNamespace, defaultTeamSidebarLayout } from '@/shared/channels/team'
-import type { TeamRendererApi, TeamEventApi } from '@/shared/channels/team'
+import { teamNamespace, teamWindowNamespace, defaultTeamSidebarLayout } from '@/shared/channels/team'
+import type { TeamRendererApi, TeamEventApi, TeamWindowApi } from '@/shared/channels/team'
 import { createRendererApi, createEventApi, type AnyElectronAPI } from '@/shared/rendererApi'
 import { electronAPI } from './_context'
 
@@ -62,7 +62,15 @@ const invokeApi = createRendererApi(
 
 const eventApi = createEventApi(teamNamespace.events, 'team', electronAPI as unknown as AnyElectronAPI)
 
-export const team: TeamRendererApi & TeamEventApi = {
+const windowApi = createRendererApi(
+  teamWindowNamespace.channels,
+  'team',
+  electronAPI as unknown as AnyElectronAPI,
+  { openAgentWindow: () => undefined },
+)
+
+export const team: TeamRendererApi & TeamEventApi & TeamWindowApi = {
   ...invokeApi,
   ...eventApi,
+  ...windowApi,
 }

@@ -363,6 +363,8 @@ export interface ChannelSummary {
   teamId: string
   name: string
   purpose: string
+  /** 频道指令（长文本，可为空）。 */
+  instructions?: string
   directories: string[]
   /** 频道自动协调者；历史频道缺省为 null。 */
   coordinatorId?: string | null
@@ -389,6 +391,7 @@ export interface TeamChannelCreateCommand {
   teamId?: string
   name: string
   purpose?: string
+  instructions?: string
   directories?: string[]
   coordinatorId?: string | null
 }
@@ -396,6 +399,30 @@ export interface TeamChannelCreateCommand {
 /** 归档频道（归档后不可再发消息，历史仍可读）。 */
 export interface TeamChannelArchiveCommand {
   type: 'team.channel.archive'
+  teamId?: string
+  channelId: string
+}
+
+/** 频道可编辑字段；缺省表示保持原值。 */
+export interface ChannelPatch {
+  name?: string
+  purpose?: string
+  instructions?: string
+  directories?: string[]
+  coordinatorId?: string | null
+}
+
+/** 编辑频道（名称 / 称号 / 绑定目录 / 协调者）。 */
+export interface TeamChannelUpdateCommand {
+  type: 'team.channel.update'
+  teamId?: string
+  channelId: string
+  patch: ChannelPatch
+}
+
+/** 恢复已归档频道。 */
+export interface TeamChannelUnarchiveCommand {
+  type: 'team.channel.unarchive'
   teamId?: string
   channelId: string
 }
@@ -1067,6 +1094,8 @@ export type TeamCommand =
   | TeamMailboxMarkReadCommand
   | TeamChannelCreateCommand
   | TeamChannelArchiveCommand
+  | TeamChannelUpdateCommand
+  | TeamChannelUnarchiveCommand
   | TeamChannelAddMemberCommand
   | TeamChannelRemoveMemberCommand
   | TeamChannelSendMessageCommand
@@ -1167,5 +1196,21 @@ export const teamNamespace = defineNamespace({
   },
 })
 
+/**
+ * 独立助手窗口命令独立成命名空间：它是 fire-and-forget 的窗口动作，
+ * 不进团队命令门面（team.command 的 handler 表只承载 invoke 命令）。
+ */
+export const teamWindowNamespace = defineNamespace({
+  channels: {
+    /** 在独立小窗口中打开某个助手的对话（openbot chat window）。 */
+    openAgentWindow: {
+      kind: 'send',
+      req: [] as unknown as [teammateId: string, title: string],
+    },
+  },
+  events: {},
+})
+
 export type TeamRendererApi = DeriveRendererApi<typeof teamNamespace.channels>
 export type TeamEventApi = DeriveEventApi<typeof teamNamespace.events>
+export type TeamWindowApi = DeriveRendererApi<typeof teamWindowNamespace.channels>

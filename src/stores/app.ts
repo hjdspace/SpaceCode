@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, markRaw, watch } from 'vue'
 import type { LucideIcon } from 'lucide-vue-next'
-import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat, Image as ImageIcon, Hash } from 'lucide-vue-next'
+import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat, Image as ImageIcon, Hash, Settings2 } from 'lucide-vue-next'
 import { useChatSessionStore } from './chatSession'
 import { useSuperAgentStore } from './superAgent'
 import { useTerminalStore, type CreateTerminalOptions } from './terminal'
@@ -75,7 +75,7 @@ export interface InputInjectPayload {
   targetSessionId?: string
 }
 
-export type InfoPanelTabType = 'file' | 'markdown' | 'diff' | 'tool-diff' | 'webview' | 'terminal' | 'artifacts' | 'office-preview' | 'image' | 'design-preview' | 'subagent' | 'side-task' | 'worker'
+export type InfoPanelTabType = 'file' | 'markdown' | 'diff' | 'tool-diff' | 'webview' | 'terminal' | 'artifacts' | 'office-preview' | 'image' | 'design-preview' | 'subagent' | 'side-task' | 'worker' | 'team-agent-settings' | 'team-channel-settings'
 
 /** 侧边任务：与主会话并行的一次性辅助对话，关闭标签即销毁其临时会话 */
 export interface SideTask {
@@ -94,12 +94,22 @@ export interface ImageTabData {
   filePath: string
 }
 
+/** 助手设置标签的数据。 */
+export interface TeamAgentSettingsTabData {
+  teammateId: string
+}
+
+/** 频道设置标签的数据。 */
+export interface TeamChannelSettingsTabData {
+  channelId: string
+}
+
 export interface InfoPanelTab {
   id: string
   type: InfoPanelTabType
   title: string
   icon: LucideIcon | null
-  data: FileInfo | ToolDiffData | WebviewTabData | ScmDiffTabData | WorkerTabData | OfficePreviewTabData | ImageTabData | null
+  data: FileInfo | ToolDiffData | WebviewTabData | ScmDiffTabData | WorkerTabData | OfficePreviewTabData | ImageTabData | TeamAgentSettingsTabData | TeamChannelSettingsTabData | null
   closeable: boolean
 }
 
@@ -344,8 +354,14 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
+  /** 进入 Bot 视图前激活的中置标签；退出时恢复 —— bot 视图会把中间切到 Router/队友 DM */
+  let centerTabBeforeBotView: string | null = null
+
   /** 进入 Bot UI 全屏接管模式 */
   function enterBotView() {
+    if (!botViewActive.value) {
+      centerTabBeforeBotView = activeCenterTab.value
+    }
     showSettings.value = false
     showSkillsManager.value = false
     showOldSkills.value = false
@@ -358,9 +374,16 @@ export const useAppStore = defineStore('app', () => {
     botViewActive.value = true
   }
 
-  /** 退出 Bot UI，回到正常三栏布局 */
+  /** 退出 Bot UI，回到正常三栏布局；恢复进入前激活的中置标签（通常是之前的会话聊天页） */
   function exitBotView() {
     botViewActive.value = false
+    const saved = centerTabBeforeBotView
+    centerTabBeforeBotView = null
+    if (!saved) return
+    // 会话 tab（session-<id>）不进 centerTabs 列表；列表型 tab 若已在 bot 视图里被关闭则回默认 chat
+    const stillValid = saved === 'chat' || saved.startsWith('session-')
+      || centerTabs.value.some(t => t.id === saved)
+    activeCenterTab.value = stillValid ? saved : 'chat'
   }
 
   function openInfoTab(tab: InfoPanelTab) {
@@ -1109,6 +1132,30 @@ export const useAppStore = defineStore('app', () => {
     activeCenterTab.value = tabId
   }
 
+  /** 打开助手设置（右侧 InfoPanel；每个助手一个标签）。 */
+  function openTeammateSettings(teammateId: string, label: string) {
+    openInfoTab({
+      id: `team-agent-settings:${teammateId}`,
+      type: 'team-agent-settings',
+      title: label,
+      icon: markRaw(Settings2),
+      data: { teammateId },
+      closeable: true,
+    })
+  }
+
+  /** 打开频道设置（右侧 InfoPanel；每个频道一个标签）。 */
+  function openChannelSettings(channelId: string, label: string) {
+    openInfoTab({
+      id: `team-channel-settings:${channelId}`,
+      type: 'team-channel-settings',
+      title: label,
+      icon: markRaw(Settings2),
+      data: { channelId },
+      closeable: true,
+    })
+  }
+
   function closeCenterTab(tabId: string) {
     const index = centerTabs.value.findIndex(t => t.id === tabId)
     if (index > -1 && centerTabs.value[index].closable) {
@@ -1529,6 +1576,8 @@ export const useAppStore = defineStore('app', () => {
     openTeammateTab,
     openTeammateTopicTab,
     openChannelTab,
+    openTeammateSettings,
+    openChannelSettings,
     closeCenterTab,
     setProjectRoot,
     closeProject,

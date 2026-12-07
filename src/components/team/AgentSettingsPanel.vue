@@ -1,0 +1,591 @@
+<template>
+  <div class="entity-settings-panel">
+    <header class="settings-header">
+      <span class="settings-title">{{ t('team.agentSettingsTitle') }}</span>
+      <button
+        type="button"
+        class="header-close"
+        :aria-label="t('common.close')"
+        @click="appStore.closeInfoTab(tabId)"
+      >
+        <X :size="15" />
+      </button>
+    </header>
+
+    <div v-if="!teammate" class="settings-empty">{{ t('team.settingsMissing') }}</div>
+
+    <div v-else class="settings-content">
+      <div class="avatar-block">
+        <TeammateAvatar
+          :seed="teammate.avatarSeed"
+          :hue="avatar.hue"
+          :color="avatar.color"
+          :shape="avatar.shape"
+          :face="avatar.face"
+          :url="teammate.avatarUrl"
+          :size="62"
+          :label="form.name"
+        />
+        <button
+          type="button"
+          class="avatar-edit"
+          :aria-label="t('team.editAvatar')"
+          :title="t('team.editAvatar')"
+          @click="avatarOpen = !avatarOpen"
+        >
+          <Pencil :size="12" />
+        </button>
+      </div>
+
+      <div v-if="avatarOpen" class="avatar-editor">
+        <div class="swatches">
+          <button
+            type="button"
+            class="swatch auto"
+            :class="{ active: avatar.hue === null && !avatar.color }"
+            :title="t('team.avatarAuto')"
+            @click="setAvatarHue(null)"
+          >
+            <Sparkles :size="13" />
+          </button>
+          <button
+            v-for="hue in TEAMMATE_AVATAR_HUES"
+            :key="hue"
+            type="button"
+            class="swatch"
+            :class="{ active: avatar.hue === hue && !avatar.color }"
+            :style="{ background: TEAMMATE_AVATAR_HUE_COLORS[hue] }"
+            :title="t(`team.avatarHueNames.${hue}`)"
+            @click="setAvatarHue(hue)"
+          />
+        </div>
+        <div class="avatar-selects">
+          <label class="field compact">
+            <span class="field-label">{{ t('team.avatarShape') }}</span>
+            <TeamSelectField
+              :model-value="avatar.shape ?? ''"
+              :options="shapeOptions"
+              @update:model-value="setAvatarShape"
+            />
+          </label>
+          <label class="field compact">
+            <span class="field-label">{{ t('team.avatarFace') }}</span>
+            <TeamSelectField
+              :model-value="avatar.face ?? ''"
+              :options="faceOptions"
+              @update:model-value="setAvatarFace"
+            />
+          </label>
+        </div>
+      </div>
+
+      <label class="field">
+        <span class="field-label">{{ t('team.name') }}</span>
+        <input
+          v-model="form.name"
+          class="field-input"
+          :placeholder="t('team.namePlaceholder')"
+          @blur="saveName"
+          @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+        />
+      </label>
+
+      <label class="field">
+        <span class="field-label">{{ t('team.title') }}</span>
+        <input
+          v-model="form.title"
+          class="field-input"
+          :placeholder="t('team.titlePlaceholder')"
+          @blur="saveTitle"
+        />
+      </label>
+
+      <label class="field">
+        <span class="field-label">{{ t('team.description') }}</span>
+        <textarea
+          v-model="form.instructions"
+          class="field-input field-textarea"
+          rows="3"
+          :placeholder="t('team.instructionsPlaceholder')"
+          @blur="saveInstructions"
+        />
+      </label>
+
+      <div class="settings-group-label">{{ t('team.settingsGroupCore') }}</div>
+      <div class="settings-rows">
+        <div class="settings-row">
+          <span class="row-label">{{ t('team.model') }}</span>
+          <div class="row-control">
+            <TeamSelectField
+              :model-value="form.model"
+              :options="modelOptions"
+              :placeholder="t('team.modelEmpty')"
+              @update:model-value="setModel"
+            />
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="row-label">{{ t('team.reasoningEffort') }}</span>
+          <div class="row-control">
+            <TeamSelectField
+              :model-value="form.reasoningEffort"
+              :options="effortOptions"
+              @update:model-value="setEffort"
+            />
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="row-label">{{ t('team.provider') }}</span>
+          <div class="row-control">
+            <input
+              v-model="form.provider"
+              class="field-input row-input"
+              spellcheck="false"
+              @blur="saveProvider"
+            />
+          </div>
+        </div>
+      </div>
+
+      <p v-if="errorText" class="settings-error" role="alert">{{ errorText }}</p>
+      <p v-else-if="saveState === 'saving'" class="settings-status">{{ t('team.saving') }}</p>
+      <p v-else-if="saveState === 'saved'" class="settings-status">{{ t('team.saved') }}</p>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Pencil, Sparkles, X } from 'lucide-vue-next'
+import { useAppStore } from '@/stores/app'
+import { useTeamStore } from '@/stores/team'
+import { useModelSelector } from '@/composables/useModelSelector'
+import type { TeammatePatch, TeammateSummary } from '@/shared/channels/team'
+import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
+import {
+  TEAMMATE_AVATAR_FACES,
+  TEAMMATE_AVATAR_HUES,
+  TEAMMATE_AVATAR_HUE_COLORS,
+  TEAMMATE_AVATAR_SHAPES,
+  type TeammateAvatarFace,
+  type TeammateAvatarHue,
+  type TeammateAvatarShape,
+} from '@/shared/teammateAvatar'
+import TeammateAvatar from './TeammateAvatar.vue'
+import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
+
+const props = defineProps<{ teammateId: string }>()
+
+const { t } = useI18n()
+const appStore = useAppStore()
+const teamStore = useTeamStore()
+const { getConfiguredProviderModels } = useModelSelector()
+
+const tabId = `team-agent-settings:${props.teammateId}`
+const teammate = computed(() => teamStore.teammateById(props.teammateId))
+
+const form = reactive({
+  name: '',
+  title: '',
+  instructions: '',
+  provider: '',
+  model: '',
+  reasoningEffort: 'high' as EffortLevel,
+})
+
+const avatar = reactive<{
+  hue: TeammateAvatarHue | null
+  color: string | null
+  shape: TeammateAvatarShape | null
+  face: TeammateAvatarFace | null
+}>({ hue: null, color: null, shape: null, face: null })
+
+const avatarOpen = ref(false)
+const saveState = ref<'idle' | 'saving' | 'saved'>('idle')
+const errorText = ref('')
+let savedTimer: ReturnType<typeof setTimeout> | null = null
+let initializedFor: string | null = null
+
+function syncFrom(teammateValue: TeammateSummary): void {
+  form.name = teammateValue.name
+  form.title = teammateValue.title
+  form.instructions = teammateValue.instructions
+  form.provider = teammateValue.provider
+  form.model = teammateValue.model
+  form.reasoningEffort = teammateValue.reasoningEffort
+  avatar.hue = teammateValue.avatarHue
+  avatar.color = teammateValue.avatarColor
+  avatar.shape = teammateValue.avatarShape
+  avatar.face = teammateValue.avatarFace
+}
+
+watch(
+  teammate,
+  (value) => {
+    if (!value) return
+    if (initializedFor === value.id) return
+    initializedFor = value.id
+    syncFrom(value)
+  },
+  { immediate: true },
+)
+
+const modelOptions = computed<TeamSelectOption[]>(() => {
+  const options = [...getConfiguredProviderModels()]
+  if (form.model && !options.some((option) => option.value === form.model)) {
+    options.unshift({ label: form.model, value: form.model })
+  }
+  return options
+})
+
+const effortOptions = computed<TeamSelectOption[]>(() =>
+  EFFORT_LEVELS.map((level) => ({ value: level, label: level })),
+)
+
+const shapeOptions = computed<TeamSelectOption[]>(() => [
+  { label: t('team.avatarAuto'), value: '' },
+  ...TEAMMATE_AVATAR_SHAPES.map((shape) => ({
+    label: t(`team.avatarShapeNames.${shape}`),
+    value: shape,
+  })),
+])
+
+const faceOptions = computed<TeamSelectOption[]>(() => [
+  { label: t('team.avatarAuto'), value: '' },
+  ...TEAMMATE_AVATAR_FACES.map((face) => ({
+    label: t(`team.avatarFaceNames.${face}`),
+    value: face,
+  })),
+])
+
+async function savePatch(patch: TeammatePatch): Promise<void> {
+  errorText.value = ''
+  saveState.value = 'saving'
+  const error = await teamStore.updateTeammate(props.teammateId, patch)
+  if (error) {
+    errorText.value = error.known ? t(error.i18nKey, error.params) : t('team.errors.unknown')
+    saveState.value = 'idle'
+    return
+  }
+  saveState.value = 'saved'
+  if (savedTimer) clearTimeout(savedTimer)
+  savedTimer = setTimeout(() => {
+    if (saveState.value === 'saved') saveState.value = 'idle'
+  }, 2000)
+}
+
+function current(): TeammateSummary | undefined {
+  return teammate.value
+}
+
+function saveName(): void {
+  const tm = current()
+  if (!tm) return
+  const name = form.name.trim()
+  if (!name) {
+    form.name = tm.name
+    errorText.value = t('team.errors.invalidTeammateName')
+    return
+  }
+  if (name === tm.name) return
+  form.name = name
+  void savePatch({ name })
+}
+
+function saveTitle(): void {
+  const tm = current()
+  if (!tm || form.title === tm.title) return
+  void savePatch({ title: form.title })
+}
+
+function saveInstructions(): void {
+  const tm = current()
+  if (!tm || form.instructions === tm.instructions) return
+  void savePatch({ instructions: form.instructions })
+}
+
+function saveProvider(): void {
+  const tm = current()
+  if (!tm || form.provider === tm.provider) return
+  void savePatch({ provider: form.provider })
+}
+
+function setModel(value: string): void {
+  const tm = current()
+  if (!tm || value === tm.model) return
+  form.model = value
+  void savePatch({ model: value })
+}
+
+function setEffort(value: string): void {
+  const tm = current()
+  if (!tm || value === tm.reasoningEffort) return
+  form.reasoningEffort = value as EffortLevel
+  void savePatch({ reasoningEffort: value as EffortLevel })
+}
+
+function saveAvatar(): void {
+  void savePatch({
+    avatarHue: avatar.hue,
+    avatarColor: avatar.color,
+    avatarShape: avatar.shape,
+    avatarFace: avatar.face,
+  })
+}
+
+function setAvatarHue(hue: TeammateAvatarHue | null): void {
+  avatar.hue = hue
+  avatar.color = null
+  saveAvatar()
+}
+
+function setAvatarShape(value: string): void {
+  avatar.shape = value === '' ? null : (value as TeammateAvatarShape)
+  saveAvatar()
+}
+
+function setAvatarFace(value: string): void {
+  avatar.face = value === '' ? null : (value as TeammateAvatarFace)
+  saveAvatar()
+}
+</script>
+
+<style scoped lang="scss">
+.entity-settings-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-primary);
+}
+
+.settings-header {
+  display: grid;
+  grid-template-columns: 32px 1fr 32px;
+  align-items: center;
+  height: 39px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.settings-title {
+  grid-column: 2;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.header-close {
+  grid-column: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+}
+
+.settings-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 15px 28px;
+}
+
+.settings-empty {
+  padding: 32px 20px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.avatar-block {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  margin: 8px auto 16px;
+}
+
+.avatar-edit {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 3px solid var(--bg-primary);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+
+  &:hover {
+    color: var(--text-primary);
+  }
+}
+
+.avatar-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--surface-glass);
+  color: var(--text-muted);
+  cursor: pointer;
+
+  &.active {
+    border-color: var(--accent-primary);
+  }
+
+  &.auto {
+    background: var(--surface-glass-hover);
+  }
+}
+
+.avatar-selects {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 17px;
+
+  &.compact {
+    margin-bottom: 0;
+  }
+}
+
+.field-label {
+  margin: 0 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.field-input {
+  width: 100%;
+  min-height: 38px;
+  padding: 9px 11px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color var(--transition-fast);
+
+  &:focus {
+    border-color: var(--accent-primary);
+  }
+
+  &::placeholder {
+    color: var(--text-muted);
+  }
+}
+
+.field-textarea {
+  min-height: 88px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.settings-group-label {
+  margin: 7px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.settings-rows {
+  margin: 0 0 22px;
+  border-top: 1px solid var(--surface-border);
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 4px 0;
+
+  & + & {
+    border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent);
+  }
+}
+
+.row-label {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.row-control {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.row-input {
+  min-height: 32px;
+  max-width: 190px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+}
+
+.settings-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--error);
+}
+
+.settings-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+</style>

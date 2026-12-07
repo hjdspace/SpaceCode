@@ -125,6 +125,8 @@ export function useTurnStore(injectedApi?: unknown) {
         void dmMessageSync.flush(sid)
       },
       ensureSession: (sid, hint) => sessionStore.ensureSession(sid, hint),
+      // 只读枚举：回合收口的产物收集用它做跨会话去重（同一次写入只归第一个认领的会话）
+      listSessions: () => sessionStore.sessions,
     }
 
     const streamingContents = ref<Map<string, string>>(new Map())

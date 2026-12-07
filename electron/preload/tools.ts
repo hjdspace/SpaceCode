@@ -132,7 +132,7 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
 
     // Work artifacts (outputs/ folder)
     artifacts: {
-      list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean }) =>
+      list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean; filterGitignored?: boolean }) =>
         ipcRenderer.invoke('artifacts:list', workingDir, options),
       open: (filePath: string) => ipcRenderer.invoke('artifacts:open', filePath),
       reveal: (filePath: string) => ipcRenderer.invoke('artifacts:reveal', filePath),

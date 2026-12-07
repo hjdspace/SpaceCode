@@ -16,11 +16,14 @@ import { defineStore } from 'pinia'
 import { ref, reactive } from 'vue'
 import { api } from '@/services/electronAPI'
 import type {
+  ChannelPatch,
+  ChannelSummary,
   ChannelSidebarItem,
   ChannelMessageSummary,
   ChannelMessagePage,
   ChannelTaskSummary,
   ChannelTaskStatus,
+  TeamErrorPayload,
 } from '@/shared/channels/team'
 import type { Message } from '@/types'
 
@@ -61,6 +64,8 @@ function summaryToMessage(msg: ChannelMessageSummary): Message {
 
 export const useChannelStore = defineStore('channel', () => {
   const channels = ref<ChannelSidebarItem[]>([])
+  /** 已删除（归档）的频道：只出现在侧边栏「已删除的频道」分组里。 */
+  const archivedChannels = ref<ChannelSummary[]>([])
   const loaded = ref(false)
   let loading: Promise<void> | null = null
 
@@ -80,6 +85,7 @@ export const useChannelStore = defineStore('channel', () => {
           channels.value = result.value as ChannelSidebarItem[]
         }
         loaded.value = true
+        void loadArchived()
       } catch (err) {
         loading = null
         console.warn('[channel] failed to load sidebar projection:', err)
@@ -88,16 +94,109 @@ export const useChannelStore = defineStore('channel', () => {
     return loading
   }
 
-  /** 刷新投影（频道消息变化后重拉）。 */
+  /** 刷新投影（频道消息/成员/归档状态变化后重拉）。 */
   async function refresh(): Promise<void> {
     loading = null
     loaded.value = false
-    await ensureLoaded()
+    await Promise.all([ensureLoaded(), loadArchived()])
+  }
+
+  /** 拉取已归档频道列表（「已删除的频道」分组）。 */
+  async function loadArchived(): Promise<void> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.list',
+        archived: true,
+      })
+      if (result.ok) {
+        archivedChannels.value = result.value as ChannelSummary[]
+      }
+    } catch (err) {
+      console.warn('[channel] failed to load archived channels:', err)
+    }
   }
 
   /** 根据 id 获取频道投影项。 */
   function channelById(id: string): ChannelSidebarItem | undefined {
     return channels.value.find((item) => item.channel.id === id)
+  }
+
+  /** 根据 id 获取已归档频道。 */
+  function archivedChannelById(id: string): ChannelSummary | undefined {
+    return archivedChannels.value.find((channel) => channel.id === id)
+  }
+
+  /** 编辑频道（名称 / 称号 / 目录 / 协调者）。 */
+  async function updateChannel(
+    channelId: string,
+    patch: ChannelPatch,
+  ): Promise<TeamErrorPayload | null> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.update',
+        channelId,
+        patch,
+      })
+      if (!result.ok) return result.error
+      await refresh()
+      return null
+    } catch (err) {
+      console.warn('[channel] failed to update channel:', err)
+      return { code: 'unknown', category: 'unknown', i18nKey: 'team.errors.unknown', params: {}, known: false }
+    }
+  }
+
+  /** 恢复已归档频道。 */
+  async function unarchiveChannel(channelId: string): Promise<TeamErrorPayload | null> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.unarchive',
+        channelId,
+      })
+      if (!result.ok) return result.error
+      await refresh()
+      return null
+    } catch (err) {
+      console.warn('[channel] failed to restore channel:', err)
+      return { code: 'unknown', category: 'unknown', i18nKey: 'team.errors.unknown', params: {}, known: false }
+    }
+  }
+
+  /** 归档（删除）频道。 */
+  async function archiveChannel(channelId: string): Promise<TeamErrorPayload | null> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.archive',
+        channelId,
+      })
+      if (!result.ok) return result.error
+      await refresh()
+      return null
+    } catch (err) {
+      console.warn('[channel] failed to archive channel:', err)
+      return { code: 'unknown', category: 'unknown', i18nKey: 'team.errors.unknown', params: {}, known: false }
+    }
+  }
+
+  /** 频道添加成员（队友身份）。 */
+  async function addMember(channelId: string, memberId: string): Promise<void> {
+    await api.team.command({
+      type: 'team.channel.addMember',
+      channelId,
+      memberId,
+      role: 'agent',
+    })
+    await refresh()
+  }
+
+  /** 频道移除成员。 */
+  async function removeMember(channelId: string, memberId: string): Promise<void> {
+    await api.team.command({
+      type: 'team.channel.removeMember',
+      channelId,
+      memberId,
+    })
+    await refresh()
   }
 
   // ── 频道消息（PA-19 #148） ────────────────────────────────────────────
@@ -357,11 +456,19 @@ export const useChannelStore = defineStore('channel', () => {
 
   return {
     channels,
+    archivedChannels,
     loaded,
     messageCache,
     ensureLoaded,
     refresh,
+    loadArchived,
     channelById,
+    archivedChannelById,
+    updateChannel,
+    unarchiveChannel,
+    archiveChannel,
+    addMember,
+    removeMember,
     markRead,
     loadMessages,
     loadOlder,

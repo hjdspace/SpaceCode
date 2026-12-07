@@ -192,7 +192,7 @@ export interface ClaudeCodeApi {
 }
 
 export interface ArtifactsApi {
-  list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean }) => Promise<{ artifacts: ArtifactSummaryEntry[] }>
+  list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean; filterGitignored?: boolean }) => Promise<{ artifacts: ArtifactSummaryEntry[] }>
 }
 
 export interface EventReducerOptions {

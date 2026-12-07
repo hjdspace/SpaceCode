@@ -21,7 +21,6 @@ const SESSION_FILE_PROBE_TIMEOUT_MS = 30_000
 
 export class PiProcessPool {
   private processes: Map<string, PiSessionProcess> = new Map()
-  private mainWindow: BrowserWindow | null = null
   private routeEventListeners: Array<(sessionId: string, eventType: string, data: unknown) => void> = []
 
   /**
@@ -43,8 +42,9 @@ export class PiProcessPool {
     extensionDialogClosed: (data: { dialogId: string; method: string; reason: string }) => void
   }> = new Map()
 
-  setMainWindow(window: BrowserWindow): void {
-    this.mainWindow = window
+  // 事件改为广播到所有窗口（独立助手窗口也算），不再持有单个主窗口引用。
+  setMainWindow(_window: BrowserWindow): void {
+    // no-op：保留接口，供 EngineFactory 统一装配。
   }
 
   /** 注册事件路由监听器，供 H5 Server 订阅引擎事件 */
@@ -531,14 +531,18 @@ export class PiProcessPool {
   /** 派发一条归一化事件：窗口 channel + routeEventListeners（H5 Server 订阅）。 */
   private dispatchUnified(sessionId: string, unifiedEvent: RoutedEngineEvent): void {
     const shortSid = sessionId.slice(0, 8)
-    const windowAvailable = this.mainWindow && !this.mainWindow.isDestroyed()
+    // 事件广播到所有窗口：独立助手窗口（agentWindow）也要看到同一会话的流式输出。
+    const rendererWindows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed())
+    const windowAvailable = rendererWindows.length > 0
 
     if (windowAvailable) {
       const channel = CLAUDE_CODE_EVENT_BY_SUFFIX[unifiedEvent.type]
       if (!channel) {
         warn('PiProcessPool', `[${shortSid}] Event type not in channel table, dropped: ${unifiedEvent.type}`)
       } else {
-        this.mainWindow!.webContents.send(channel, { sessionId, data: unifiedEvent.data })
+        for (const win of rendererWindows) {
+          win.webContents.send(channel, { sessionId, data: unifiedEvent.data })
+        }
       }
     } else {
       warn('PiProcessPool', `[${shortSid}] Cannot route event to renderer | windowAvailable=${windowAvailable} | type=${unifiedEvent.type}`)

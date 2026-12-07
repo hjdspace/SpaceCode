@@ -59,6 +59,13 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     }
   }
 
+  /** 手动标为未读：至少显示一条未读，打开 DM 时照常清零。 */
+  function markTeammateUnread(teammateId: string): void {
+    if (unreadCount(teammateId) === 0) {
+      unreadCounts.value.set(teammateId, 1)
+    }
+  }
+
   const TOPIC_TAB_PREFIX = 'teammate-topic-'
 
   /** 该队友的 DM 会话（含其话题 tab）当前是否在前台查看。 */
@@ -402,6 +409,7 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     // PA-12 #141 — 未读计数
     unreadCount,
     markTeammateRead,
+    markTeammateUnread,
     isDmActive,
     /** 内部：队友回复完成时由 TeammateSidebarRow 的 watch 增量调用。 */
     _incrementUnread: (teammateId: string) => {

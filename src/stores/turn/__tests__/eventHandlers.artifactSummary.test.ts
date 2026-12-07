@@ -117,7 +117,7 @@ describe('回合产物收集', () => {
       settleTurn(`sess-${mode}`, fake, { id: 'tw-1', name: 'Write', input: { file_path: `${WORKING_DIR}\\考勤表.xlsx` } })
       await waitForArtifacts(`sess-${mode}`)
 
-      expect(list).toHaveBeenCalledWith(WORKING_DIR, { scanWorkspaceRoot: true })
+      expect(list).toHaveBeenCalledWith(WORKING_DIR, { scanWorkspaceRoot: true, filterGitignored: true })
       expect(assistantOf(`sess-${mode}`)?.metadata?.artifacts?.map(a => a.name)).toEqual(['考勤表.xlsx'])
     },
   )
@@ -129,7 +129,7 @@ describe('回合产物收集', () => {
     settleTurn('sess-work', fake, { id: 'tw-2', name: 'Write', input: { file_path: `${WORKING_DIR}\\deck.pptx` } })
     await waitForArtifacts('sess-work')
 
-    expect(list).toHaveBeenCalledWith(WORKING_DIR, { scanWorkspaceRoot: true })
+    expect(list).toHaveBeenCalledWith(WORKING_DIR, { scanWorkspaceRoot: true, filterGitignored: true })
   })
 
   it('本轮之前就在的文件不算本轮产物', async () => {
@@ -171,6 +171,84 @@ describe('回合产物收集', () => {
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(list).not.toHaveBeenCalled()
     expect(assistantOf('sess-code')?.metadata?.artifacts).toBeUndefined()
+  })
+})
+
+// mtime 窗口归因是全局的，没有"谁写的"概念：同一工作目录下并行会话/进程
+// 写出的文件，谁收口谁认领，同一份文件会被挂到多个会话的产物卡片上。
+// 同一路径同一 mtime = 同一次写入，只归第一个认领的会话。
+describe('跨会话产物去重', () => {
+  async function setupTwoSessions(list: ReturnType<typeof vi.fn>) {
+    const fake = makeFakeApi(list)
+    const { useTurnStore } = await import('@/stores/turn')
+    useTurnStore(fake as any)
+    const sessionStore = useChatSessionStore()
+    sessionStore.createSession('A', WORKING_DIR, 'sess-a')
+    sessionStore.createSession('B', WORKING_DIR, 'sess-b')
+    sessionStore.addMessage({ role: 'user', content: '做个报表' }, 'sess-a')
+    sessionStore.addMessage({ role: 'user', content: '也做个报表' }, 'sess-b')
+    return fake
+  }
+
+  it('其他会话已认领的同一次写入（同路径同 mtime）不再挂到本会话', async () => {
+    // 必须落在回合 mtime 窗口内（>= turnStart - 1000），所以现取
+    const sharedMtime = Date.now()
+    const shared = artifact('report.xlsx', sharedMtime)
+    const list = vi.fn()
+      // 会话 A 收集：认领共享文件
+      .mockResolvedValueOnce({ artifacts: [shared] })
+      // 会话 B 收集：mtime 窗口把同一份文件又扫进来，还带了自己的新文件
+      .mockResolvedValueOnce({ artifacts: [shared, artifact('only-b.xlsx', sharedMtime)] })
+    const fake = await setupTwoSessions(list)
+
+    settleTurn('sess-a', fake, { id: 'tw-a', name: 'Write', input: { file_path: `${WORKING_DIR}\\report.xlsx` } })
+    await waitForArtifacts('sess-a')
+    expect(assistantOf('sess-a')?.metadata?.artifacts?.map(a => a.name)).toEqual(['report.xlsx'])
+
+    settleTurn('sess-b', fake, { id: 'tw-b', name: 'Write', input: { file_path: `${WORKING_DIR}\\only-b.xlsx` } })
+    await waitForArtifacts('sess-b')
+
+    expect(assistantOf('sess-b')?.metadata?.artifacts?.map(a => a.name)).toEqual(['only-b.xlsx'])
+  })
+
+  it('同一路径被重新生成（mtime 变化）时仍算本会话产物', async () => {
+    const sharedMtime = Date.now()
+    const first = artifact('report.xlsx', sharedMtime)
+    const rewritten = artifact('report.xlsx', sharedMtime + 60_000)
+    const list = vi.fn()
+      .mockResolvedValueOnce({ artifacts: [first] })
+      .mockResolvedValueOnce({ artifacts: [rewritten] })
+    const fake = await setupTwoSessions(list)
+
+    settleTurn('sess-a', fake, { id: 'tw-a2', name: 'Write', input: { file_path: `${WORKING_DIR}\\report.xlsx` } })
+    await waitForArtifacts('sess-a')
+
+    settleTurn('sess-b', fake, { id: 'tw-b2', name: 'Write', input: { file_path: `${WORKING_DIR}\\report.xlsx` } })
+    await waitForArtifacts('sess-b')
+
+    expect(assistantOf('sess-b')?.metadata?.artifacts?.map(a => a.mtime)).toEqual([sharedMtime + 60_000])
+  })
+
+  it('不同工作目录的会话互不干扰', async () => {
+    const otherDir = 'D:\\doc\\AI\\other-ws'
+    const list = vi.fn().mockResolvedValue({ artifacts: [artifact('report.xlsx', Date.now())] })
+    const fake = makeFakeApi(list)
+    const { useTurnStore } = await import('@/stores/turn')
+    useTurnStore(fake as any)
+    const sessionStore = useChatSessionStore()
+    sessionStore.createSession('A', WORKING_DIR, 'sess-a')
+    sessionStore.createSession('B', otherDir, 'sess-b')
+    sessionStore.addMessage({ role: 'user', content: '做个报表' }, 'sess-a')
+    sessionStore.addMessage({ role: 'user', content: '也做个报表' }, 'sess-b')
+
+    settleTurn('sess-a', fake, { id: 'tw-a3', name: 'Write', input: { file_path: `${WORKING_DIR}\\report.xlsx` } })
+    await waitForArtifacts('sess-a')
+
+    settleTurn('sess-b', fake, { id: 'tw-b3', name: 'Write', input: { file_path: `${otherDir}\\report.xlsx` } })
+    await waitForArtifacts('sess-b')
+
+    // 会话 B 在自己的工作目录收集，路径不同，不受会话 A 认领影响
+    expect(assistantOf('sess-b')?.metadata?.artifacts?.map(a => a.name)).toEqual(['report.xlsx'])
   })
 })
 
