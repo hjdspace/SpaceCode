@@ -25,6 +25,7 @@ vi.mock('vue-i18n', () => ({
 vi.mock('@/stores/app', () => ({ useAppStore: () => stores.app }))
 vi.mock('@/stores/team', () => ({ useTeamStore: () => stores.team }))
 vi.mock('@/stores/channel', () => ({ useChannelStore: () => stores.channel }))
+vi.mock('@/stores/chatSession', () => ({ useChatSessionStore: () => ({ getSession: () => null }) }))
 vi.mock('@/stores/superAgent', () => ({ useSuperAgentStore: () => stores.superAgent }))
 
 import BotSidebar from '../BotSidebar.vue'

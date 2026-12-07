@@ -24,7 +24,11 @@
     <!-- PA-15 #144: teammate-router 路由到 RouterDmView（SuperAgentView 的全部内容） -->
     <div v-if="teammateDmMounted" v-show="isTeammateTab" class="teammate-dm-wrapper">
       <RouterDmView v-if="activeTeammateId === 'router'" />
-      <TeammateDmView v-else-if="activeTeammateId && activeTeammateId !== 'router'" :teammate-id="activeTeammateId" />
+      <TeammateDmView
+        v-else-if="activeTeammateId && activeTeammateId !== 'router'"
+        :teammate-id="activeTeammateId"
+        :session-id="activeTeammateTopicSessionId ?? undefined"
+      />
     </div>
 
     <!-- 频道会话与队友 DM 共用消息渲染与主聊天区域。 -->
@@ -810,9 +814,19 @@ watch(isTeammateTab, (active) => {
   if (active) teammateDmMounted.value = true
 })
 
+/** 话题 tab（teammate-topic-<sessionId>）指向的 DM 会话 id；非话题 tab 为 null。 */
+const activeTeammateTopicSessionId = computed(() => {
+  const tab = props.paneTabId || appStore.activeCenterTab
+  return tab.startsWith('teammate-topic-') ? tab.slice('teammate-topic-'.length) : null
+})
+
 /** 当前 tab 指向的队友 id（无则 null）；UUID 含连字符，只按前缀截取。 */
 const activeTeammateId = computed(() => {
   const tab = props.paneTabId || appStore.activeCenterTab
+  if (tab.startsWith('teammate-topic-')) {
+    // 话题 tab 的 id 里没有队友 id：从话题会话的从属字段反查
+    return sessionStore.getSession(tab.slice('teammate-topic-'.length))?.dmTeammateId ?? null
+  }
   return tab.startsWith('teammate-') ? tab.slice('teammate-'.length) : null
 })
 

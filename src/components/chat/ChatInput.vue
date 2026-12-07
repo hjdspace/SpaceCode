@@ -273,9 +273,10 @@
 
     <!-- Context Toolbar (Project / Git Branch) — code/work/design 模式均显示 -->
     <div class="context-toolbar-row">
-      <!-- 宿主可整体替换为受控选择器（定时任务弹窗需要任务级工作空间而非全局项目） -->
-      <slot v-if="appearance !== 'im'" name="context-toolbar">
-        <ChatContextToolbar v-if="appStore.projectRoot || appStore.mode === 'work' || appStore.mode === 'design'" />
+      <!-- 宿主可整体替换为受控选择器（定时任务弹窗需要任务级工作空间而非全局项目）。
+           im 外观下默认工具栏隐藏，但宿主显式提供的 slot 照常渲染（Router DM 的 AgentContextRow）。 -->
+      <slot v-if="appearance !== 'im' || $slots['context-toolbar']" name="context-toolbar">
+        <ChatContextToolbar v-if="appearance !== 'im' && (appStore.projectRoot || appStore.mode === 'work' || appStore.mode === 'design')" />
       </slot>
       <!-- 扩展 slot：design 模式注入 DesignSystemPicker 等，与项目/分支选择器同行 -->
       <slot name="context-extra"></slot>

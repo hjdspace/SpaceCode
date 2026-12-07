@@ -59,16 +59,28 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     }
   }
 
-  /** 该队友的 DM 会话当前是否在前台查看（activeCenterTab 匹配）。 */
+  const TOPIC_TAB_PREFIX = 'teammate-topic-'
+
+  /** 该队友的 DM 会话（含其话题 tab）当前是否在前台查看。 */
   function isDmActive(teammateId: string): boolean {
-    return appStore.activeCenterTab === `teammate-${teammateId}`
+    const tab = appStore.activeCenterTab
+    if (tab === `teammate-${teammateId}`) return true
+    if (tab.startsWith(TOPIC_TAB_PREFIX)) {
+      return sessionStore.getSession(tab.slice(TOPIC_TAB_PREFIX.length))?.dmTeammateId === teammateId
+    }
+    return false
   }
 
-  // ── 自动清零：当 DM tab 被激活时，该队友的未读计数归零 ──
+  // ── 自动清零：当 DM tab（含话题 tab）被激活时，该队友的未读计数归零 ──
   watch(
     () => appStore.activeCenterTab,
     (tabId) => {
       if (!tabId) return
+      if (tabId.startsWith(TOPIC_TAB_PREFIX)) {
+        const session = sessionStore.getSession(tabId.slice(TOPIC_TAB_PREFIX.length))
+        if (session?.dmTeammateId) markTeammateRead(session.dmTeammateId)
+        return
+      }
       const match = /^teammate-(.+)$/.exec(tabId)
       if (match) markTeammateRead(match[1])
     },
@@ -109,8 +121,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   }
 
   /** 打开 DM：从 SQLite 拉最新一页历史（幂等，每次应用运行只拉一次）。 */
-  async function hydrateDmHistory(teammateId: string, channelId?: string | null): Promise<void> {
-    const session = dmSessionByTeammate(teammateId, channelId)
+  async function hydrateDmHistory(teammateId: string, channelId?: string | null, sessionId?: string | null): Promise<void> {
+    const session = dmSessionByTeammate(teammateId, channelId, sessionId)
     if (!session || hydratedHistorySessions.has(session.id)) return
     hydratedHistorySessions.add(session.id)
     const loaded = await runTeamCommand<TeamDmMessagePage>({
@@ -156,8 +168,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   }
 
   /** 向旧翻一页历史；没有更多或翻完时是安全空操作。 */
-  async function loadOlderDmHistory(teammateId: string, channelId?: string | null): Promise<void> {
-    const session = dmSessionByTeammate(teammateId, channelId)
+  async function loadOlderDmHistory(teammateId: string, channelId?: string | null, sessionId?: string | null): Promise<void> {
+    const session = dmSessionByTeammate(teammateId, channelId, sessionId)
     if (!session) return
     const cursor = historyCursors.value.get(session.id)
     if (!cursor?.hasMore || cursor.oldestSeq == null) return
@@ -176,21 +188,34 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   }
 
   /** 该 DM 的历史是否还有更早的一页（「加载更早」按钮的可见性）。 */
-  function dmHistoryHasMore(teammateId: string, channelId?: string | null): boolean {
-    const session = dmSessionByTeammate(teammateId, channelId)
+  function dmHistoryHasMore(teammateId: string, channelId?: string | null, sessionId?: string | null): boolean {
+    const session = dmSessionByTeammate(teammateId, channelId, sessionId)
     if (!session) return false
     return historyCursors.value.get(session.id)?.hasMore ?? false
   }
 
-  function dmSessionByTeammate(teammateId: string, channelId?: string | null): Session | null {
-    return (
-      sessionStore.sessions.find(
-        session =>
-          session.sessionType === 'teammateDm' &&
-          session.dmTeammateId === teammateId &&
-          (session.dmChannelId ?? null) === (channelId ?? null),
-      ) ?? null
+  /**
+   * 按队友（+频道作用域）找 DM 会话；传 sessionId 时直接按会话 id 寻址（话题线程）。
+   *
+   * 规范 DM 会话（无 dmTopic 标记）优先：同一队友的多个话题会话不会抢占
+   * 「按队友寻址」的默认命中，只有显式 sessionId 才能拿到话题会话。
+   */
+  function dmSessionByTeammate(
+    teammateId: string,
+    channelId?: string | null,
+    sessionId?: string | null,
+  ): Session | null {
+    if (sessionId) {
+      const session = sessionStore.getSession(sessionId)
+      return session?.sessionType === 'teammateDm' ? session : null
+    }
+    const matches = sessionStore.sessions.filter(
+      session =>
+        session.sessionType === 'teammateDm' &&
+        session.dmTeammateId === teammateId &&
+        (session.dmChannelId ?? null) === (channelId ?? null),
     )
+    return matches.find(session => !session.dmTopic) ?? matches[0] ?? null
   }
 
   /** 队友快照刷新：指令与推理档位每次 ensure 都对齐最新（下一次 spawn 生效）。 */
@@ -212,21 +237,25 @@ export const useTeamDmStore = defineStore('teamDm', () => {
    * currentSession；会话 id 由 teammateId 派生，跨重启稳定 —— 引擎按该 id
    * 落转录，重启后打开同一队友即接上历史。
    */
-  async function ensureDmSession(teammate: TeammateSummary, channelId?: string | null): Promise<Session> {
+  async function ensureDmSession(
+    teammate: TeammateSummary,
+    channelId?: string | null,
+    dmSessionId?: string | null,
+  ): Promise<Session> {
     const scopeId = channelId ?? null
-    const existing = dmSessionByTeammate(teammate.id, scopeId)
+    const existing = dmSessionByTeammate(teammate.id, scopeId, dmSessionId)
     if (existing) {
       refreshTeammateSnapshot(existing, teammate)
       return existing
     }
-    const flightKey = JSON.stringify([teammate.id, scopeId])
+    const flightKey = JSON.stringify([teammate.id, scopeId, dmSessionId ?? null])
     const inFlight = ensureInFlight.get(flightKey)
     if (inFlight) return inFlight
 
     const promise = (async () => {
-      const sessionId = scopeId
+      const sessionId = dmSessionId ?? (scopeId
         ? await teammateChannelSessionId(teammate.id, scopeId)
-        : await teammateDmSessionId(teammate.id)
+        : await teammateDmSessionId(teammate.id))
       // 派生期间可能被并发调用抢先建好（同 id 不同入口）；先认领再创建
       const claimed = sessionStore.getSession(sessionId)
       if (claimed?.sessionType === 'teammateDm') {
@@ -294,10 +323,11 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     userMessageContent?: string,
     attachments?: MessageAttachments,
     channelId?: string | null,
+    dmSessionId?: string | null,
   ): Promise<string | null> {
     if (teammate.archivedAt !== null) return null
-    const session = await ensureDmSession(teammate, channelId)
-    if (channelId) await hydrateDmHistory(teammate.id, channelId)
+    const session = await ensureDmSession(teammate, channelId, dmSessionId)
+    if (channelId || dmSessionId) await hydrateDmHistory(teammate.id, channelId, dmSessionId)
     const previousMessageIds = new Set(session.messages.map(message => message.id))
     idleSuspend.touch(session.id)
     try {
@@ -313,25 +343,56 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   }
 
   /** 停止该 DM 当前这轮回复（用户主动纠正方向）。 */
-  async function abortDm(teammateId: string, channelId?: string | null): Promise<void> {
-    const session = dmSessionByTeammate(teammateId, channelId)
+  async function abortDm(
+    teammateId: string,
+    channelId?: string | null,
+    dmSessionId?: string | null,
+  ): Promise<void> {
+    const session = dmSessionByTeammate(teammateId, channelId, dmSessionId)
     if (!session) return
     await turnStore.abort(session.id)
   }
 
   /**
-   * 切换队友 / 关闭 DM tab 时挂起当前 DM：轮次在飞时跳过（砍掉会丢流式回复），
-   * 由 idle sweeper 在收尾后按空闲阈值挂起。
+   * 切换队友 / 关闭 DM tab（含话题 tab）时挂起当前 DM：轮次在飞时跳过
+   * （砍掉会丢流式回复），由 idle sweeper 在收尾后按空闲阈值挂起。
    */
-  function suspendDm(teammateId: string): void {
-    const session = dmSessionByTeammate(teammateId)
+  function suspendDm(teammateId: string, channelId?: string | null, dmSessionId?: string | null): void {
+    const session = dmSessionByTeammate(teammateId, channelId, dmSessionId)
     if (!session) return
     idleSuspend.suspendNow(session.id)
+  }
+
+  /**
+   * 为队友开启一个新话题（openbot thread 语义）：独立的 teammateDm 会话，
+   * 拥有自己的消息历史与引擎进程，不覆盖规范 DM 会话。
+   *
+   * 创建前先确保规范 DM 会话存在 —— 否则按队友寻址的兜底会先命中话题会话。
+   */
+  async function createDmTopic(teammate: TeammateSummary): Promise<Session> {
+    await ensureDmSession(teammate)
+    const session = sessionStore.createSession(
+      teammate.name,
+      teammate.directoryBindings[0],
+      undefined,
+      { sessionType: 'teammateDm', activate: false },
+    )
+    session.dmTeammateId = teammate.id
+    session.dmChannelId = null
+    session.dmTopic = true
+    delete session.agent
+    session.systemPrompt = teammate.instructions
+    session.reasoningEffort = teammate.reasoningEffort
+    session.model = teammate.model
+    session.permissionMode = teammate.permissionProfile
+    sessionStore.saveToStorage()
+    return session
   }
 
   return {
     dmSessionByTeammate,
     ensureDmSession,
+    createDmTopic,
     sendDmMessage,
     abortDm,
     suspendDm,

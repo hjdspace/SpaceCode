@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
     centerTabs: [] as unknown[],
     activeCenterTab: 'teammate-router',
     openRouterTab: vi.fn(),
+    openTeammateTopicTab: vi.fn(),
     closeCenterTab: vi.fn(),
     infoPanelVisible: false,
     infoPanelTabs: [] as unknown[],
@@ -33,9 +34,15 @@ const mocks = vi.hoisted(() => ({
     ] as unknown[],
     layout: { memberAssignments: {}, memberOrder: [] },
     ensureLoaded: vi.fn(async () => {}),
-    teammateById: vi.fn(() => null),
+    teammateById: vi.fn((): Record<string, unknown> | null => null),
   },
-  teamDm: { ensureDmSession: vi.fn(async () => {}) },
+  teamDm: {
+    ensureDmSession: vi.fn(async () => {}),
+    createDmTopic: vi.fn(async () => ({ id: 'topic-session-1' })),
+  },
+  session: {
+    getSession: vi.fn(() => null),
+  },
   channel: {
     channels: [] as unknown[],
     ensureLoaded: vi.fn(async () => {}),
@@ -59,6 +66,7 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => mocks.app }))
 vi.mock('@/stores/team', () => ({ useTeamStore: () => mocks.team }))
 vi.mock('@/stores/teamDm', () => ({ useTeamDmStore: () => mocks.teamDm }))
 vi.mock('@/stores/channel', () => ({ useChannelStore: () => mocks.channel }))
+vi.mock('@/stores/chatSession', () => ({ useChatSessionStore: () => mocks.session }))
 vi.mock('@/stores/superAgent', () => ({ useSuperAgentStore: () => mocks.superAgent }))
 
 import BotLayout from '../BotLayout.vue'
@@ -107,6 +115,45 @@ describe('BotLayout 创建频道后侧边栏刷新', () => {
     // 必须重拉侧边栏投影，而不是幂等的 ensureLoaded
     expect(mocks.channel.refresh).toHaveBeenCalled()
 
+    wrapper.unmount()
+  })
+})
+
+describe('BotLayout 新话题按钮', () => {
+  it('队友对话时显示 +，点击为当前队友创建话题并打开话题 tab', async () => {
+    mocks.app.activeCenterTab = 'teammate-tm-1'
+    mocks.app.centerTabs = [{ id: 'teammate-tm-1', label: 'Scout', icon: null, closable: true }]
+    mocks.team.teammateById = vi.fn(() => ({
+      id: 'tm-1',
+      name: 'Scout',
+      instructions: '',
+      directoryBindings: [],
+      model: 'sonnet',
+      reasoningEffort: 'medium',
+      permissionProfile: 'default',
+    }))
+
+    const wrapper = await mountBotLayout()
+    const button = wrapper.find('[data-testid="bot-new-topic-btn"]')
+    expect(button.exists()).toBe(true)
+
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(mocks.teamDm.createDmTopic).toHaveBeenCalledTimes(1)
+    expect(mocks.app.openTeammateTopicTab).toHaveBeenCalledWith(
+      expect.stringContaining('Scout'),
+      'topic-session-1',
+    )
+    wrapper.unmount()
+  })
+
+  it('Router 对话不显示 +（话题只属于队友 DM）', async () => {
+    mocks.app.activeCenterTab = 'teammate-router'
+    mocks.app.centerTabs = [{ id: 'teammate-router', label: 'Router', icon: null, closable: true }]
+
+    const wrapper = await mountBotLayout()
+    expect(wrapper.find('[data-testid="bot-new-topic-btn"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

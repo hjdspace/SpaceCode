@@ -5,7 +5,8 @@
     @mouseenter="handleMouseEnter"
     @mouseleave="handleMouseLeave"
   >
-    <div class="message-avatar">
+    <!-- im-rich（单助手 DM）的身份由 tab 承担，气泡不再重复头像 -->
+    <div v-if="presentation !== 'im-rich'" class="message-avatar">
       <slot name="avatar" :message="message">
         <User v-if="message.role === 'user'" :size="16" />
         <Bot v-else :size="16" />

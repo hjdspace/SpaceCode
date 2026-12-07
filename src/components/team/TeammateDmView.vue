@@ -1,25 +1,5 @@
 <template>
   <div class="teammate-dm-view" :data-testid="`teammate-dm-${teammateId}`">
-    <!-- 顶部身份区：与频道一致，头像 + 名字 + 角色 + 绑定目录 -->
-    <div v-if="teammate" class="dm-header" data-testid="teammate-dm-header">
-      <TeammateAvatar
-        :seed="teammate.avatarSeed"
-        :hue="teammate.avatarHue"
-        :color="teammate.avatarColor"
-        :url="teammate.avatarUrl"
-        :shape="teammate.avatarShape"
-        :face="teammate.avatarFace"
-        :size="28"
-        :label="teammate.name"
-      />
-      <span class="dm-header-name" dir="auto">{{ teammate.name }}</span>
-      <span v-if="teammate.title" class="dm-header-title" dir="auto">{{ teammate.title }}</span>
-      <span v-if="workingDirectory" class="dm-header-directory" :title="workingDirectory">
-        <Folder :size="12" aria-hidden="true" />
-        <span>{{ shortDirectory }}</span>
-      </span>
-    </div>
-
     <!-- 归档队友（PA-07 遗留验收项）：DM 转只读 —— 横幅说明 + 只读消息流，不渲染输入框 -->
     <div v-if="archived" class="dm-archived-banner" data-testid="teammate-dm-archived-banner">
       <Archive :size="14" aria-hidden="true" />
@@ -49,9 +29,10 @@
         @tool-submit="handleToolSubmit"
         @tool-skip="handleToolSkip"
       >
-        <template #message-avatar="{ message }">
+        <!-- 单助手对话：气泡不带头像，等待阶段才露出助手头像 + 思考提示 -->
+        <template #activity-avatar>
           <TeammateAvatar
-            v-if="message.role === 'assistant' && teammate"
+            v-if="teammate"
             :seed="teammate.avatarSeed"
             :hue="teammate.avatarHue"
             :color="teammate.avatarColor"
@@ -61,8 +42,6 @@
             :size="30"
             :label="teammate.name"
           />
-          <User v-else-if="message.role === 'user'" :size="16" />
-          <Bot v-else :size="16" />
         </template>
       </MessageList>
     </div>
@@ -75,6 +54,7 @@
     <ChatInput
       v-if="!archived"
       class="dm-composer"
+      appearance="im"
       @send="handleSend"
       @slash-command="handleSlashCommand"
       @update:model="handleModelChange"
@@ -93,7 +73,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Archive, Bot, Folder, User } from 'lucide-vue-next'
+import { Archive } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
 import { useTeamDmStore } from '@/stores/teamDm'
 import { useChatSessionStore } from '@/stores/chatSession'
@@ -107,6 +87,8 @@ import ChatInput, { type AllAttachments, type SendOptions } from '../chat/ChatIn
 
 const props = defineProps<{
   teammateId: string
+  /** 话题线程的 DM 会话 id；缺省 = 该队友的规范 DM 会话。 */
+  sessionId?: string
 }>()
 
 const { t } = useI18n()
@@ -122,8 +104,10 @@ const teammate = computed(() => teamStore.teammateById(props.teammateId))
 /** 归档即只读（PA-07 遗留验收项：归档队友的会话转只读保留历史）。 */
 const archived = computed(() => teammate.value?.archivedAt != null)
 
-const session = computed(() => teamDm.dmSessionByTeammate(props.teammateId))
-const dmSessionId = computed(() => session.value?.id)
+const session = computed(() => props.sessionId
+  ? sessionStore.getSession(props.sessionId)
+  : teamDm.dmSessionByTeammate(props.teammateId))
+const dmSessionId = computed(() => props.sessionId ?? session.value?.id)
 
 const messages = computed(() =>
   session.value ? sessionStore.getDisplayMessages(session.value.id) : [],
@@ -139,14 +123,6 @@ const isLoading = computed(() =>
 const workingDirectory = computed(() =>
   teammate.value?.directoryBindings[0] ?? session.value?.workingDirectory ?? undefined,
 )
-
-/** 头部目录 chip 只显示末级目录，完整路径放在 title 里。 */
-const shortDirectory = computed(() => {
-  const dir = workingDirectory.value
-  if (!dir) return ''
-  const parts = dir.replace(/\\/g, '/').split('/')
-  return parts[parts.length - 1] || dir
-})
 
 const composerPlaceholder = computed(() =>
   t('team.dmComposerPlaceholder', { name: teammate.value?.name ?? t('team.navTitle') }),
@@ -174,11 +150,11 @@ const hasOlderHistory = computed(
   () =>
     !archived.value
     && messages.value.length > 0
-    && teamDm.dmHistoryHasMore(props.teammateId),
+    && teamDm.dmHistoryHasMore(props.teammateId, undefined, props.sessionId),
 )
 
 function handleLoadOlder() {
-  void teamDm.loadOlderDmHistory(props.teammateId)
+  void teamDm.loadOlderDmHistory(props.teammateId, undefined, props.sessionId)
 }
 
 // 重启后打开队友 tab：从 SQLite 拉最新一页历史（分页合并）。SQLite 里还没有
@@ -188,22 +164,25 @@ watch(
   dmSessionId,
   (sessionId) => {
     if (!sessionId) return
-    void teamDm.hydrateDmHistory(props.teammateId)
+    void teamDm.hydrateDmHistory(props.teammateId, undefined, props.sessionId)
   },
   { immediate: true },
 )
 
-// ── 切换队友即挂起：旧队友的 DM 停进程（轮次在飞时由 idle sweeper 收尾后挂起）──
+// ── 切换队友 / 话题即挂起：旧会话停进程（轮次在飞时由 idle sweeper 收尾后挂起）──
 watch(
-  () => props.teammateId,
-  (_next, previous) => {
-    if (previous && previous !== _next) teamDm.suspendDm(previous)
+  () => [props.teammateId, props.sessionId] as const,
+  ([nextTeammate, nextSession], previous) => {
+    if (!previous) return
+    const [previousTeammate, previousSession] = previous
+    if (previousTeammate === nextTeammate && (previousSession ?? null) === (nextSession ?? null)) return
+    teamDm.suspendDm(previousTeammate, undefined, previousSession)
   },
 )
 
-// 关闭 DM tab / 切到非队友 tab：视图卸载前挂起当前 DM
+// 关闭 DM tab / 切到非队友 tab：视图卸载前挂起当前 DM（话题 tab 挂起话题会话）
 onUnmounted(() => {
-  teamDm.suspendDm(props.teammateId)
+  teamDm.suspendDm(props.teammateId, undefined, props.sessionId)
 })
 
 // ── 发送 / 中止：复用 turn 管线（流式、工具卡、权限卡全部沿用）──
@@ -216,7 +195,7 @@ async function handleSend(content: string, attachments: AllAttachments, options?
 
   const { messageContent, userContent } = buildOutgoingMessage(content, attachments, options)
   try {
-    await teamDm.sendDmMessage(tm, messageContent, userContent, attachments)
+    await teamDm.sendDmMessage(tm, messageContent, userContent, attachments, undefined, props.sessionId)
   } catch (error) {
     console.error('[TeammateDmView] send failed:', error)
   }
@@ -228,7 +207,7 @@ function handleQuickStart(prompt: string) {
 
 async function handleStop() {
   try {
-    await teamDm.abortDm(props.teammateId)
+    await teamDm.abortDm(props.teammateId, undefined, props.sessionId)
   } catch (error) {
     console.error('[TeammateDmView] stop failed:', error)
   }
@@ -248,7 +227,7 @@ async function handleSlashCommand(
   if (!tm || tm.archivedAt) return
   const text = displayLabel || `/${command}${args ? ` ${args}` : ''}`
   try {
-    await teamDm.sendDmMessage(tm, text, text, { files: [], images: [] })
+    await teamDm.sendDmMessage(tm, text, text, { files: [], images: [] }, undefined, props.sessionId)
   } catch (error) {
     console.error('[TeammateDmView] slash command failed:', error)
   }
@@ -299,46 +278,6 @@ async function handleToolSkip(messageId: string, toolId: string) {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-}
-
-.dm-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-
-  .dm-header-name {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .dm-header-title {
-    font-size: 12px;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .dm-header-directory {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--text-muted);
-    background: var(--surface-glass);
-    border: 1px solid var(--surface-border);
-    padding: 2px 8px;
-    border-radius: var(--radius-full);
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
 
 /* 与频道一致的 IM 气泡列宽：工具/权限卡需要比默认 720px 更宽的落点 */

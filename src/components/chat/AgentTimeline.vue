@@ -244,7 +244,7 @@
 
             <!-- Text event -->
             <template v-else-if="item.event!.type === 'text'">
-              <div v-if="isIm && imAuthorName" class="im-author-row">
+              <div v-if="presentation === 'im' && imAuthorName" class="im-author-row">
                 <span class="im-author-avatar">
                   <slot name="message-avatar" :message="messages[0]">
                     <Bot :size="16" />
@@ -666,6 +666,10 @@ const visibleTimelineEvents = computed<TimelineEvent[]>(() => {
     return timelineEvents.value.filter(
       (event) => event.type === 'text' || event.type === 'error',
     )
+  }
+  // im-rich（队友 DM）：保留工具与权限卡，但同样不展示模型 / token / 用时汇总。
+  if (props.presentation === 'im-rich') {
+    return timelineEvents.value.filter((event) => event.type !== 'metadata')
   }
   return timelineEvents.value.filter((event) => {
     if (event.type !== 'tool_call') return true

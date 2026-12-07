@@ -92,3 +92,31 @@ describe('Bot 视图关闭 tab 回退', () => {
     expect(app.activeCenterTab).toBe('chat')
   })
 })
+
+describe('队友新话题 tab', () => {
+  it('每个话题会话一个 tab：重复打开只激活，不重复入列', () => {
+    const app = useAppStore()
+    app.enterBotView()
+    app.openRouterTab()
+
+    app.openTeammateTopicTab('Scout · New topic 1', 'topic-session-1')
+    app.openRouterTab()
+    app.openTeammateTopicTab('Scout · New topic 1', 'topic-session-1')
+
+    const topicTabs = app.centerTabs.filter((tab) => tab.id.startsWith('teammate-topic-'))
+    expect(topicTabs).toHaveLength(1)
+    expect(topicTabs[0].id).toBe('teammate-topic-topic-session-1')
+    expect(app.activeCenterTab).toBe('teammate-topic-topic-session-1')
+  })
+
+  it('关闭激活的话题 tab 回退到视图内其余 tab，而不是 chat', () => {
+    const app = useAppStore()
+    app.enterBotView()
+    app.openRouterTab()
+    app.openTeammateTopicTab('Scout · New topic 1', 'topic-session-1')
+
+    app.closeCenterTab('teammate-topic-topic-session-1')
+
+    expect(app.activeCenterTab).toBe('teammate-router')
+  })
+})

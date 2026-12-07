@@ -1,16 +1,5 @@
 <template>
   <div class="channel-conversation-view" :data-testid="`channel-conversation-${channelId}`">
-    <!-- 频道头部：频道名 + 用途 + 绑定目录 -->
-    <div class="channel-header" data-testid="channel-conversation-header">
-      <ChannelAvatar :members="channelItem?.members ?? []" :size="28" :max-avatars="2" />
-      <span class="channel-header-name" dir="auto">{{ channelName }}</span>
-      <span v-if="channelPurpose" class="channel-header-purpose" dir="auto">{{ channelPurpose }}</span>
-      <span v-if="boundDirectory" class="channel-header-directory" :title="boundDirectory">
-        <Folder :size="12" aria-hidden="true" />
-        <span>{{ shortDirectory }}</span>
-      </span>
-    </div>
-
     <!-- 频道消息区域 -->
     <div class="channel-messages">
       <!-- 历史分页入口 -->
@@ -57,34 +46,40 @@
           <User v-else-if="message.role === 'user'" :size="16" />
           <Bot v-else :size="16" />
         </template>
+        <!-- 等待助手回复期间，在消息流末尾挂与气泡同列的思考提示 -->
+        <template #append>
+          <div
+            v-if="activeChannelTeammates.length > 0"
+            class="channel-thinking"
+            data-testid="channel-activity"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="channel-thinking-avatars" aria-hidden="true">
+              <TeammateAvatar
+                v-for="teammate in activeChannelTeammates"
+                :key="teammate.id"
+                :seed="teammate.avatarSeed"
+                :hue="teammate.avatarHue"
+                :color="teammate.avatarColor"
+                :url="teammate.avatarUrl"
+                :shape="teammate.avatarShape"
+                :face="teammate.avatarFace"
+                :size="24"
+                :label="teammate.name"
+              />
+            </span>
+            <span class="channel-thinking-label">
+              <span class="channel-thinking-name">{{ activeChannelTeammateNames }}</span>
+              <span class="channel-thinking-phrase">{{ thinkingPhrase }}</span>
+            </span>
+          </div>
+        </template>
       </MessageList>
     </div>
 
     <!-- 输入区域 -->
     <div class="channel-composer-wrapper">
-      <div
-        v-if="activeChannelTeammates.length > 0"
-        class="channel-activity"
-        data-testid="channel-activity"
-        role="status"
-        aria-live="polite"
-      >
-        <span class="channel-activity-avatars" aria-hidden="true">
-          <TeammateAvatar
-            v-for="teammate in activeChannelTeammates"
-            :key="teammate.id"
-            :seed="teammate.avatarSeed"
-            :hue="teammate.avatarHue"
-            :color="teammate.avatarColor"
-            :url="teammate.avatarUrl"
-            :shape="teammate.avatarShape"
-            :face="teammate.avatarFace"
-            :size="24"
-            :label="teammate.name"
-          />
-        </span>
-        <span>{{ t('team.channelAgentsWorking', { names: activeChannelTeammateNames }) }}</span>
-      </div>
       <details
         v-if="failedChannelTasks.length > 0"
         :key="channelId"
@@ -142,12 +137,12 @@
  * - 频道历史注入有预算上限，不无限拼接
  *
  * 参考 OpenBot ConversationView.tsx + ConversationComposer.tsx：
- * - 头部信息区 + 消息时间线 + 底部输入框三段布局
+ * - 消息时间线 + 底部输入框两段布局
  * - @ mention 用 hint 条预览被触发的队友
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, Hash, User, Folder, AtSign, CheckSquare, ChevronDown } from 'lucide-vue-next'
+import { Bot, Hash, User, AtSign, CheckSquare, ChevronDown } from 'lucide-vue-next'
 import { useChannelStore } from '@/stores/channel'
 import { useTeamStore } from '@/stores/team'
 import { useTeamDmStore } from '@/stores/teamDm'
@@ -160,8 +155,8 @@ import type { AllAttachments, SendOptions } from '../chat/ChatInput.vue'
 import MessageList from '../chat/MessageList.vue'
 import ChatInput from '../chat/ChatInput.vue'
 import ChannelTaskCard from './ChannelTaskCard.vue'
-import ChannelAvatar from './ChannelAvatar.vue'
 import TeammateAvatar from './TeammateAvatar.vue'
+import { useActivityLabels } from '@/composables/useTurnActivity'
 
 const props = defineProps<{
   channelId: string
@@ -179,13 +174,6 @@ const channelItem = computed(() => channelStore.channelById(props.channelId))
 const channelName = computed(() => channelItem.value?.channel.name ?? '')
 const channelPurpose = computed(() => channelItem.value?.channel.purpose ?? '')
 const boundDirectory = computed(() => channelItem.value?.channel.directories[0] ?? '')
-
-const shortDirectory = computed(() => {
-  const dir = boundDirectory.value
-  if (!dir) return ''
-  const parts = dir.replace(/\\/g, '/').split('/')
-  return parts[parts.length - 1] || dir
-})
 
 /**
  * 频道执行时的默认工作目录：频道绑定目录优先，未绑定回退队友目录。
@@ -285,6 +273,30 @@ const activeChannelTeammateNames = computed(() => activeChannelTeammates.value
   .map(({ name }) => name)
   .join(locale.value === 'zh-CN' ? '、' : ', '))
 const failedChannelTasks = computed(() => channelTasks.value.filter((task) => task.status === 'failed'))
+
+// 等待队友回复时轮换「思考中 / 整理信息中…」等状态，避免静止的等待被误读成卡住。
+const activityPhrases = useActivityLabels()
+const phraseIndex = ref(0)
+const thinkingPhrase = computed(() => {
+  const pool = activityPhrases.value
+  return pool.length ? pool[phraseIndex.value % pool.length] : ''
+})
+let phraseTimer: number | undefined
+watch(
+  () => activeChannelTeammates.value.length > 0,
+  (working) => {
+    if (working && phraseTimer === undefined) {
+      phraseTimer = window.setInterval(() => { phraseIndex.value += 1 }, 2400)
+    } else if (!working && phraseTimer !== undefined) {
+      window.clearInterval(phraseTimer)
+      phraseTimer = undefined
+    }
+  },
+  { immediate: true },
+)
+onUnmounted(() => {
+  if (phraseTimer !== undefined) window.clearInterval(phraseTimer)
+})
 
 function teammateForMessage(message: Message): TeammateSummary | undefined {
   const authorId = message.metadata?.authorId
@@ -614,46 +626,6 @@ async function handleToolSkip(_messageId: string, _toolId: string) {
   overflow: hidden;
 }
 
-.channel-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-
-  .channel-header-name {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .channel-header-purpose {
-    font-size: 12px;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .channel-header-directory {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--text-muted);
-    background: var(--surface-glass);
-    border: 1px solid var(--surface-border);
-    padding: 2px 8px;
-    border-radius: var(--radius-full);
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-
 .channel-messages {
   flex: 1;
   min-height: 0;
@@ -727,38 +699,74 @@ async function handleToolSkip(_messageId: string, _toolId: string) {
   }
 }
 
-.channel-activity,
 .channel-task-attention {
   flex-shrink: 0;
   margin: 0 16px 8px;
-}
-
-.channel-activity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.channel-activity-avatars {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.channel-activity-avatars :deep(.teammate-avatar + .teammate-avatar) {
-  margin-left: -7px;
-  border: 2px solid var(--bg-primary);
-}
-
-.channel-task-attention {
   overflow: hidden;
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-md);
   background: var(--bg-primary);
   padding: 8px;
+}
+
+// 消息流末尾的等待提示：与气泡同列，头像 + 作者名 + 轮换状态文案
+.channel-thinking {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 2px 2px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.channel-thinking-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.channel-thinking-avatars :deep(.teammate-avatar + .teammate-avatar) {
+  margin-left: -7px;
+  border: 2px solid var(--bg-primary);
+}
+
+.channel-thinking-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.channel-thinking-name {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-thinking-phrase {
+  color: var(--text-muted);
+  white-space: nowrap;
+  animation: channel-thinking-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes channel-thinking-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .channel-thinking-phrase {
+    animation: none;
+  }
 }
 
 .channel-task-attention-title {

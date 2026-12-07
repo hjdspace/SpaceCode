@@ -177,6 +177,7 @@
 
       <ChatInput
         class="super-agent-composer"
+        appearance="im"
         @send="handleSend"
         @slash-command="handleSlashCommand"
         @update:model="handleModelChange"

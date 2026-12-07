@@ -1040,6 +1040,43 @@ export const useAppStore = defineStore('app', () => {
     activeCenterTab.value = tabId
   }
 
+  /** 话题 tab 的 id 前缀（与 teammate-<id> 区分，靠会话 id 反查队友）。 */
+  const TEAMMATE_TOPIC_TAB_PREFIX = 'teammate-topic-'
+
+  /**
+   * 打开队友 DM 的新话题 tab（openbot thread 语义）。
+   *
+   * 每个话题一个 tab，id 按会话 id 派生；同一队友可以有多个话题 tab 并存，
+   * 标签带上队友名以便与规范 DM tab 区分。
+   */
+  function openTeammateTopicTab(label: string, dmSessionId: string) {
+    // 关闭所有可能阻塞中央面板的全屏视图
+    showSettings.value = false
+    showSkillsManager.value = false
+    showOldSkills.value = false
+    showAgentManager.value = false
+    showMCPManager.value = false
+    showCronManager.value = false
+    showTodoManager.value = false
+    showTraceViewer.value = false
+
+    const tabId = `${TEAMMATE_TOPIC_TAB_PREFIX}${dmSessionId}`
+    const existing = centerTabs.value.find(t => t.id === tabId)
+    if (existing) {
+      existing.label = label
+      activeCenterTab.value = tabId
+      return
+    }
+
+    centerTabs.value.push({
+      id: tabId,
+      label,
+      icon: markRaw(MessagesSquare),
+      closable: true
+    })
+    activeCenterTab.value = tabId
+  }
+
   /**
    * 打开频道会话中置 tab（PA-18 #147 先落占位，PA-19 接消息视图）。
    * 每个频道一个 tab：重复点击只激活。
@@ -1490,6 +1527,7 @@ export const useAppStore = defineStore('app', () => {
     openSuperAgentTab,
     openRouterTab,
     openTeammateTab,
+    openTeammateTopicTab,
     openChannelTab,
     closeCenterTab,
     setProjectRoot,

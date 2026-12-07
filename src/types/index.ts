@@ -362,6 +362,11 @@ export interface Session {
   dmTeammateId?: string
   /** Channel-scoped teammate work session. Null/undefined means a personal DM. */
   dmChannelId?: string | null
+  /**
+   * 队友 DM 的「新话题」线程（同一队友可有多个话题会话）。
+   * 规范 DM 会话不带此标记；按队友寻址时优先取规范会话，话题会话只按 sessionId 寻址。
+   */
+  dmTopic?: boolean
   /** 用户在当前会话中选择的模型（来自输入框下拉框）。 */
   model?: string
   /**

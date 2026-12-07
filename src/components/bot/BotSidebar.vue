@@ -77,7 +77,7 @@
           @click="selectRouter"
         >
           <span class="row-avatar">
-            <TeammateAvatar seed="router" :size="32" :label="t('sidebar.botView.sidebar.router')" />
+            <TeammateAvatar seed="router" :size="40" :label="t('sidebar.botView.sidebar.router')" />
             <span class="status-dot" :class="`status-${routerState}`" aria-hidden="true"></span>
           </span>
           <span class="row-main">
@@ -122,7 +122,7 @@
               :url="tm.avatarUrl"
               :shape="tm.avatarShape"
               :face="tm.avatarFace"
-              :size="32"
+              :size="40"
               :label="tm.name"
             />
             <span class="status-dot" :class="`status-${teammateState(tm.id)}`" aria-hidden="true"></span>
@@ -194,6 +194,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useTeamStore } from '@/stores/team'
 import { useChannelStore } from '@/stores/channel'
+import { useChatSessionStore } from '@/stores/chatSession'
 import { useSuperAgentStore } from '@/stores/superAgent'
 import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
 import type { TeammateSummary, ChannelSidebarItem } from '@/shared/channels/team'
@@ -208,11 +209,15 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const teamStore = useTeamStore()
 const channelStore = useChannelStore()
+const sessionStore = useChatSessionStore()
 const superAgentStore = useSuperAgentStore()
 
 const searchQuery = ref('')
+const TEAMMATE_TOPIC_TAB_PREFIX = 'teammate-topic-'
+
 const selectedKind = computed<'router' | 'teammate' | 'channel' | 'ticket'>(() => {
   const tab = appStore.activeCenterTab
+  if (tab.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) return 'teammate'
   if (tab.startsWith('teammate-') && tab !== 'teammate-router') return 'teammate'
   if (tab.startsWith('channel-')) return 'channel'
   if (tab.startsWith('worker:')) return 'ticket'
@@ -220,6 +225,10 @@ const selectedKind = computed<'router' | 'teammate' | 'channel' | 'ticket'>(() =
 })
 const selectedId = computed(() => {
   const tab = appStore.activeCenterTab
+  if (tab.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) {
+    // 话题 tab 的 id 是会话 id：从话题会话反查队友，保持队友行高亮
+    return sessionStore.getSession(tab.slice(TEAMMATE_TOPIC_TAB_PREFIX.length))?.dmTeammateId ?? ''
+  }
   if (selectedKind.value === 'teammate') return tab.slice('teammate-'.length)
   if (selectedKind.value === 'channel') return tab.slice('channel-'.length)
   if (selectedKind.value === 'ticket') return tab.slice('worker:'.length)
@@ -404,9 +413,12 @@ function selectTicket(ticketId: string, title: string) {
   flex-direction: column;
   min-width: 200px;
   max-width: 360px;
-  height: 100%;
+  // 让出上下 margin，由 flex 拉伸到与主聊天卡相同的 8px 内缩
+  height: auto;
+  margin: 8px 0 8px 8px;
   background: var(--bg-secondary);
-  border-right: 1px solid var(--surface-border);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-lg);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -616,31 +628,35 @@ function selectTicket(ticketId: string, title: string) {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 0 8px 8px;
+  gap: 10px;
+  padding: 0 10px 12px;
 }
 
+// ── 分组块：圆角 Group 卡片（参考 openbot ui-item-group：圆角容器 + 边框 + 提升背景）──
 .sidebar-section {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
 }
 
 .section-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 8px 4px;
-  font-size: 10.5px;
+  padding: 8px 8px 5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
 
 .section-empty {
-  padding: 4px 8px;
-  font-size: 11.5px;
+  padding: 6px 8px 8px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
@@ -666,7 +682,7 @@ function selectTicket(ticketId: string, title: string) {
 
 .empty-state-text {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--text-muted);
   text-align: center;
   line-height: 1.5;
@@ -676,12 +692,12 @@ function selectTicket(ticketId: string, title: string) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 12px;
+  padding: 6px 14px;
   border: 1px solid var(--accent-primary);
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--accent-primary);
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
@@ -693,12 +709,14 @@ function selectTicket(ticketId: string, title: string) {
   }
 }
 
+// ── 行：openbot agent-row 规格（62px 行高、40px 头像、15px/500 名称、13px 描述）──
 .sidebar-row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  gap: 10px;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 12px;
   align-items: center;
-  padding: 7px 8px;
+  min-height: 56px;
+  padding: 8px 10px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
@@ -734,10 +752,10 @@ function selectTicket(ticketId: string, title: string) {
   position: absolute;
   right: -2px;
   bottom: -2px;
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  border: 2px solid var(--bg-secondary);
+  border: 2.5px solid var(--bg-elevated);
 
   &.status-idle {
     background: var(--text-disabled);
@@ -767,7 +785,7 @@ function selectTicket(ticketId: string, title: string) {
 }
 
 .row-name {
-  font-size: 13px;
+  font-size: var(--text-base-plus);
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -776,7 +794,7 @@ function selectTicket(ticketId: string, title: string) {
 }
 
 .row-role {
-  font-size: 10.5px;
+  font-size: 13px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -784,7 +802,7 @@ function selectTicket(ticketId: string, title: string) {
 }
 
 .row-preview {
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -827,13 +845,13 @@ function selectTicket(ticketId: string, title: string) {
 }
 
 .unread-badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: var(--radius-full);
   background: var(--accent-primary);
   color: white;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   display: flex;
   align-items: center;

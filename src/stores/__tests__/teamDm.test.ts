@@ -217,4 +217,61 @@ describe('teamDm store', () => {
 
     expect(turnMocks.abort).toHaveBeenCalledWith(session.id)
   })
+
+  // ── 新话题线程（openbot thread 语义）──
+
+  it('creates a separate topic thread without stealing the canonical DM session', async () => {
+    const { sessionStore, teamDm } = await freshStores()
+    const canonical = await teamDm.ensureDmSession(teammate())
+    const topic = await teamDm.createDmTopic(teammate())
+
+    expect(topic.id).not.toBe(canonical.id)
+    expect(topic.sessionType).toBe('teammateDm')
+    expect(topic.dmTeammateId).toBe('tm-scout')
+    expect(topic.dmTopic).toBe(true)
+    expect(topic.model).toBe('sonnet')
+    // 按队友寻址仍命中规范 DM 会话：话题会话（createSession 会 unshift 到最前）不抢占
+    expect(teamDm.dmSessionByTeammate('tm-scout')?.id).toBe(canonical.id)
+    expect(teamDm.dmSessionByTeammate('tm-scout', null, topic.id)?.id).toBe(topic.id)
+    // 话题会话和规范 DM 一样不进普通会话侧栏列表
+    expect(sessionStore.normalSessions.map(s => s.id)).not.toContain(topic.id)
+  })
+
+  it('ensures the canonical DM exists before creating a topic', async () => {
+    const { teamDm } = await freshStores()
+    const topic = await teamDm.createDmTopic(teammate())
+
+    const canonical = teamDm.dmSessionByTeammate('tm-scout')
+    expect(canonical).not.toBeNull()
+    expect(canonical?.id).not.toBe(topic.id)
+    expect(canonical?.dmTopic).toBeFalsy()
+  })
+
+  it('sends, aborts and suspends through the addressed topic session', async () => {
+    const { teamDm } = await freshStores()
+    const canonical = await teamDm.ensureDmSession(teammate())
+    const topic = await teamDm.createDmTopic(teammate())
+
+    await teamDm.sendDmMessage(
+      teammate(),
+      '新话题的第一句',
+      '新话题的第一句',
+      { files: [], images: [] },
+      undefined,
+      topic.id,
+    )
+    expect(turnMocks.sendMessage).toHaveBeenLastCalledWith(
+      '新话题的第一句',
+      '新话题的第一句',
+      { files: [], images: [] },
+      expect.objectContaining({ sessionId: topic.id }),
+    )
+
+    await teamDm.abortDm('tm-scout', undefined, topic.id)
+    expect(turnMocks.abort).toHaveBeenLastCalledWith(topic.id)
+
+    await teamDm.suspendDm('tm-scout', undefined, topic.id)
+    await vi.waitFor(() => expect(mocks.suspendSession).toHaveBeenCalledWith(topic.id))
+    expect(mocks.suspendSession).not.toHaveBeenCalledWith(canonical.id)
+  })
 })

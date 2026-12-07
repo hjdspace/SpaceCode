@@ -145,6 +145,9 @@
         <slot name="append" />
 
         <div v-if="props.loading && !hasVisibleAssistantContent" class="loading-wrapper">
+          <span v-if="isIm && $slots['activity-avatar']" class="loading-avatar">
+            <slot name="activity-avatar" />
+          </span>
           <LoadingState
             :labels="engineStarting ? undefined : activityLabels"
             :label="engineStarting ? startingLabel : undefined"
@@ -1237,6 +1240,14 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   padding: 12px 16px;
+}
+
+.loading-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 10px;
+  flex-shrink: 0;
 }
 
 .turn-change-card-wrapper {

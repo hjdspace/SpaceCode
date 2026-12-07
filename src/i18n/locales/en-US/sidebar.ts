@@ -66,6 +66,7 @@ export default {
       ticketFailed: 'Failed',
       ticketCompleted: 'Completed',
       ticketIdle: 'Idle',
+      newTopic: 'New topic',
       backToChat: 'Back to chat',
     },
     createAgent: {
