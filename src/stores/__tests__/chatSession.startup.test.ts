@@ -276,6 +276,8 @@ describe('chat session startup', () => {
 
     expect(mocks.startSession).toHaveBeenCalledWith(session.id, expect.objectContaining({
       model: 'opus',
+      // 别名要靠 spawn env 的槽位变量解析，必须随会话配置一起下发
+      modelSlots: { haikuModel: '', sonnetModel: 'agnes-2.5-flash', opusModel: 'agnes-3.0-flash' },
     }))
     // 选择落地为新会话的默认模型，后续 init 不再回退到 sonnet 槽位
     expect(session.model).toBe('agnes-3.0-flash')

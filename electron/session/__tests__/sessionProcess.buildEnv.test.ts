@@ -193,6 +193,28 @@ describe('buildEnv — per-provider variables', () => {
     expect(env.CLAUDE_CODE_ENTRYPOINT).toBeUndefined()
   })
 
+  it('resolves --model aliases through the configured slots for Anthropic-compatible sessions', async () => {
+    // 安装版 CLI 不读 ~/.claude/settings.json 的 env：别名会回退到内置
+    // claude-opus-5-5 / claude-sonnet-5-5。槽位必须进 spawn env 才能真正生效。
+    const env = await buildEnv({
+      provider: 'anthropic',
+      apiKey: 'sk-a',
+      baseUrl: 'https://a',
+      model: 'opus',
+      modelSlots: { haikuModel: 'glm-5.3-flash', sonnetModel: 'deepseek-v4.1-flash', opusModel: 'glm-5.3' },
+    })
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('glm-5.3-flash')
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('deepseek-v4.1-flash')
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe('glm-5.3')
+  })
+
+  it('leaves the CLI built-in defaults alone when no slots are configured (OAuth login)', async () => {
+    const env = await buildEnv({ provider: 'anthropic', apiKey: 'sk-a' })
+    expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined()
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined()
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined()
+  })
+
   it('sets the Gemini direct vars without touching OpenAI', async () => {
     const env = await buildEnv({ provider: 'gemini', apiKey: 'sk-g', baseUrl: 'https://g', model: 'gemini-2.5' })
     expect(env.CLAUDE_CODE_USE_GEMINI).toBe('1')

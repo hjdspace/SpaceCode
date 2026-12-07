@@ -124,6 +124,16 @@ export function loadEngineSessionConfig(cwd: string): EngineSessionConfig {
   const providerConfig = activeProviderConfig(settings)
 
   if (providerConfig?.sonnetModel) config.model = providerConfig.sonnetModel
+  // Anthropic 直连：别名靠 spawn env 里的槽位变量解析。安装版 CLI 不读
+  // ~/.claude/settings.json 的 env，只同步到磁盘会让 --model opus 回退到内置模型。
+  const modelSlots = {
+    haikuModel: providerConfig?.haikuModel?.trim() || undefined,
+    sonnetModel: providerConfig?.sonnetModel?.trim() || undefined,
+    opusModel: providerConfig?.opusModel?.trim() || undefined,
+  }
+  if (modelSlots.haikuModel || modelSlots.sonnetModel || modelSlots.opusModel) {
+    config.modelSlots = modelSlots
+  }
   // pi 的 compat provider 要在 spawn 前登记全部可切换模型（见 PiSessionProcess.compatRegistrableModelIds）
   const selectableModels = [...new Set(
     [providerConfig?.haikuModel, providerConfig?.sonnetModel, providerConfig?.opusModel]

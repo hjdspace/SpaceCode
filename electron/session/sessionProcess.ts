@@ -184,6 +184,12 @@ export interface SessionConfig {
   installedCliPath?: string
   /** Per-model context window overrides (modelId → token count). */
   modelContextWindows?: Record<string, number>
+  /**
+   * 当前 provider 的 haiku/sonnet/opus 槽位实际模型名。Anthropic 直连时以
+   * ANTHROPIC_DEFAULT_*_MODEL 写进 spawn env：安装版 CLI 不读
+   * ~/.claude/settings.json 的 env，别名会回退到内置 Claude 型号。
+   */
+  modelSlots?: { haikuModel?: string; sonnetModel?: string; opusModel?: string }
   /** 是否启用 RTK (Rust Token Killer) token 优化 */
   rtkEnabled?: boolean
   /** 侧边任务继承的主会话 transcript 快照文件；首条消息包裹注入后即清除（一次性）。 */
@@ -1866,6 +1872,16 @@ export class SessionProcess extends EventEmitter {
     } else {
       if (config.apiKey) env.ANTHROPIC_API_KEY = config.apiKey
       if (config.baseUrl) env.ANTHROPIC_BASE_URL = config.baseUrl
+      // --model 传的是 haiku/sonnet/opus 别名，CLI 靠这三个变量解析到用户配置的
+      // 实际模型。安装版 CLI 不读 ~/.claude/settings.json 里的 env，只把设置同步
+      // 到磁盘会让别名回退到内置 claude-*-5-5，第三方网关直接 403。
+      const slots = config.modelSlots
+      const haiku = slots?.haikuModel?.trim()
+      const sonnet = slots?.sonnetModel?.trim()
+      const opus = slots?.opusModel?.trim()
+      if (haiku) env.ANTHROPIC_DEFAULT_HAIKU_MODEL = haiku
+      if (sonnet) env.ANTHROPIC_DEFAULT_SONNET_MODEL = sonnet
+      if (opus) env.ANTHROPIC_DEFAULT_OPUS_MODEL = opus
     }
 
     // 兼容部分网关/适配器读取 Anthropic 变量的场景

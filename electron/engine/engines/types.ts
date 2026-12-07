@@ -49,6 +49,12 @@ export interface EngineSessionConfig {
   permissionMode?: PermissionMode
   /** Per-model context window overrides (modelId → token count). */
   modelContextWindows?: Record<string, number>
+  /**
+   * 当前 provider 的 haiku/sonnet/opus 槽位实际模型名。Anthropic 直连时
+   * sessionProcess 把它写成 ANTHROPIC_DEFAULT_*_MODEL —— 安装版 CLI 不读
+   * ~/.claude/settings.json 的 env，别名会回退到内置 Claude 型号。
+   */
+  modelSlots?: { haikuModel?: string; sonnetModel?: string; opusModel?: string }
   /** Per-model 最大输出 token（modelId → token count）：用户覆盖 > 端点探测缓存。 */
   modelMaxOutputTokens?: Record<string, number>
   /**

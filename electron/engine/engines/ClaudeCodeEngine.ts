@@ -79,6 +79,7 @@ export class ClaudeCodeEngine implements IEngine {
       engineSource: config.engineSource as SessionConfig['engineSource'],
       installedCliPath: config.installedCliPath,
       modelContextWindows: config.modelContextWindows,
+      modelSlots: config.modelSlots,
       rtkEnabled: config.rtkEnabled,
       sideTaskContextPath,
       // 预热标记：池据此做“从未使用过的预热进程”空闲回收

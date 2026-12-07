@@ -120,6 +120,18 @@ function updateTaskStateFromToolResult(
   syncTaskStateFromToolCall(taskManager, toolCall, resultOutput)
 }
 
+/** 只挑槽位模型字段，避免把 baseUrl/apiKey 随会话配置带过 IPC。 */
+function toModelSlots(
+  config: { haikuModel: string; sonnetModel: string; opusModel: string } | null,
+): { haikuModel: string; sonnetModel: string; opusModel: string } | undefined {
+  if (!config) return undefined
+  return {
+    haikuModel: config.haikuModel,
+    sonnetModel: config.sonnetModel,
+    opusModel: config.opusModel,
+  }
+}
+
 export const useChatSessionStore = defineStore('chatSession', () => {
   const appStore = useAppStore()
   const settingsStore = useSettingsStore()
@@ -857,6 +869,10 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         baseUrl: config.baseUrl,
         provider: config.provider,
         model: effectiveModel,
+        // Anthropic 直连要靠 spawn env 的槽位变量解析 haiku/sonnet/opus 别名；
+        // OAuth 登录没有槽位（null），交给 CLI 内置默认。只挑模型字段，别把
+        // baseUrl/apiKey 一起带过 IPC。
+        modelSlots: toModelSlots(getActiveProviderSlotConfig()),
         effortLevel: session.reasoningEffort ?? config.effortLevel,
         permissionMode: policyStore.getPermissionMode(sessionId),
         agent: appliedAgent,

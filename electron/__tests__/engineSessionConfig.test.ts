@@ -104,6 +104,19 @@ describe('loadEngineSessionConfig', () => {
     })
   })
 
+  it('把当前 provider 的槽位带进配置，供 Anthropic 直连解析 haiku/sonnet/opus 别名', () => {
+    writeSettings({
+      authMethod: 'anthropic_compatible',
+      anthropicConfig: { baseUrl: 'https://a', apiKey: 'k', haikuModel: 'h-model', sonnetModel: 's-model', opusModel: 'o-model' },
+    })
+
+    expect(loadEngineSessionConfig('/w').modelSlots).toEqual({
+      haikuModel: 'h-model',
+      sonnetModel: 's-model',
+      opusModel: 'o-model',
+    })
+  })
+
   it('订阅登录不带 anthropicConfig 的 key/baseUrl', () => {
     writeSettings({
       authMethod: 'claudeai',
