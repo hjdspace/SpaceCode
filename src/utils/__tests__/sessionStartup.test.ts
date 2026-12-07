@@ -58,4 +58,23 @@ describe('session startup config reconcile', () => {
     expect(buildStartupFingerprint({ apiKey: 'key-B', usesProxy: false }).credential)
       .not.toBe(buildStartupFingerprint({ apiKey: 'key-C', usesProxy: false }).credential)
   })
+
+  // ── 队友能力白名单（skills / mcpServers）：与 systemPrompt 同口径，spawn 期
+  //    一次性下发，运行中的进程收不到更新 —— 变更必须触发重启对账。
+  const caps = { skills: ['officecli'], mcpServers: ['github'] }
+
+  it('detects a capabilities change on a teammate DM session', () => {
+    const appliedCaps = buildStartupFingerprint({ ...direct, ...caps })
+    expect(diffStartupConfig(appliedCaps, { ...direct, ...caps })).toEqual([])
+    expect(diffStartupConfig(appliedCaps, { ...direct, skills: ['officecli', 'dataviz'], mcpServers: ['github'] }))
+      .toEqual(['capabilities'])
+    expect(diffStartupConfig(appliedCaps, { ...direct, skills: ['officecli'], mcpServers: [] }))
+      .toEqual(['capabilities'])
+  })
+
+  it('does not reconcile capabilities the caller did not declare', () => {
+    // 非队友会话（capabilities 未声明）不得因为旧指纹里有 capabilities 而误判漂移
+    const appliedCaps = buildStartupFingerprint({ ...direct, ...caps })
+    expect(diffStartupConfig(appliedCaps, direct)).toEqual([])
+  })
 })

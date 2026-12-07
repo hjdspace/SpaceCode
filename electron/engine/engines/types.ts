@@ -36,6 +36,20 @@ export interface EngineSessionConfig {
    */
   disableMcp?: boolean
   /**
+   * per-session MCP 白名单（队友设置 → DM 会话）：只注入这里列出的服务器
+   * （<userData>/mcp-servers.json 里 enabled 的条目 ∩ 本清单）。undefined = 不
+   * 裁剪（继承全部已启用，主聊天口径）。应用内 loopback 服务器（待办/生图）
+   * 不受裁剪——它们是宿主基础设施，不是用户可选项。空数组 = 不注入任何用户
+   * MCP 服务器。仅 claude-code 引擎消费；pi 引擎暂不消费。
+   */
+  mcpServers?: string[]
+  /**
+   * 权限拒绝规则（引擎 --disallowedTools，spawn 时一次下发）。当前用于队友
+   * 技能白名单：渲染层把「可选项中未选中的技能」映射成 `Skill(<name>)` 规则，
+   * 引擎 SkillTool.checkPermissions 会拒绝这些技能的调用。仅 claude-code 引擎消费。
+   */
+  disallowedTools?: string[]
+  /**
    * 是否追加 AskUserQuestion 指引（sessionProcess 的固定 append 段）。
    * undefined/true = 追加（主聊天）；false = 不追加（Router/Worker 不走向人提问）。
    */

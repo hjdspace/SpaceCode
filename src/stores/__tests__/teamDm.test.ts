@@ -106,6 +106,9 @@ describe('teamDm store', () => {
     expect(session.reasoningEffort).toBe('high')
     expect(session.permissionMode).toBe('acceptEdits')
     expect(session.workingDirectory).toBe('D:/repo')
+    // 能力白名单（PA-08）：spawn 时经 --disallowedTools / --mcp-config 裁剪下发
+    expect(session.skills).toEqual([])
+    expect(session.mcpServers).toEqual([])
     // 打开队友对话不 spawn：没发消息就绝不触碰引擎
     expect(mocks.startSession).not.toHaveBeenCalled()
   })
@@ -122,6 +125,24 @@ describe('teamDm store', () => {
     const edited = await teamDm.ensureDmSession(teammate({ instructions: '新指令' }))
     expect(edited.id).toBe(first.id)
     expect(sessionStore.getSession(first.id)?.systemPrompt).toBe('新指令')
+  })
+
+  it('refreshes the teammate capability allowlists on every ensure', async () => {
+    const { sessionStore, teamDm } = await freshStores()
+
+    const first = await teamDm.ensureDmSession(teammate({
+      skills: ['officecli'],
+      mcpServers: ['github'],
+    }))
+    expect(first.skills).toEqual(['officecli'])
+    expect(first.mcpServers).toEqual(['github'])
+
+    // 助手设置里改了技能/MCP 清单：下一次 ensure 刷新（经 startupFingerprint
+    // 的 capabilities 漂移检测在下一次 init 重启生效）
+    await teamDm.ensureDmSession(teammate({ skills: ['officecli', 'dataviz'], mcpServers: [] }))
+    const session = sessionStore.getSession(first.id)!
+    expect(session.skills).toEqual(['officecli', 'dataviz'])
+    expect(session.mcpServers).toEqual([])
   })
 
   it('keeps a channel work thread separate from the teammate personal DM', async () => {

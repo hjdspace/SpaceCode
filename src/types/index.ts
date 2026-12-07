@@ -374,6 +374,19 @@ export interface Session {
    * 刻意按会话存：一个会话切模式不得改写另一个会话正在跑的模式。
    */
   permissionMode?: import('@/shared/channels/claudeCode').PermissionMode
+  /**
+   * 队友技能白名单（PA-08 队友 DM 的能力边界）：spawn 时把可选项中未选中的
+   * 技能映射成 `Skill(<name>)` deny 规则经 --disallowedTools 下发，引擎拒绝
+   * 未列技能的调用。undefined = 非队友会话，不做裁剪；数组（含空）= 白名单。
+   * 每次发送前由 ensureDmSession 用队友最新配置刷新（下一次 spawn 生效）。
+   */
+  skills?: string[]
+  /**
+   * 队友 MCP 白名单：spawn 时只把 <userData>/mcp-servers.json 里 enabled 且
+   * 命中本清单的服务器注入 --mcp-config。undefined = 不裁剪；数组 = 白名单。
+   * 应用内 loopback 服务器（待办/生图）不受裁剪。
+   */
+  mcpServers?: string[]
   /** Provider/base URL used by the live engine process for this session. */
   provider?: string
   baseUrl?: string
@@ -407,6 +420,8 @@ export interface SessionStartupFingerprint {
   agent: string
   /** 代理模式下引擎侧是占位 Key，凭据由本地代理层对账，故为 undefined。 */
   credential?: string
+  /** 队友能力白名单（skills/mcpServers 拼接）的哈希；旧会话无此字段 = 未知，漂移即重启对账。 */
+  capabilities?: string
 }
 
 export interface FileNode {

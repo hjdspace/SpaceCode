@@ -72,6 +72,10 @@ export class ClaudeCodeEngine implements IEngine {
       // #95 per-session 投影：Router 不继承全局 MCP（零服务器，见 buildArgs 的
       // --strict-mcp-config）；主聊天/Worker 维持全局投影。
       disableMcp: config.disableMcp,
+      // 队友 DM 的 per-session MCP 白名单：undefined = 不裁剪；数组 = 只注入清单内的用户服务器
+      mcpServers: config.mcpServers,
+      // 权限拒绝规则（队友技能白名单 → Skill(<name>)）→ --disallowedTools
+      disallowedTools: config.disallowedTools,
       askUserQuestionGuidance: config.askUserQuestionGuidance,
       agent: config.agent,
       thinkingEnabled: config.thinkingEnabled,

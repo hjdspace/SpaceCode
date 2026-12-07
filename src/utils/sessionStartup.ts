@@ -1,12 +1,19 @@
 import type { SessionStartupFingerprint } from '@/types'
 
-export type StartupConfigField = 'systemPrompt' | 'agent' | 'credential'
+export type StartupConfigField = 'systemPrompt' | 'agent' | 'credential' | 'capabilities'
 
 export interface DesiredStartupConfig {
   /** 未指定（undefined）表示本次调用没有声明该配置，不参与对账。 */
   systemPrompt?: string
   agent?: string
   apiKey?: string
+  /**
+   * 队友能力白名单（skills / mcpServers）。与 systemPrompt 同口径：只在
+   * startSession 时经 CLI 参数下发，运行中的进程收不到更新。undefined =
+   * 本次调用方没有能力白名单（非队友会话），不参与对账。
+   */
+  skills?: string[]
+  mcpServers?: string[]
   /** 代理模式下引擎侧只拿占位 Key，真实 Key 属于本地代理，不在这里对账。 */
   usesProxy: boolean
 }
@@ -36,7 +43,14 @@ export function buildStartupFingerprint(desired: DesiredStartupConfig): SessionS
     systemPrompt: hashStartupValue(desired.systemPrompt),
     agent: hashStartupValue(desired.agent),
     credential: desired.usesProxy ? undefined : hashStartupValue(desired.apiKey),
+    capabilities: hashStartupValue(capabilitiesKey(desired)),
   }
+}
+
+/** 能力白名单的对账键：两份清单的拼接（顺序敏感，渲染层两侧都来自同一来源）。 */
+function capabilitiesKey(desired: DesiredStartupConfig): string | undefined {
+  if (desired.skills === undefined && desired.mcpServers === undefined) return undefined
+  return JSON.stringify([desired.skills ?? null, desired.mcpServers ?? null])
 }
 
 /**
@@ -60,6 +74,11 @@ export function diffStartupConfig(
   if (!desired.usesProxy
     && hashStartupValue(desired.apiKey) !== applied?.credential) {
     changed.push('credential')
+  }
+  const desiredCapabilities = capabilitiesKey(desired)
+  if (desiredCapabilities !== undefined
+    && hashStartupValue(desiredCapabilities) !== applied?.capabilities) {
+    changed.push('capabilities')
   }
   return changed
 }

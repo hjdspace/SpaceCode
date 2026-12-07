@@ -3,6 +3,7 @@
  *
  * 只钉关键交互：补全的四个设置项（权限档位 / 工作目录 / 技能 / MCP）
  * 能从队友投影渲染出来，编辑后以正确的 patch 走 updateTeammate。
+ * 技能 / MCP 走选择器弹窗（值域来自主进程清单，用户不手输）。
  * 持久化语义由 electron/team 服务测试覆盖，这里不重复造后端。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,10 +11,22 @@ import { DOMWrapper, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { TeammateSummary } from '@/shared/channels/team'
 
+/** skills:getSkills / skills:getBundledSkills 的响应最小形状 */
+type SkillListPayload = { skills?: Array<{ name: string; description?: string; source?: string }> } | null
+
 const H = vi.hoisted(() => ({
   teammate: null as TeammateSummary | null,
   updateTeammate: vi.fn(async () => null),
   selectFolder: vi.fn(async () => ({ canceled: true, filePaths: [] as string[] })),
+  getSkills: vi.fn(async (_cwd?: string): Promise<SkillListPayload> => null),
+  getBundledSkills: vi.fn(async (): Promise<SkillListPayload> => null),
+  fetchServers: vi.fn(async () => undefined),
+  serverList: [] as Array<{
+    name: string
+    command: string
+    enabled: boolean
+    _source?: string
+  }>,
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -42,8 +55,24 @@ vi.mock('@/stores/settings', () => ({
   }),
 }))
 
+vi.mock('@/stores/mcp', () => ({
+  useMcpStore: () => ({
+    fetchServers: H.fetchServers,
+    serverList: H.serverList,
+  }),
+}))
+
+vi.mock('@/lib/builtinMcp', () => ({
+  // 与真实语义一致：按 _source 判定内置预设
+  isBuiltinServer: (server: { _source?: string } | undefined | null) =>
+    !!server && server._source === 'builtin',
+}))
+
 vi.mock('@/services/electronAPI', () => ({
-  api: { selectFolder: H.selectFolder },
+  api: {
+    selectFolder: H.selectFolder,
+    skills: { getSkills: H.getSkills, getBundledSkills: H.getBundledSkills },
+  },
 }))
 
 import AgentSettingsPanel from '../AgentSettingsPanel.vue'
@@ -65,7 +94,8 @@ function fixtureTeammate(): TeammateSummary {
     avatarShape: null,
     avatarFace: null,
     directoryBindings: ['/repo/docs'],
-    skills: ['officecli'],
+    // legacy-gone：已选但当前清单里没有的历史值，必须原样保留
+    skills: ['officecli', 'legacy-gone'],
     mcpServers: ['github'],
     permissionProfile: 'default',
     status: 'idle',
@@ -79,12 +109,26 @@ function mountPanel(): ReturnType<typeof mount> {
   return mount(AgentSettingsPanel, { props: { teammateId: 'tm-1' } })
 }
 
+/** 弹窗 Teleport 到 body：统一从 document 查（与 TeamSelectField 测试同法）。 */
+function dom(testId: string): DOMWrapper<HTMLElement> {
+  const el = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+  if (!el) throw new Error(`[data-testid="${testId}"] not found`)
+  return new DOMWrapper(el)
+}
+
 beforeEach(() => {
   setActivePinia(createPinia())
+  document.body.innerHTML = ''
   H.teammate = fixtureTeammate()
   H.updateTeammate.mockClear()
   H.selectFolder.mockClear()
   H.selectFolder.mockResolvedValue({ canceled: true, filePaths: [] })
+  H.getSkills.mockReset()
+  H.getSkills.mockResolvedValue(null)
+  H.getBundledSkills.mockReset()
+  H.getBundledSkills.mockResolvedValue(null)
+  H.fetchServers.mockClear()
+  H.serverList = []
 })
 
 describe('AgentSettingsPanel', () => {
@@ -100,8 +144,8 @@ describe('AgentSettingsPanel', () => {
 
   it('切换权限档位发出 permissionProfile patch', async () => {
     const wrapper = mountPanel()
+    // TeamSelectField 的弹层 teleport 到 body，先点开下拉再取选项
     await wrapper.find('[data-testid="agent-permission"]').trigger('click')
-    // TeamSelectField 的弹层 teleport 到 body，不在 wrapper DOM 内
     const option = document.querySelector<HTMLElement>(
       '[data-testid="agent-permission-option-acceptEdits"]',
     )
@@ -110,29 +154,67 @@ describe('AgentSettingsPanel', () => {
     expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', { permissionProfile: 'acceptEdits' })
   })
 
-  it('技能 chip 回车添加、点 X 移除', async () => {
-    const wrapper = mountPanel()
-    const input = wrapper.find('[data-testid="agent-skills-input"]')
-    await input.setValue('browser-use')
-    await input.trigger('keydown', { key: 'Enter' })
-    expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
-      skills: ['officecli', 'browser-use'],
+  it('技能选择器：按来源分组勾选，确认后以全量数组保存且保留历史值', async () => {
+    H.getSkills.mockResolvedValue({
+      skills: [
+        { name: 'officecli', description: 'office tools', source: 'project' },
+        { name: 'dataviz', description: 'charts', source: 'global' },
+      ],
     })
+    H.getBundledSkills.mockResolvedValue({
+      skills: [{ name: 'web-search', description: 'search', source: 'builtin' }],
+    })
+    const wrapper = mountPanel()
+    await wrapper.find('[data-testid="agent-skills-add"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(H.getSkills).toHaveBeenCalledWith('/repo/docs')
+      expect(dom('agent-skills-picker-item-dataviz')).toBeTruthy()
+    })
+    // 分组标签按来源给出，可选项含内置技能
+    expect(document.body.textContent).toContain('team.skillSource.project')
+    expect(document.body.textContent).toContain('team.skillSource.global')
+    expect(document.body.textContent).toContain('team.skillSource.builtin')
+    expect((dom('agent-skills-picker-check-officecli').element as HTMLInputElement).checked).toBe(true)
+    expect((dom('agent-skills-picker-check-dataviz').element as HTMLInputElement).checked).toBe(false)
 
-    H.updateTeammate.mockClear()
-    const remove = wrapper.find('[data-testid="agent-skills"] .chip-remove')
-    await remove.trigger('click')
-    expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', { skills: ['browser-use'] })
+    await dom('agent-skills-picker-check-dataviz').trigger('change')
+    await dom('agent-skills-picker-confirm').trigger('click')
+    // legacy-gone 不在可选项里：确认后原样保留，不能被静默丢掉
+    expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
+      skills: ['officecli', 'legacy-gone', 'dataviz'],
+    })
+    // 确认后弹窗关闭
+    expect(document.querySelector('[data-testid="agent-skills-picker"]')).toBeNull()
   })
 
-  it('MCP chip 失焦提交、空值与重复项被忽略', async () => {
+  it('技能 chip 点 X 移除发出全量数组', async () => {
     const wrapper = mountPanel()
-    const input = wrapper.find('[data-testid="agent-mcp-input"]')
-    await input.setValue('  ')
-    await input.trigger('blur')
-    await input.setValue('github')
-    await input.trigger('blur')
-    expect(H.updateTeammate).not.toHaveBeenCalled()
+    await wrapper.find('[data-testid="agent-skills"] .chip-remove').trigger('click')
+    expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
+      skills: ['legacy-gone'],
+    })
+  })
+
+  it('MCP 选择器：内置/用户自建分组，未启用仍可选，确认后全量保存', async () => {
+    H.serverList = [
+      { name: 'github', command: 'npx', enabled: true, _source: 'settings.json' },
+      { name: 'browser-use', command: 'python', enabled: false, _source: 'builtin' },
+    ]
+    const wrapper = mountPanel()
+    await wrapper.find('[data-testid="agent-mcp-add"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(dom('agent-mcp-picker-item-browser-use')).toBeTruthy()
+    })
+    expect(document.body.textContent).toContain('team.mcpSource.builtin')
+    expect(document.body.textContent).toContain('team.mcpSource.user')
+    // 未启用的带状态标，但不禁止勾选（启用开关在 MCP 设置页）
+    expect(dom('agent-mcp-picker-item-browser-use').text()).toContain('team.mcpDisabled')
+
+    await dom('agent-mcp-picker-check-browser-use').trigger('change')
+    await dom('agent-mcp-picker-confirm').trigger('click')
+    expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
+      mcpServers: ['github', 'browser-use'],
+    })
   })
 
   it('添加与移除工作目录发出 directoryBindings patch', async () => {

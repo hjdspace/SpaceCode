@@ -172,6 +172,19 @@ export interface SessionConfig {
    */
   disableMcp?: boolean
   /**
+   * per-session MCP 白名单（队友设置 → DM 会话）：只把 <userData>/mcp-servers.json
+   * 里 enabled 且命中本清单的服务器注入 --mcp-config。undefined = 不裁剪（全部
+   * 已启用）。应用内 loopback 服务器（待办/生图）不参与裁剪——它们由宿主按会话
+   * 生成，不在用户可选项里。
+   */
+  mcpServers?: string[]
+  /**
+   * 权限拒绝规则（--disallowedTools，spawn 一次下发）。当前用于队友技能白名单：
+   * 渲染层把「可选项中未选中的技能」映射成 `Skill(<name>)` 规则，引擎
+   * SkillTool.checkPermissions 按规则内容精确匹配（或 `prefix:*` 前缀）拒绝调用。
+   */
+  disallowedTools?: string[]
+  /**
    * 是否追加 AskUserQuestion 指引：undefined/true = 追加（主聊天），false = 不追加。
    * Router/Worker 的会话不该走向人提问（设计 §3.2 第 3 条）。
    */
@@ -1642,6 +1655,29 @@ export class SessionProcess extends EventEmitter {
       } catch (err) {
         warn('SessionProcess', `Failed to load MCP config: ${err}`)
       }
+      // 队友 DM 的 per-session MCP 白名单：只保留清单内的用户服务器。
+      // undefined = 不裁剪（主聊天口径）；数组 = 交集裁剪（空数组 = 零用户服务器）。
+      // 引擎自己从 ~/.claude.json / .mcp.json 发现的服务器不受这份清单管——
+      // 清单只裁剪 SpaceCode 注入的 --mcp-config 投影。
+      if (enabledMcpConfig && config.mcpServers) {
+        const allow = new Set(config.mcpServers)
+        const before = Object.keys(enabledMcpConfig.mcpServers)
+        const filtered: typeof enabledMcpConfig.mcpServers = {}
+        for (const [name, server] of Object.entries(enabledMcpConfig.mcpServers)) {
+          if (allow.has(name)) filtered[name] = server
+        }
+        // per-server launcher 信息不在投影里：只要还有保留项就沿用原判定的握手预算
+        // （宁可高估超时预算，也不把 launcher 服务器裁掉后仍按长预算等）。
+        enabledMcpConfig = {
+          mcpServers: filtered,
+          usesPackageManagerLauncher: Object.keys(filtered).length > 0
+            && enabledMcpConfig.usesPackageManagerLauncher,
+        }
+        debug(
+          'SessionProcess',
+          `[${this.sessionId.slice(0, 8)}] MCP allowlist applied | kept=${Object.keys(filtered).join(',') || '(none)'} | dropped=${before.filter(name => !allow.has(name)).join(',') || '(none)'}`,
+        )
+      }
       // 待办与生图 MCP 都是应用内的 loopback 服务器，条目只存在于本次 spawn：
       // 写进 mcp-servers.json 会让端口和凭证落盘，还会在设置面板里冒出一条
       // 用户删不掉的幽灵条目。URL 带会话 id 与工作区，待办才能反查会话、归对项目，
@@ -1695,6 +1731,11 @@ export class SessionProcess extends EventEmitter {
     if (config.agent) args.push('--agent', config.agent)
     if (config.allowedTools && config.allowedTools.length > 0) {
       args.push('--allowedTools', ...config.allowedTools)
+    }
+    // 权限拒绝规则（队友技能白名单 → Skill(<name>)）：deny 命中时引擎直接拒绝调用，
+    // 不弹确认框。与 --allowedTools（预批）互补。
+    if (config.disallowedTools && config.disallowedTools.length > 0) {
+      args.push('--disallowedTools', ...config.disallowedTools)
     }
     // --tools 是引擎的基础工具面（--tools help："" 禁用全部工具，"default" 全部，
     // 或逗号/空格分隔的工具名）。undefined = 不下发。[] 时 join 为空串，引擎按

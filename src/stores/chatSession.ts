@@ -132,6 +132,34 @@ function toModelSlots(
   }
 }
 
+/**
+ * 队友技能白名单 → 引擎 deny 规则（`Skill(<name>)`，spawn 经 --disallowedTools
+ * 一次性下发，引擎 SkillTool.checkPermissions 按规则内容拒绝调用）。
+ *
+ * 只 deny「可选项中未选中的技能」：可选项 = 全局/项目/插件技能 + CLI 内置技能，
+ * 与助手设置选择器的清单同源。不在可选项里的引擎隐藏技能保持可用 —— 宁可少禁，
+ * 也不能禁掉用户在界面上无从勾选的。拉取失败时降级为不限制：宁可本次白名单
+ * 失效，也不拦住会话启动。
+ */
+async function resolveDisallowedSkillRules(allowed: string[], cwd: string): Promise<string[]> {
+  if (!api.skills) return []
+  try {
+    const allow = new Set(allowed)
+    const [discovered, bundled] = await Promise.all([
+      api.skills.getSkills(cwd) as Promise<{ skills?: Array<{ name?: string }> } | null>,
+      api.skills.getBundledSkills() as Promise<{ skills?: Array<{ name?: string }> } | null>,
+    ])
+    const names = new Set<string>()
+    for (const skill of [...(discovered?.skills ?? []), ...(bundled?.skills ?? [])]) {
+      if (skill.name) names.add(skill.name)
+    }
+    return [...names].filter(name => !allow.has(name)).map(name => `Skill(${name})`)
+  } catch (err) {
+    logger.warn('ChatStore', `initClaudeCodeSession: skills allowlist not enforced this spawn (fetch failed)`, { error: String(err) })
+    return []
+  }
+}
+
 export const useChatSessionStore = defineStore('chatSession', () => {
   const appStore = useAppStore()
   const settingsStore = useSettingsStore()
@@ -772,6 +800,9 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         agent: desiredAgent,
         apiKey: configuredConnection.apiKey,
         usesProxy: configuredConnection.provider !== 'anthropic',
+        // 队友 DM 的能力白名单与 systemPrompt 同口径：只在 spawn 时经 CLI 参数下发。
+        skills: session.skills,
+        mcpServers: session.mcpServers,
       }
       const restartReasons = [
         engineChanged ? `engine(${currentEngine}→${desiredEngine})` : '',
@@ -884,6 +915,13 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         sideTaskSourceSessionId: session._sideTaskSourceSessionId,
         sideTaskSourceEngine: session._sideTaskSourceEngine,
         systemPrompt: resolvedSystemPrompt,
+        // 队友 DM 的能力白名单（PA-08）：MCP 按清单裁剪 --mcp-config 注入；
+        // 技能白名单映射为 Skill(<name>) deny 规则。非队友会话两项皆
+        // undefined（不裁剪）；pi 引擎不消费这两项（见 EngineSessionConfig 注释）。
+        mcpServers: session.mcpServers,
+        disallowedTools: session.skills !== undefined && desiredEngine === 'claude-code'
+          ? await resolveDisallowedSkillRules(session.skills, cwd)
+          : undefined,
         // 展开为普通对象，避免 Vue 响应式 Proxy 无法通过 Electron IPC 结构化克隆
         modelContextWindows: modelContextWindowsForEngine,
         modelMaxOutputTokens: modelMaxOutputTokensForEngine,
@@ -924,6 +962,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         agent: appliedAgent,
         apiKey: config.apiKey,
         usesProxy: config.provider !== 'anthropic',
+        skills: session.skills,
+        mcpServers: session.mcpServers,
       })
       // 无会话时暂存的模型选择在此落地为新会话的默认模型，
       // 后续 init 不再依赖暂存值；跨重启持久化的 lastSelectedModel 同理

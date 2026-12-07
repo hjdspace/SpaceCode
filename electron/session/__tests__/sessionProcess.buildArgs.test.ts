@@ -291,6 +291,68 @@ describe('buildArgs — per-session MCP projection', () => {
 })
 
 /**
+ * 队友 DM 的 per-session MCP 白名单（助手设置 → 选择器）：数组 = 只注入清单内
+ * 的用户服务器；undefined = 不裁剪（主聊天口径）；空数组 = 零用户服务器。
+ * loopback 服务器（待办/生图）不参与裁剪 —— 它们是宿主基础设施，不在可选项里。
+ */
+describe('buildArgs — teammate MCP allowlist', () => {
+  it('keeps only allowlisted user servers in the injected --mcp-config', () => {
+    mcp.config = {
+      mcpServers: {
+        'browser-use': { command: 'python' },
+        'sc-computer-use': { command: 'cua-driver' },
+        github: { command: 'npx' },
+      },
+    }
+    const args = buildArgs({ mcpServers: ['browser-use'] })
+    const written = fsp.writes.find(w => w.content.includes('mcpServers'))!
+    expect(Object.keys(JSON.parse(written.content).mcpServers)).toEqual(['browser-use'])
+    // 被裁掉的服务器不得再出现在可用性提示里
+    const append = flag(args, '--append-system-prompt')!
+    expect(append).toContain('mcp__browser-use__')
+    expect(append).not.toContain('mcp__sc-computer-use__')
+  })
+
+  it('injects zero user servers for an empty allowlist', () => {
+    mcp.config = { mcpServers: { 'browser-use': { command: 'python' } } }
+    const args = buildArgs({ mcpServers: [] })
+    expect(args).not.toContain('--mcp-config')
+    expect(flag(args, '--append-system-prompt')).not.toContain('mcp__browser-use__')
+  })
+
+  it('keeps loopback servers regardless of the allowlist', () => {
+    mcp.config = { mcpServers: { 'browser-use': { command: 'python' } } }
+    todoMcp.entry = { type: 'http', url: 'http://127.0.0.1:53123/mcp/sess-args-0001', headers: { Authorization: 'Bearer t' } }
+    buildArgs({ mcpServers: ['github'] })
+    const written = fsp.writes.find(w => w.content.includes('mcpServers'))!
+    expect(Object.keys(JSON.parse(written.content).mcpServers)).toEqual(['spacecode-todo'])
+  })
+
+  it('does not trim anything when the allowlist is undefined', () => {
+    mcp.config = { mcpServers: { 'browser-use': { command: 'python' }, github: { command: 'npx' } } }
+    buildArgs()
+    const written = fsp.writes.find(w => w.content.includes('mcpServers'))!
+    expect(Object.keys(JSON.parse(written.content).mcpServers).sort()).toEqual(['browser-use', 'github'])
+  })
+})
+
+/**
+ * 权限拒绝规则（--disallowedTools）：队友技能白名单映射成 Skill(<name>) 后
+ * 在 spawn 时一次性下发；deny 命中由引擎 SkillTool.checkPermissions 拒绝。
+ */
+describe('buildArgs — disallowedTools', () => {
+  it('spreads deny rules as argv entries after --disallowedTools', () => {
+    const args = buildArgs({ disallowedTools: ['Skill(web-search)', 'Skill(dataviz)'] })
+    const i = args.indexOf('--disallowedTools')
+    expect(args.slice(i, i + 3)).toEqual(['--disallowedTools', 'Skill(web-search)', 'Skill(dataviz)'])
+  })
+
+  it('omits the flag when the list is empty', () => {
+    expect(buildArgs({ disallowedTools: [] })).not.toContain('--disallowedTools')
+  })
+})
+
+/**
  * 待办 MCP 是应用内的 loopback 服务器，条目只在 spawn 这一刻拼进 payload：
  * 写进 mcp-servers.json 会让端口和凭证落盘，还会在设置面板里冒出用户删不掉的幽灵条目。
  * URL 必须带本会话 id 与工作区，否则 Agent 建的待办反查不到会话、也归不对项目。

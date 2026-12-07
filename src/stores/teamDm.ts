@@ -236,7 +236,32 @@ export const useTeamDmStore = defineStore('teamDm', () => {
       session.reasoningEffort = teammate.reasoningEffort
       changed = true
     }
+    changed = syncTeammateCapabilities(session, teammate) || changed
     if (changed) sessionStore.saveToStorage()
+  }
+
+  /**
+   * 同步队友能力白名单（skills / mcpServers）到会话记录。两项都是 spawn 期
+   * 一次性下发（--disallowedTools / --mcp-config 裁剪），变更经 startupFingerprint
+   * 的 capabilities 漂移检测在下一次 init 时重启生效。
+   */
+  function syncTeammateCapabilities(session: Session, teammate: TeammateSummary): boolean {
+    let changed = false
+    if (!arraysEqual(session.skills, teammate.skills)) {
+      session.skills = [...teammate.skills]
+      changed = true
+    }
+    if (!arraysEqual(session.mcpServers, teammate.mcpServers)) {
+      session.mcpServers = [...teammate.mcpServers]
+      changed = true
+    }
+    return changed
+  }
+
+  function arraysEqual(a: string[] | undefined, b: string[] | undefined): boolean {
+    if (a === b) return true
+    if (!a || !b || a.length !== b.length) return false
+    return a.every((value, index) => value === b[index])
   }
 
   /**
@@ -283,6 +308,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
       session.reasoningEffort = teammate.reasoningEffort
       session.model = teammate.model
       session.permissionMode = teammate.permissionProfile
+      session.skills = [...teammate.skills]
+      session.mcpServers = [...teammate.mcpServers]
       sessionStore.saveToStorage()
       return session
     })()
@@ -392,6 +419,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     session.reasoningEffort = teammate.reasoningEffort
     session.model = teammate.model
     session.permissionMode = teammate.permissionProfile
+    session.skills = [...teammate.skills]
+    session.mcpServers = [...teammate.mcpServers]
     sessionStore.saveToStorage()
     return session
   }

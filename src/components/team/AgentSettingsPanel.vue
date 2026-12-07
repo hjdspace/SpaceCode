@@ -195,10 +195,19 @@
           </div>
           <TeamChipList
             :model-value="form.skills"
-            :placeholder="t('team.skillsChipPlaceholder')"
+            :empty-text="t('team.skillsNone')"
             test-id="agent-skills"
             @update:model-value="setSkills"
           />
+          <button
+            type="button"
+            class="list-add"
+            data-testid="agent-skills-add"
+            @click="openSkillsPicker"
+          >
+            <Puzzle :size="13" aria-hidden="true" />
+            <span>{{ t('team.skillsAdd') }}</span>
+          </button>
         </div>
         <div class="settings-row stack">
           <div class="row-head">
@@ -207,10 +216,19 @@
           </div>
           <TeamChipList
             :model-value="form.mcpServers"
-            :placeholder="t('team.mcpChipPlaceholder')"
+            :empty-text="t('team.mcpNone')"
             test-id="agent-mcp"
             @update:model-value="setMcpServers"
           />
+          <button
+            type="button"
+            class="list-add"
+            data-testid="agent-mcp-add"
+            @click="openMcpPicker"
+          >
+            <Server :size="13" aria-hidden="true" />
+            <span>{{ t('team.mcpAdd') }}</span>
+          </button>
         </div>
       </div>
 
@@ -218,6 +236,29 @@
       <p v-else-if="saveState === 'saving'" class="settings-status">{{ t('team.saving') }}</p>
       <p v-else-if="saveState === 'saved'" class="settings-status">{{ t('team.saved') }}</p>
     </div>
+
+    <TeamListPickerDialog
+      :visible="skillsPickerOpen"
+      :title="t('team.skillPickerTitle')"
+      :groups="skillGroups"
+      :model-value="form.skills"
+      :search-placeholder="t('team.pickerSearchPlaceholder')"
+      :empty-text="skillsLoading ? t('team.pickerLoading') : t('team.pickerEmpty')"
+      test-id="agent-skills-picker"
+      @update:model-value="onSkillsPicked"
+      @cancel="skillsPickerOpen = false"
+    />
+    <TeamListPickerDialog
+      :visible="mcpPickerOpen"
+      :title="t('team.mcpPickerTitle')"
+      :groups="mcpGroups"
+      :model-value="form.mcpServers"
+      :search-placeholder="t('team.pickerSearchPlaceholder')"
+      :empty-text="mcpLoading ? t('team.pickerLoading') : t('team.pickerEmpty')"
+      test-id="agent-mcp-picker"
+      @update:model-value="onMcpServersPicked"
+      @cancel="mcpPickerOpen = false"
+    />
   </div>
 </template>
 
@@ -240,6 +281,8 @@ import {
 import { useAppStore } from '@/stores/app'
 import { useTeamStore } from '@/stores/team'
 import { useSettingsStore } from '@/stores/settings'
+import { useMcpStore } from '@/stores/mcp'
+import { isBuiltinServer } from '@/lib/builtinMcp'
 import { api } from '@/services/electronAPI'
 import { FALLBACK_MODELS } from '@/lib/providerModels'
 import type { ProviderTarget } from '@/lib/providerConnection'
@@ -258,6 +301,7 @@ import {
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
 import TeamChipList from './TeamChipList.vue'
+import TeamListPickerDialog, { type TeamPickerGroup, type TeamPickerItem } from './TeamListPickerDialog.vue'
 import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
 
 const props = defineProps<{ teammateId: string }>()
@@ -266,6 +310,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const teamStore = useTeamStore()
 const settingsStore = useSettingsStore()
+const mcpStore = useMcpStore()
 
 const tabId = `team-agent-settings:${props.teammateId}`
 const teammate = computed(() => teamStore.teammateById(props.teammateId))
@@ -499,6 +544,108 @@ function setMcpServers(value: string[]): void {
   if (!tm) return
   form.mcpServers = value
   void savePatch({ mcpServers: value })
+}
+
+// ── 技能 / MCP 选择器弹窗 ────────────────────────────────────
+// 值域全部来自主进程清单（skills:getSkills / getBundledSkills /
+// mcp:getServers），用户在弹窗里勾选，不再手输技能名 / 服务器键名。
+
+const skillsPickerOpen = ref(false)
+const mcpPickerOpen = ref(false)
+const skillsLoading = ref(false)
+const mcpLoading = ref(false)
+const skillGroups = ref<TeamPickerGroup[]>([])
+const mcpGroups = ref<TeamPickerGroup[]>([])
+
+/** 技能来源的分组顺序（与设置面板的展示口径一致：内置 → 项目 → 全局 → 其余）。 */
+const SKILL_SOURCE_ORDER = ['builtin', 'project', 'global', 'installed', 'plugin'] as const
+
+interface PickerSkill {
+  name: string
+  description?: string
+  source?: string
+}
+
+async function openSkillsPicker(): Promise<void> {
+  skillsPickerOpen.value = true
+  // 每次打开都重拉：项目技能随 cwd 变化，技能也可能刚被安装/卸载。
+  // 拉取失败时停留在空态（清单一项未选不会误伤：确认产出的全量数组
+  // 保留历史值，用户直接取消即可）。
+  skillsLoading.value = true
+  skillGroups.value = []
+  try {
+    const cwd = teammate.value?.directoryBindings[0]
+    const [discovered, bundled] = await Promise.all([
+      api.skills?.getSkills(cwd) as Promise<{ skills?: PickerSkill[] } | null>,
+      api.skills?.getBundledSkills() as Promise<{ skills?: PickerSkill[] } | null>,
+    ])
+    // 同名技能只留一处（展示顺序优先）；来源未知的归到最后一组，不静默丢弃。
+    const byName = new Map<string, PickerSkill>()
+    for (const skill of [...(discovered?.skills ?? []), ...(bundled?.skills ?? [])]) {
+      if (skill.name && !byName.has(skill.name)) byName.set(skill.name, skill)
+    }
+    const buckets = new Map<string, TeamPickerItem[]>(
+      SKILL_SOURCE_ORDER.map((source) => [source, [] as TeamPickerItem[]]),
+    )
+    for (const skill of byName.values()) {
+      const bucket = buckets.get(skill.source ?? 'plugin') ?? buckets.get('plugin')!
+      bucket.push({
+        value: skill.name,
+        label: skill.name,
+        description: skill.description,
+      })
+    }
+    skillGroups.value = SKILL_SOURCE_ORDER
+      .filter((source) => (buckets.get(source) ?? []).length > 0)
+      .map((source) => ({
+        label: t(`team.skillSource.${source}`),
+        items: buckets.get(source)!,
+      }))
+  } finally {
+    skillsLoading.value = false
+  }
+}
+
+async function openMcpPicker(): Promise<void> {
+  mcpPickerOpen.value = true
+  mcpLoading.value = true
+  mcpGroups.value = []
+  try {
+    await mcpStore.fetchServers()
+    const builtin: TeamPickerItem[] = []
+    const user: TeamPickerItem[] = []
+    for (const server of mcpStore.serverList) {
+      const item: TeamPickerItem = {
+        value: server.name,
+        label: server.name,
+        description: server.command || server.url || '',
+        // 未启用的仍可勾选：启用开关留在 MCP 设置页，助手设置只管用不用它
+        hint: server.enabled === false ? t('team.mcpDisabled') : undefined,
+      }
+      // isBuiltinServer 即 _source 判定：内置预设与用户自建分开展示
+      if (isBuiltinServer(server)) {
+        builtin.push(item)
+      } else {
+        user.push(item)
+      }
+    }
+    mcpGroups.value = [
+      { label: t('team.mcpSource.builtin'), items: builtin },
+      { label: t('team.mcpSource.user'), items: user },
+    ].filter((group) => group.items.length > 0)
+  } finally {
+    mcpLoading.value = false
+  }
+}
+
+function onSkillsPicked(value: string[]): void {
+  skillsPickerOpen.value = false
+  setSkills(value)
+}
+
+function onMcpServersPicked(value: string[]): void {
+  mcpPickerOpen.value = false
+  setMcpServers(value)
 }
 
 async function addDirectory(): Promise<void> {
