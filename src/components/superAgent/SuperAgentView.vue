@@ -964,6 +964,12 @@ p {
   overflow: hidden;
 }
 
+/* 与队友 DM 的 IM 列宽对齐：气泡贴近左右边沿，而不是被默认 720px 单列挤到中间 */
+.super-agent-view :deep(.messages-container.im) {
+  max-width: 1120px;
+  width: 100%;
+}
+
 .super-agent-composer {
   flex-shrink: 0;
 }
