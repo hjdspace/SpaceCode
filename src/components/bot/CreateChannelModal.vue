@@ -93,8 +93,9 @@
             <label class="coordinator-field">
               <span class="field-label">{{ t('sidebar.botView.createChannel.coordinator') }}</span>
               <select v-model="coordinatorId" class="field-input" :disabled="selectedTeammates.length === 0">
+                <!-- 选项只显示名字：拼接 title 会超出宽度且原生弹层按最长选项撑宽 -->
                 <option v-for="tm in selectedTeammates" :key="tm.id" :value="tm.id">
-                  {{ tm.name }}{{ tm.title ? ` · ${tm.title}` : '' }}
+                  {{ tm.name }}
                 </option>
               </select>
             </label>
@@ -512,6 +513,22 @@ async function create() {
     background: var(--accent-primary);
     border-color: var(--accent-primary);
     color: #fff;
+  }
+}
+
+// ── 频道协调者 ──
+.coordinator-field {
+  // 与 .field 相同的纵向布局，保证 select 与其他输入框同宽
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  .field-input {
+    width: 100%;
+    // 名字过长时收起态省略号截断（原生 select 不自动省略）
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

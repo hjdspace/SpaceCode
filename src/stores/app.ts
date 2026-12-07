@@ -1083,7 +1083,17 @@ export const useAppStore = defineStore('app', () => {
       }
 
       if (activeCenterTab.value === tabId) {
-        activeCenterTab.value = centerTabs.value[0]?.id || 'chat'
+        if (botViewActive.value) {
+          // Bot 视图没有 'chat' 默认页：回退到视图内其余 tab，没有了就回 Router DM
+          const fallback = centerTabs.value.find(t => t.id !== 'chat')
+          if (fallback) {
+            activeCenterTab.value = fallback.id
+          } else {
+            openRouterTab()
+          }
+        } else {
+          activeCenterTab.value = centerTabs.value[0]?.id || 'chat'
+        }
       }
 
       // 分屏联动：清理所有引用该 tab 的 pane（避免悬空显示已关闭的内容）

@@ -126,7 +126,8 @@ async function handleAgentCreated(teammate: TeammateSummary) {
 
 function handleChannelCreated() {
   showCreateChannel.value = false
-  void channelStore.ensureLoaded()
+  // 弹窗前侧边栏已加载过（幂等缓存），必须 refresh 才能看到新频道
+  void channelStore.refresh()
 }
 
 function handleFolderCreated() {
