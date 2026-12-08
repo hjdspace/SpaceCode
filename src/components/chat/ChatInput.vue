@@ -1904,7 +1904,8 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 
   // openbot compact composer：48px 高、24px 胶囊、28px + / 发送圆钮
   .input-wrapper {
-    gap: 8px;
+    gap: 0;
+    justify-content: center;
     min-height: 48px;
     padding: 8px 10px;
     border-radius: 24px;
@@ -1917,10 +1918,15 @@ defineExpose({ getContent, setContent, focus: focusEditor })
     gap: 8px;
   }
 
+  // 悬浮行是绝对定位，不占高度；只有附件/引用真的出现时才需要和输入行分开
+  .input-prelude:has(> :not(.composer-float-row)) {
+    margin-bottom: 8px;
+  }
+
   .input-entry-row {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: end;
     column-gap: 8px;
     row-gap: 6px;
   }
@@ -1928,8 +1934,10 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   .textarea-wrapper {
     order: 2;
     flex: 1 1 0;
+    display: flex;
+    align-items: center;
     min-width: 0;
-    min-height: 30px;
+    min-height: 28px;
     margin-bottom: 0;
     padding: 0 2px;
   }
@@ -1962,7 +1970,13 @@ defineExpose({ getContent, setContent, focus: focusEditor })
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    background: var(--surface-glass);
+    background: transparent;
+  }
+
+  // 语音按钮属于子组件多根节点，scoped 选择器只能经 :deep 命中；与 + / 发送统一 28px
+  .toolbar-right :deep(.voice-btn) {
+    width: 28px;
+    height: 28px;
   }
 
   .voice-hint {
