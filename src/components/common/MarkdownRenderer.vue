@@ -10,7 +10,7 @@
 
 <script setup lang="ts">
 import { ref, shallowRef, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
-import { marked, type RendererObject, type Tokens } from 'marked'
+import { marked, type RendererObject, type Token, type Tokens } from 'marked'
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import { useAppStore } from '@/stores/app'
@@ -297,6 +297,23 @@ const FILE_LINK_CACHE_MAX = 400
 // 仅用于样式恢复; validateFileLinks 对这些路径仍会重查 —— AI 会话中
 // 文件常在被提及后才被创建, 重查让新建文件的链接恢复可点击。
 const knownInvalidPaths = new Set<string>()
+// 已验证存在的路径: 流式尾部块每帧重建 span, 若每次都重新走 IPC 校验,
+// 一条带 3 个链接的长段落会稳定产生上百次读文件调用。构建 span 时直接
+// 带上 checked, 后续校验即可跳过。TTL 限制的是「重建后的 span 继续沿用
+// 旧结论」的时长: 文件若在会话期间被删除, 超过 TTL 后新重建的链接会重新校验。
+const knownValidPaths = new Map<string, number>()
+const VALID_PATH_TTL_MS = 60_000
+const KNOWN_PATH_LIMIT = 2000
+
+function isRecentlyValidPath(filePath: string): boolean {
+  const verifiedAt = knownValidPaths.get(filePath)
+  return verifiedAt !== undefined && Date.now() - verifiedAt < VALID_PATH_TTL_MS
+}
+
+function rememberKnownPath(target: Map<string, number>, filePath: string) {
+  target.set(filePath, Date.now())
+  if (target.size > KNOWN_PATH_LIMIT) target.clear()
+}
 
 const SKIP_TAGS = new Set(['A', 'PRE', 'SCRIPT', 'STYLE'])
 const { filePathRegex, inlineCodePathRegex } = buildPathRegexes()
@@ -337,6 +354,8 @@ function buildFileLinkSpan(match: FileLinkMatch): HTMLSpanElement {
   if (match.endLine) span.setAttribute('data-end-line-number', match.endLine)
   if (knownInvalidPaths.has(match.filePath)) {
     span.classList.add('file-link--checked', 'file-link--invalid')
+  } else if (isRecentlyValidPath(match.filePath)) {
+    span.classList.add('file-link--checked')
   }
   return span
 }
@@ -408,18 +427,132 @@ function applyFileLinks(root: HTMLElement) {
 // 与增强; 尾随帧只补充 mermaid/链接校验/图片等异步增强。
 const blocks = shallowRef<string[]>([])
 const STREAM_RENDER_INTERVAL_MS = 80
+/**
+ * 尾随增强（Mermaid 渲染 / 全量链接校验 / 本地图片）的静止阈值。
+ *
+ * 这些动作若在流式期间每帧执行，一个仍在增长的 ```mermaid 围栏会被反复
+ * 重新渲染（单次可达数十毫秒，且半截语法只会得到错误图），代价远高于
+ * Markdown 本身。因此增强按「块」判定静止：某个块自身 ≥ 该时长不再变化，
+ * 才为它补做 Mermaid / 图片 / 链接校验，仍在变化的尾块只做轻量增强。
+ */
+const SETTLED_ENHANCE_DELAY_MS = 250
+/** 已置灰链接的低频重查间隔（文件可能在会话期间才被创建）。 */
+const INVALID_LINK_RECHECK_MS = 3000
 let renderScheduled = false
 let lastRenderAt = 0
 let lastRenderedContent = ''
 let pendingDirtyBlocks: number[] = []
+/** 自上次静止增强以来变化过的块索引：静止后统一补做 Mermaid / 图片 / 链接。 */
+const pendingSettledBlocks = new Set<number>()
+/** 块索引 → 最后一次内容变化时刻（只在 pendingSettledBlocks 期间有意义）。 */
+const blockChangedAt = new Map<number, number>()
 let trailingTimer: number | null = null
 let pendingFinalize = false
 let isUnmounted = false
+let lastFullLinkValidationAt = 0
+
+// ========== 顶层 token 级 HTML 缓存 ==========
+// 全量重渲染在 35KB 长回复上实测约 120ms/次，80ms 的节流窗口意味着单条
+// 流式消息就能吃掉一整个渲染线程核心。这里把「渲染 + 净化」下沉到顶层
+// token 粒度并按原文缓存：流式追加时只有尾部 token 的原文会变，稳定 token
+// 直接命中缓存，跳过 marked 渲染、hljs 高亮、DOMPurify 与 outerHTML 序列化。
+// 逐 token 渲染与整篇解析等价（lexer 已把跨块引用解析进 token.tokens）。
+// 缓存按组件实例持有并设 LRU 上限，组件卸载即随之释放。
+const BLOCK_CACHE_MAX_ENTRIES = 1200
+const BLOCK_CACHE_MAX_CHARS = 1_500_000
+const blockHtmlCache = new Map<string, string[]>()
+let blockHtmlCacheChars = 0
+
+function trimBlockHtmlCache() {
+  while (
+    (blockHtmlCache.size > BLOCK_CACHE_MAX_ENTRIES || blockHtmlCacheChars > BLOCK_CACHE_MAX_CHARS) &&
+    blockHtmlCache.size > 1
+  ) {
+    const oldestKey = blockHtmlCache.keys().next().value
+    if (oldestKey === undefined) break
+    const oldestHtml = blockHtmlCache.get(oldestKey)
+    blockHtmlCacheChars -= oldestKey.length +
+      (oldestHtml?.reduce((sum, html) => sum + html.length, 0) ?? 0)
+    blockHtmlCache.delete(oldestKey)
+  }
+}
+
+/** 把净化后的 DOM 片段按顶层节点拆成 HTML 字符串数组。 */
+function fragmentToBlockHtml(fragment: Node): string[] {
+  const htmls: string[] = []
+  for (const node of Array.from(fragment.childNodes)) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.nodeValue || ''
+      if (!text.trim()) continue
+      htmls.push(escapeHtml(text))
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element
+      // 整表超宽交给这层滚动容器, 而不是靠压缩列宽(见 .md-table-scroll)
+      if (el.tagName === 'TABLE') {
+        const scroller = document.createElement('div')
+        scroller.className = 'md-table-scroll'
+        scroller.appendChild(el)
+        htmls.push(scroller.outerHTML)
+        continue
+      }
+      htmls.push(el.outerHTML)
+    }
+  }
+  return htmls
+}
+
+// XSS 防护: 对 marked 输出进行 HTML 净化
+// 同时禁止 <s>/<del>/<strike> 删除线标签，避免 LLM 误用 Markdown/HTML 删除线语法导致正常文本被划线
+// (file-link span 在净化后通过 DOM API 注入, 不经过 v-html 字符串)
+// 代码块头部 (button/svg) 由本组件生成的固定标记构成, 白名单放行以保留复制按钮。
+const SANITIZE_OPTIONS = {
+  RETURN_DOM_FRAGMENT: true as const,
+  FORBID_TAGS: ['s', 'del', 'strike'],
+  ADD_TAGS: ['button', 'svg', 'path', 'rect'],
+  ADD_ATTR: ['type', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'data-code-copy', 'aria-label', 'rx', 'ry', 'd', 'x', 'y']
+}
+
+/** 渲染单个顶层 token 并净化, 结果按「位置 + 类型 + 原文」缓存。 */
+function renderTokenBlocks(token: Token, index: number, cacheable: boolean): string[] {
+  // 位置进缓存键是必要的：代码块渲染器会为 mermaid 生成唯一 DOM id，
+  // 若两处相同源码共用一条缓存，就会在页面上出现重复 id。
+  // 流式只会在尾部追加，稳定块的位置不变，命中率不受影响。
+  const key = `${index}\u0000${token.type}\u0000${token.raw ?? ''}`
+  if (cacheable) {
+    const cached = blockHtmlCache.get(key)
+    if (cached) {
+      // LRU: 命中后移到末尾，淘汰从最久未用的块开始
+      blockHtmlCache.delete(key)
+      blockHtmlCache.set(key, cached)
+      return cached
+    }
+  }
+  let rendered = ''
+  try {
+    rendered = marked.parser([token])
+  } catch {
+    rendered = ''
+  }
+  const fragment = DOMPurify.sanitize(rendered, SANITIZE_OPTIONS)
+  const htmls = fragmentToBlockHtml(fragment)
+  if (cacheable) {
+    blockHtmlCache.set(key, htmls)
+    blockHtmlCacheChars += key.length + htmls.reduce((sum, html) => sum + html.length, 0)
+    trimBlockHtmlCache()
+  }
+  return htmls
+}
+
+/** 整篇渲染（marked.parse + 一次净化）。用于无法逐 token 等价渲染的内容。 */
+function renderWholeDocument(contentWithChips: string): string[] {
+  const rendered = marked.parse(contentWithChips) as string
+  const fragment = DOMPurify.sanitize(rendered, SANITIZE_OPTIONS)
+  return fragmentToBlockHtml(fragment)
+}
 
 /**
  * 将 markdown 渲染为「顶层块 HTML 数组」(供逐块 v-html)。
- * 使用 DOMPurify 的 RETURN_DOM_FRAGMENT 直接取净化后的 DOM 按顶层节点切分,
- * 避免为切分引入第二次全量 parse; 顶层空白文本节点不产生盒模型, 直接丢弃。
+ * lexer 每帧只跑一次（纯词法，成本随内容线性增长），渲染与净化则按 token 缓存。
  */
 function renderMarkdownBlocks(content: string): string[] {
   if (!content) return []
@@ -427,35 +560,23 @@ function renderMarkdownBlocks(content: string): string[] {
     // 在 Markdown 解析前，将 LLM 输出的各种行号格式统一为 `:lineNumber`
     const normalized = normalizeLineReferences(content)
     const contentWithChips = replaceMentionChipMarkers(normalized)
-    const rendered = marked.parse(contentWithChips) as string
-    // XSS 防护: 对 marked 输出进行 HTML 净化
-    // 同时禁止 <s>/<del>/<strike> 删除线标签，避免 LLM 误用 Markdown/HTML 删除线语法导致正常文本被划线
-    // (file-link span 在净化后通过 DOM API 注入, 不经过 v-html 字符串)
-    // 代码块头部 (button/svg) 由本组件生成的固定标记构成, 白名单放行以保留复制按钮。
-    const fragment = DOMPurify.sanitize(rendered, {
-      RETURN_DOM_FRAGMENT: true,
-      FORBID_TAGS: ['s', 'del', 'strike'],
-      ADD_TAGS: ['button', 'svg', 'path', 'rect'],
-      ADD_ATTR: ['type', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'data-code-copy', 'aria-label', 'rx', 'ry', 'd', 'x', 'y']
-    })
+    const tokens = marked.lexer(contentWithChips)
+    // 引用式链接定义会改变前面段落里 [label] 的解析结果，且可能出现在任意
+    // 位置（流式时后追加），逐 token 缓存无法察觉这种跨块影响，直接整篇渲染。
+    // 块级 HTML 只有在自身未闭合时才会吞掉后续兄弟节点（跨空行的 <details>），
+    // 已闭合的 HTML 块仍可安全地逐 token 渲染。
+    const needsWholeDocument = tokens.some(token =>
+      token.type === 'def' ||
+      (token.type === 'html' && !/<\/[a-z][^>]*>\s*$/i.test((token.raw ?? '').trim())),
+    )
+    if (needsWholeDocument) {
+      return renderWholeDocument(contentWithChips)
+    }
     const htmls: string[] = []
-    for (const node of Array.from(fragment.childNodes)) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.nodeValue || ''
-        if (!text.trim()) continue
-        htmls.push(escapeHtml(text))
-      } else if (node.nodeType === Node.ELEMENT_NODE) {
-        const el = node as Element
-        // 整表超宽交给这层滚动容器, 而不是靠压缩列宽(见 .md-table-scroll)
-        if (el.tagName === 'TABLE') {
-          const scroller = document.createElement('div')
-          scroller.className = 'md-table-scroll'
-          scroller.appendChild(el)
-          htmls.push(scroller.outerHTML)
-          continue
-        }
-        htmls.push(el.outerHTML)
-      }
+    for (let i = 0; i < tokens.length; i++) {
+      // 尾块每帧都在变，缓存它只会不断产生垃圾版本；稳定块才值得缓存。
+      const tokenHtml = renderTokenBlocks(tokens[i], i, i < tokens.length - 1)
+      for (const html of tokenHtml) htmls.push(html)
     }
     return htmls
   } catch {
@@ -465,14 +586,28 @@ function renderMarkdownBlocks(content: string): string[] {
 
 function performRender() {
   if (isUnmounted) return
-  lastRenderAt = Date.now()
+  const now = Date.now()
+  lastRenderAt = now
   lastRenderedContent = props.content
   const htmls = renderMarkdownBlocks(props.content)
   const prev = blocks.value
   // 脏块 = 新增或内容变化的顶层块(含中间移位); 其余块的 DOM 原样保留。
+  const dirty: number[] = []
   for (let i = 0; i < htmls.length; i++) {
-    if (prev[i] !== htmls[i]) pendingDirtyBlocks.push(i)
+    if (prev[i] !== htmls[i]) dirty.push(i)
   }
+  // 内容替换后块数可能收缩：越界的待增强索引直接丢弃
+  for (const index of pendingSettledBlocks) {
+    if (index >= htmls.length) {
+      pendingSettledBlocks.delete(index)
+      blockChangedAt.delete(index)
+    }
+  }
+  for (const index of dirty) {
+    pendingSettledBlocks.add(index)
+    blockChangedAt.set(index, now)
+  }
+  pendingDirtyBlocks.push(...dirty)
   blocks.value = htmls
   // v-for 的 DOM patch 在 nextTick flush 中完成, 而浏览器绘制发生在微任务
   // 检查点之后, 因此 file-link 与新内容同帧上屏, 不存在纯文本中间态。
@@ -493,6 +628,18 @@ function enhanceDirtyBlocks() {
     if (wrapper) applyFileLinks(wrapper as HTMLElement)
   }
   pendingDirtyBlocks = []
+}
+
+/** 把块索引解析成块级 wrapper 元素（用于把增强动作限制在脏块上）。 */
+function blockRoots(indices: Iterable<number>): HTMLElement[] {
+  const root = containerRef.value
+  if (!root) return []
+  const out: HTMLElement[] = []
+  for (const index of indices) {
+    const el = root.children[index] as HTMLElement | undefined
+    if (el) out.push(el)
+  }
+  return out
 }
 
 function scheduleRender() {
@@ -516,29 +663,67 @@ function scheduleRender() {
   armTrailingFinalize()
 }
 
-function armTrailingFinalize() {
+function armTrailingFinalize(delay = STREAM_RENDER_INTERVAL_MS) {
   pendingFinalize = true
   if (trailingTimer !== null) {
     clearTimeout(trailingTimer)
   }
-  trailingTimer = window.setTimeout(() => {
-    trailingTimer = null
-    if (!pendingFinalize || isUnmounted) return
-    pendingFinalize = false
-    // 节流窗口内到达的尾部内容在此补渲染(同样含 file-link, 无闪烁);
-    // 内容与上次渲染一致时跳过, 避免重复 parse.
-    if (props.content !== lastRenderedContent) {
-      performRender()
+  trailingTimer = window.setTimeout(runTrailingFinalize, delay)
+}
+
+function runTrailingFinalize() {
+  trailingTimer = null
+  if (!pendingFinalize || isUnmounted) return
+  pendingFinalize = false
+  // 节流窗口内到达的尾部内容在此补渲染(同样含 file-link, 无闪烁);
+  // 内容与上次渲染一致时跳过, 避免重复 parse.
+  if (props.content !== lastRenderedContent) {
+    performRender()
+  }
+  // 增强逻辑必须在 DOM patch 与 file-link 就位之后执行;
+  // 若上方触发了渲染, 此 nextTick 排在 applyFileLinks 之后.
+  nextTick().then(() => {
+    if (isUnmounted) return
+    // 新出现的链接不必等块静止：先校验最近变化过的块。已知有效的路径在
+    // 构建 span 时就带上了 checked，因此这里只有首次出现的路径会产生 IPC。
+    if (pendingSettledBlocks.size > 0) {
+      validateFileLinks(blockRoots(pendingSettledBlocks))
     }
-    // 增强逻辑必须在 DOM patch 与 file-link 就位之后执行;
-    // 若上方触发了渲染, 此 nextTick 排在 applyFileLinks 之后.
-    nextTick().then(() => {
-      if (isUnmounted) return
-      renderMermaidDiagrams()
+    if (pendingSettledBlocks.size === 0) return
+
+    // 按块判定静止：Mermaid 图表块只要自身停止增长就可以渲染，
+    // 不必等整条消息停止流式（长回复里图表后面往往还有大段文字）。
+    const now = Date.now()
+    const ready: number[] = []
+    let nextDelay = Number.POSITIVE_INFINITY
+    for (const index of pendingSettledBlocks) {
+      const quietFor = now - (blockChangedAt.get(index) ?? 0)
+      if (quietFor >= SETTLED_ENHANCE_DELAY_MS) {
+        ready.push(index)
+      } else {
+        nextDelay = Math.min(nextDelay, SETTLED_ENHANCE_DELAY_MS - quietFor)
+      }
+    }
+    if (ready.length === 0) {
+      if (Number.isFinite(nextDelay)) armTrailingFinalize(Math.max(16, nextDelay))
+      return
+    }
+    for (const index of ready) {
+      pendingSettledBlocks.delete(index)
+      blockChangedAt.delete(index)
+    }
+    const roots = blockRoots(ready)
+    renderMermaidDiagrams(roots)
+    // 已置灰链接的低频全量重查（有效链接已 checked，实际只重查置灰项），
+    // 让会话期间才被创建的文件恢复可点击。
+    if (now - lastFullLinkValidationAt >= INVALID_LINK_RECHECK_MS) {
+      lastFullLinkValidationAt = now
       validateFileLinks()
-      resolveLocalImages()
-    })
-  }, STREAM_RENDER_INTERVAL_MS)
+    }
+    resolveLocalImages(roots)
+    // 仍有块在流式中：按最早到期的那块安排下一拍
+    if (Number.isFinite(nextDelay)) armTrailingFinalize(Math.max(16, nextDelay))
+  })
 }
 
 function isExternalURL(url: string): boolean {
@@ -623,9 +808,15 @@ function handleLinkClick(event: MouseEvent) {
   }
 }
 
-async function renderMermaidDiagrams() {
+async function renderMermaidDiagrams(roots?: HTMLElement[]) {
   if (!containerRef.value) return
-  await renderAllMermaidDiagrams(containerRef.value)
+  if (!roots) {
+    await renderAllMermaidDiagrams(containerRef.value)
+    return
+  }
+  for (const root of roots) {
+    await renderAllMermaidDiagrams(root)
+  }
 }
 
 onMounted(() => {
@@ -635,9 +826,13 @@ onMounted(() => {
     if (isUnmounted) return
     renderMermaidDiagrams()
     // 首屏链接同样需要校验有效性, 不等第一次内容变更触发尾随帧
+    lastFullLinkValidationAt = Date.now()
     validateFileLinks()
     // 异步解析本地图片相对路径 → base64 data URL
     resolveLocalImages()
+    // 首屏增强已覆盖这些块，不必在第一次静止帧重做
+    pendingSettledBlocks.clear()
+    blockChangedAt.clear()
   })
 })
 
@@ -651,45 +846,50 @@ onBeforeUnmount(() => {
 
 // 异步校验 file-link 的文件是否存在，标记无效路径。
 // 已判无效的链接不跳过重查: AI 会话中文件常在被提及后才被创建, 文件
-// 出现后需撤销置灰恢复可点击。校验只在挂载/尾随帧触发(内容稳定后),
+// 出现后需撤销置灰恢复可点击。校验只在脏块/静止帧触发(内容稳定后),
 // IPC 频率受节流, 重查开销可忽略。
-async function validateFileLinks() {
+async function validateFileLinks(roots?: HTMLElement[]) {
   if (!containerRef.value || !api.readFile) return
-  // 含已置灰的链接: 校验为存在的链接一次后跳过, 无效链接每次重查
-  const links = containerRef.value.querySelectorAll('.file-link')
-  for (const link of links) {
-    const filePath = link.getAttribute('data-file-path')
-    if (!filePath) continue
-    if (link.classList.contains('file-link--checked') && !link.classList.contains('file-link--invalid')) continue
-    link.classList.add('file-link--checked')
-    try {
-      const content = await api.readFile(filePath)
-      let exists = content !== null
-      if (!exists) {
-        // 尝试拼接项目根路径
-        const root = appStore.projectRoot
-        if (root && !/^([A-Za-z]:[\\/]|\.?[\\/])/.test(filePath)) {
-          const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/'
-          const resolved = root.replace(/[\\/]+$/, '') + sep + filePath
-          exists = (await api.readFile(resolved)) !== null
-        }
-      }
-      if (exists) {
-        if (knownInvalidPaths.delete(filePath) && containerRef.value) {
-          // 此前判无效的文件现已存在(会话期间被创建): 撤销同路径所有链接的置灰
-          for (const other of containerRef.value.querySelectorAll('.file-link--invalid')) {
-            if (other.getAttribute('data-file-path') === filePath) {
-              other.classList.remove('file-link--invalid')
-            }
+  const scopes: ParentNode[] = roots && roots.length ? roots : [containerRef.value]
+  for (const scope of scopes) {
+    const links = scope.querySelectorAll('.file-link')
+    for (const link of links) {
+      const filePath = link.getAttribute('data-file-path')
+      if (!filePath) continue
+      if (link.classList.contains('file-link--checked') && !link.classList.contains('file-link--invalid')) continue
+      link.classList.add('file-link--checked')
+      try {
+        const content = await api.readFile(filePath)
+        let exists = content !== null
+        if (!exists) {
+          // 尝试拼接项目根路径
+          const root = appStore.projectRoot
+          if (root && !/^([A-Za-z]:[\\/]|\.?[\\/])/.test(filePath)) {
+            const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/'
+            const resolved = root.replace(/[\\/]+$/, '') + sep + filePath
+            exists = (await api.readFile(resolved)) !== null
           }
         }
-      } else {
+        if (exists) {
+          rememberKnownPath(knownValidPaths, filePath)
+          if (knownInvalidPaths.delete(filePath) && containerRef.value) {
+            // 此前判无效的文件现已存在(会话期间被创建): 撤销同路径所有链接的置灰
+            for (const other of containerRef.value.querySelectorAll('.file-link--invalid')) {
+              if (other.getAttribute('data-file-path') === filePath) {
+                other.classList.remove('file-link--invalid')
+              }
+            }
+          }
+        } else {
+          knownValidPaths.delete(filePath)
+          knownInvalidPaths.add(filePath)
+          link.classList.add('file-link--invalid')
+        }
+      } catch {
+        knownValidPaths.delete(filePath)
         knownInvalidPaths.add(filePath)
         link.classList.add('file-link--invalid')
       }
-    } catch {
-      knownInvalidPaths.add(filePath)
-      link.classList.add('file-link--invalid')
     }
   }
 }
@@ -704,15 +904,19 @@ async function validateFileLinks() {
  * 幂等性：用 data-img-resolved 属性标记已处理的 img，避免重复 IPC 调用。
  * 每次 v-html 重新渲染会清空标记，需重新处理（内容可能已变）。
  */
-async function resolveLocalImages() {
+async function resolveLocalImages(roots?: HTMLElement[]) {
   if (!containerRef.value) return
   // 无 readFileAsBase64 API（如 H5 模式未适配）时跳过，保留原 src
   if (!api.readFileAsBase64) return
 
-  const imgs = containerRef.value.querySelectorAll('img:not([data-img-resolved])')
+  const scopes: ParentNode[] = roots && roots.length ? roots : [containerRef.value]
+  const imgs: Element[] = []
+  for (const scope of scopes) {
+    imgs.push(...Array.from(scope.querySelectorAll('img:not([data-img-resolved])')))
+  }
   if (imgs.length === 0) return
 
-  await Promise.all(Array.from(imgs).map(async (img) => {
+  await Promise.all(imgs.map(async (img) => {
     const src = img.getAttribute('src')
     // 无论能否处理都标记，避免重复扫描
     img.setAttribute('data-img-resolved', '1')

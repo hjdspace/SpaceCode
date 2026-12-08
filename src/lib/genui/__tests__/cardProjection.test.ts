@@ -348,6 +348,26 @@ describe('幂等与重投影', () => {
   })
 })
 
+describe('不含卡片围栏的普通回复', () => {
+  it('原样返回正文（流式短路不得改变换行/CRLF）', () => {
+    const raw = '普通回复\r\n第二行\n\n```ts\nconst a = 1\n```\n\n- 列表项'
+
+    const out = projectGenuiCards(raw, M)
+
+    expect(out.text).toBe(raw)
+    expect(out.cards).toEqual([])
+    expect(out.fallbacks).toEqual([])
+  })
+
+  it('围栏语言大小写不同不算卡片围栏', () => {
+    const raw = '```schemajson\n{"componentName":"div"}\n```'
+    const out = projectGenuiCards(raw, M, { final: true })
+
+    expect(out.text).toBe(raw)
+    expect(out.cards).toEqual([])
+  })
+})
+
 describe('mergeGenuiCardRecords 按确定性 id 去重', () => {
   const card = (id: string, title = 'A') => ({ id, schema: { componentName: 'TinyForm', props: { title } }, protocolVersion: 1 })
 

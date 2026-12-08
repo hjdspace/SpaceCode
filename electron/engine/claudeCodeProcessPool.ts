@@ -8,6 +8,7 @@ import { eventChannelsBySuffix } from '@/shared/channelMap'
 import { engineBlockedError, type EngineBlockedPayload } from '@/shared/engineErrors'
 import { cancelImageGenWork } from '../imagegen/imageGenWork'
 import type { EffortLevel } from '@/shared/effort'
+import { StreamDeltaCoalescer } from './streamDeltaCoalescer'
 
 // 引擎事件按类型动态派发：后缀 → 完整 channel 名，与 renderer 端订阅共享同一真相源
 const CLAUDE_CODE_EVENT_BY_SUFFIX = eventChannelsBySuffix(claudeCodeNamespace.events, 'claude-code:')
@@ -78,6 +79,14 @@ export class ClaudeCodeProcessPool {
   /** 轮次收口后转为空闲的 sessionId → 空闲起始时刻；超过 IDLE_RECYCLE_MS 由 sweep 挂起。 */
   private idleSessions: Map<string, number> = new Map()
   private recycleTimer: ReturnType<typeof setInterval> | null = null
+  /**
+   * 逐 token 的 text/thinking/input_json delta 在派发前按 30ms 合并：
+   * 每条都要 webContents.send 给所有窗口（含隐藏窗口），多会话并行时
+   * 这是主进程与渲染进程之间最稳定的无谓开销。
+   */
+  private readonly deltaCoalescer = new StreamDeltaCoalescer(
+    (sessionId, eventType, data) => this.dispatchEvent(sessionId, eventType, data),
+  )
   private routeEventListeners: Array<(sessionId: string, eventType: string, data: unknown) => void> = []
   private poolHandlers: Map<
     string,
@@ -158,6 +167,7 @@ export class ClaudeCodeProcessPool {
       // Dead/exited entry — drop it so a fresh process can take over cleanly.
       info('ProcessPool', `[${sessionId.slice(0, 8)}] Evicting stale session entry | status=${existing.status}`)
       this.detachPoolHandlers(sessionId, existing)
+      this.deltaCoalescer.discard(sessionId)
       this.processes.delete(sessionId)
       this.modeRepairTried.delete(sessionId)
     }
@@ -684,6 +694,8 @@ export class ClaudeCodeProcessPool {
     info('ProcessPool', `[${sessionId.slice(0, 8)}] Killing session`)
     this.detachPoolHandlers(sessionId, proc)
     proc.kill()
+    // 终止后的会话不再接收增量：丢掉尚未发出的尾块，避免定时器补发幽灵文本
+    this.deltaCoalescer.discard(sessionId)
     this.processes.delete(sessionId)
     this.modeRepairTried.delete(sessionId)
     this.warmedSessions.delete(sessionId)
@@ -720,6 +732,7 @@ export class ClaudeCodeProcessPool {
 
   killAll(): void {
     info('ProcessPool', `Killing all sessions | count=${this.processes.size}`)
+    this.deltaCoalescer.dispose()
     for (const [sessionId, proc] of this.processes.entries()) {
       this.detachPoolHandlers(sessionId, proc)
       proc.kill()
@@ -851,6 +864,13 @@ export class ClaudeCodeProcessPool {
   }
 
   private routeEvent(sessionId: string, eventType: string, data: unknown) {
+    // 追加型增量先合并；任何其他事件都要先把已合并的增量发出去，保持顺序。
+    if (this.deltaCoalescer.accept(sessionId, eventType, data)) return
+    this.deltaCoalescer.flush(sessionId)
+    this.dispatchEvent(sessionId, eventType, data)
+  }
+
+  private dispatchEvent(sessionId: string, eventType: string, data: unknown) {
     const shortSid = sessionId.slice(0, 8)
     // 事件广播到所有窗口：独立助手窗口（agentWindow）也要看到同一会话的流式输出。
     const rendererWindows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed())

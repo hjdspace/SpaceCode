@@ -36,6 +36,22 @@ function appendPreview(current: string, next: string): string {
 }
 
 /**
+ * 消息预览缓存：流式期间 markers 会被反复重建，若每条消息都重新 trim + slice，
+ * 长会话每次节流窗口都要把全部历史文本扫一遍。消息对象在会话内保持同一引用，
+ * 只在正文变化时重新截取（用正文引用比较，未变的消息直接复用缓存）。
+ */
+const previewCache = new WeakMap<Message, { content: string; preview: string }>()
+
+function messagePreview(message: Message): string {
+  const content = message.content || ''
+  const cached = previewCache.get(message)
+  if (cached && cached.content === content) return cached.preview
+  const preview = content.trim().slice(0, CONVERSATION_MINIMAP_PREVIEW_MAX_CHARS)
+  previewCache.set(message, { content, preview })
+  return preview
+}
+
+/**
  * Build one user marker and one assistant marker per conversational turn.
  * Consecutive assistant messages are merged into a single marker.
  */
@@ -50,16 +66,14 @@ export function buildConversationMinimapMarkers(
       markers.push({
         id: message.id,
         role: 'user',
-        preview: (message.content || '')
-          .trim()
-          .slice(0, CONVERSATION_MINIMAP_PREVIEW_MAX_CHARS),
+        preview: messagePreview(message),
       })
       assistantMarkerIndex = null
       continue
     }
     if (message.role !== 'assistant') continue
 
-    const content = (message.content || '').trim()
+    const content = messagePreview(message)
     if (!content) continue
     if (assistantMarkerIndex === null) {
       markers.push({

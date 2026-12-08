@@ -227,6 +227,14 @@ export function projectGenuiCards(
   messageId: string,
   options: GenuiProjectionOptions = {},
 ): GenuiCardProjection {
+  // 绝大多数回复不含卡片围栏。流式期间本函数按节流窗口反复调用，
+  // 没有这个短路时每 50ms 都要 split(/\n/) + 逐行正则扫描整轮累计文本；
+  // 一次 includes 就把普通文本回复的成本降到接近零。
+  // （围栏必须独占一行且以反引号开头，所以 includes 不会漏判。）
+  if (!raw.includes('```' + GENUI_CARD_FENCE_INFO)) {
+    return { text: raw, cards: [], fallbacks: [] }
+  }
+
   const final = options.final ?? false
   const protocolVersion = options.protocolVersion ?? GENUI_SANDBOX_PROTOCOL_VERSION
   const maxSchemaBytes = options.maxSchemaBytes ?? GENUI_MAX_CARD_SCHEMA_BYTES

@@ -18,7 +18,13 @@ import { debug, warn } from '../infra/logger'
 const LIVE_TAIL_CHARS = 30_000
 /** 单次 tick 最多读 256KB；更大的输出交给后续 tick 追赶，保证最新内容尽快出现。 */
 const MAX_READ_BYTES_PER_TICK = 256 * 1024
-const DEFAULT_POLL_INTERVAL_MS = 150
+/**
+ * 轮询间隔。每次 tick 都要对每个在跑的工具做 stat + open/read，并把 30KB
+ * 全量快照经 IPC 推给渲染层；150ms 在长命令 + 多会话并行时是稳定的主进程
+ * 与渲染层负担。终端日志 400ms 刷新一次肉眼仍是"实时滚动"，但轮询成本降为
+ * 约 1/3。
+ */
+const DEFAULT_POLL_INTERVAL_MS = 400
 const DEFAULT_MAX_TRACK_MS = 30 * 60_000
 /** 文件创建时间与本机工具启动时间之间的容差（时钟/落盘延迟）。 */
 const FILE_CLAIM_SLACK_MS = 1_000
