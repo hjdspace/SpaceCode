@@ -1,6 +1,6 @@
 import { join } from 'path'
 import { existsSync, mkdirSync, appendFileSync, readdirSync, unlinkSync, statSync, readFileSync } from 'fs'
-import { readdir, stat } from 'fs/promises'
+import { appendFile, readdir, stat } from 'fs/promises'
 import { app } from 'electron'
 import * as os from 'os'
 import { initTraceSidecar, recordTraceEvent } from './traceSidecar'
@@ -24,6 +24,103 @@ const sessionLogFiles = new Map<string, string>()
 let _debugMode = false
 /** stdio 写坏过一次就永久停用 console 镜像，只留文件日志（见 safeConsoleWrite） */
 let consoleMirrorBroken = false
+
+// ============================================================
+// 异步落盘队列
+//
+// 逐条 appendFileSync 会在引擎事件密集时把主进程事件循环钉在磁盘 I/O 上
+// （Windows 上每次 open/close 都是实打实的系统调用）。这里按文件聚合成
+// 批次，200ms flush 一次；WARN/ERROR 仍同步写，保证崩溃现场不丢。
+// ============================================================
+const FLUSH_INTERVAL_MS = 200
+/** 队列积压上限：超过就立即 flush，避免日志洪峰把内存顶起来。 */
+const MAX_PENDING_LINES = 5_000
+
+const pendingLogs = new Map<string, string[]>()
+const pendingTraces = new Map<string, { safeSessionId: string; lines: string[]; events: AgentTraceEventForTrace[] }>()
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+let flushInFlight = false
+let traceDirReady = false
+
+function scheduleFlush(): void {
+  if (flushTimer) return
+  flushTimer = setTimeout(() => { void flushLogs() }, FLUSH_INTERVAL_MS)
+  ;(flushTimer as unknown as { unref?: () => void })?.unref?.()
+}
+
+function enqueueLog(filePath: string, line: string): void {
+  if (!filePath) return
+  const lines = pendingLogs.get(filePath)
+  if (lines) lines.push(line)
+  else pendingLogs.set(filePath, [line])
+  scheduleFlush()
+  if ((lines?.length ?? 1) >= MAX_PENDING_LINES) void flushLogs()
+}
+
+/** 把队列写进磁盘。可安全并发调用：重复调用会等在飞批次结束后继续排空。 */
+export async function flushLogs(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  if (flushInFlight) return
+  flushInFlight = true
+  try {
+    // 在飞期间新入队的行也要在本次排空：循环到队列真正为空。
+    while (pendingLogs.size > 0 || pendingTraces.size > 0) {
+      const logs = Array.from(pendingLogs)
+      pendingLogs.clear()
+      for (const [filePath, lines] of logs) {
+        try {
+          await appendFile(filePath, lines.join(''))
+        } catch {}
+      }
+
+      const traces = Array.from(pendingTraces)
+      pendingTraces.clear()
+      for (const [filePath, batch] of traces) {
+        try {
+          await appendFile(filePath, batch.lines.join(''), { mode: 0o600 })
+          // 侧车凭据必须是追加后的真实 stat，否则 trace:list 会永远判定缓存失效。
+          const st = await stat(filePath)
+          for (const event of batch.events) {
+            recordTraceEvent(batch.safeSessionId, event, {
+              size: st.size,
+              modifiedAt: st.mtime.getTime(),
+            })
+          }
+        } catch {}
+      }
+    }
+  } finally {
+    flushInFlight = false
+  }
+}
+
+/** 退出路径专用：before-quit 之后不再有事件循环可用，必须同步写完。 */
+export function flushLogsSync(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  for (const [filePath, lines] of pendingLogs) {
+    try { appendFileSync(filePath, lines.join('')) } catch {}
+  }
+  pendingLogs.clear()
+  for (const [filePath, batch] of pendingTraces) {
+    try {
+      appendFileSync(filePath, batch.lines.join(''), { mode: 0o600 })
+      const st = statSync(filePath)
+      for (const event of batch.events) {
+        recordTraceEvent(batch.safeSessionId, event, {
+          size: st.size,
+          modifiedAt: st.mtime.getTime(),
+        })
+      }
+    } catch {}
+  }
+  pendingTraces.clear()
+}
 
 export type AgentTraceEvent = {
   id?: string
@@ -68,6 +165,10 @@ function toLocalISOString(date: Date = new Date()): string {
  * 初始化日志系统，必须在 app.ready 之后调用
  */
 export function initLogger(): void {
+  // 重复初始化（单测里常见）时丢弃上一个实例的遗留队列，避免写进新目录。
+  pendingLogs.clear()
+  pendingTraces.clear()
+  traceDirReady = false
   const homeDir = app.getPath('home') || os.homedir()
   logDir = join(homeDir, '.claude', 'debug')
   traceDir = join(logDir, 'traces')
@@ -161,9 +262,16 @@ export function error(scope: string, message: string, data?: unknown): void {
   writeLog('ERROR', scope, message, data, true)
 }
 
-/** 普通模式跳过增量流；结果、错误等结构化消息仍写主日志与会话日志。 */
+/**
+ * 普通模式跳过增量流；结果、错误等结构化消息仍写主日志与会话日志。
+ *
+ * `system/thinking_tokens` 是引擎每 ~3 个 token 发一次的估算心跳（实测占全部
+ * SDK 日志的 95%），对 UI 没有任何消费者 —— 和 stream_event 一样只在 debug 下保留。
+ */
 export function sdkMessage(sessionId: string, msgType: string, msg: unknown): void {
   if (msgType === 'stream_event' && !_debugMode) return
+  if (msgType === 'system' && !_debugMode
+    && (msg as { subtype?: string } | null)?.subtype === 'thinking_tokens') return
   const shortSid = sessionId.slice(0, 8)
   const preview = truncate(safeStringify(msg), MAX_DATA_PREVIEW)
   const line = formatLine('INFO', 'SDK', `[${shortSid}] ${msgType} | ${preview}`)
@@ -173,7 +281,7 @@ export function sdkMessage(sessionId: string, msgType: string, msg: unknown): vo
   const sessionLogFile = sessionLogFiles.get(sessionId)
   if (sessionLogFile) {
     const sessionLine = formatLine('INFO', 'SDK', `${msgType} | ${preview}`)
-    try { appendFileSync(sessionLogFile, sessionLine) } catch {}
+    enqueueLog(sessionLogFile, sessionLine)
   }
 }
 
@@ -189,7 +297,7 @@ export function processRaw(sessionId: string, stream: 'stdout' | 'stderr', data:
   const sessionLogFile = sessionLogFiles.get(sessionId)
   if (sessionLogFile) {
     const sessionLine = formatLine(level, 'PROCESS', `${stream} | ${preview}`)
-    try { appendFileSync(sessionLogFile, sessionLine) } catch {}
+    enqueueLog(sessionLogFile, sessionLine)
   }
 }
 
@@ -206,24 +314,21 @@ export function traceEvent(event: AgentTraceEvent): void {
   }
   const line = safeStringify(fullEvent) + '\n'
   const filePath = join(traceDir, `session-${safeSessionId}.jsonl`)
-  try {
-    appendFileSync(filePath, line, { mode: 0o600 })
-  } catch {
-    try {
-      ensureTraceDir()
-      appendFileSync(filePath, line, { mode: 0o600 })
-    } catch {}
-    return
-  }
-  // 追加成功后增量更新 summary 侧车（stat 结果即校验凭据，见 traceSidecar.ts）。
-  // statSync 是微秒级系统调用，相对 appendFileSync 可忽略。
-  try {
-    const st = statSync(filePath)
-    recordTraceEvent(safeSessionId, fullEvent as AgentTraceEventForTrace, {
-      size: st.size,
-      modifiedAt: st.mtime.getTime(),
+  // 落盘与侧车更新都推迟到 flush：append 成功后拿到真实 stat 再逐条回放，
+  // 保证侧车的 (size, mtime) 凭据始终和文件一致（见 traceSidecar.ts）。
+  const batch = pendingTraces.get(filePath)
+  if (batch) {
+    batch.lines.push(line)
+    batch.events.push(fullEvent as AgentTraceEventForTrace)
+  } else {
+    pendingTraces.set(filePath, {
+      safeSessionId,
+      lines: [line],
+      events: [fullEvent as AgentTraceEventForTrace],
     })
-  } catch {}
+  }
+  scheduleFlush()
+  if (batch && batch.lines.length >= MAX_PENDING_LINES) void flushLogs()
 }
 
 export function listDebugFiles(): Array<{ name: string; path: string; size: number; modifiedAt: number; kind: 'app' | 'session' | 'trace' }> {
@@ -351,9 +456,13 @@ function writeLog(level: LogLevel, scope: string, message: string, data: unknown
   // 始终输出到 console
   safeConsoleWrite(level, line)
 
-  // 按需写文件
+  // 按需写文件。WARN/ERROR 同步落盘：崩溃现场不能还在队列里。
   if (writeFile) {
-    writeLine(line, true)
+    if ((level === 'WARN' || level === 'ERROR') && logFilePath) {
+      try { appendFileSync(logFilePath, line) } catch {}
+    } else {
+      writeLine(line, true)
+    }
   }
 }
 
@@ -400,9 +509,7 @@ function formatLine(level: LogLevel, scope: string, content: string): string {
 function writeLine(line: string, always: boolean): void {
   if (!always && !_debugMode) return
   if (!logFilePath) return
-  try {
-    appendFileSync(logFilePath, line)
-  } catch {}
+  enqueueLog(logFilePath, line)
 }
 
 function cleanOldLogs(): void {
@@ -424,10 +531,13 @@ function cleanOldLogs(): void {
 function ensureTraceDir(): void {
   if (!traceDir && logDir) {
     traceDir = join(logDir, 'traces')
+    traceDirReady = false
   }
-  if (traceDir && !existsSync(traceDir)) {
+  if (!traceDir || traceDirReady) return
+  if (!existsSync(traceDir)) {
     mkdirSync(traceDir, { recursive: true })
   }
+  traceDirReady = true
 }
 
 function safeStringify(obj: unknown): string {

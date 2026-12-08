@@ -14,8 +14,11 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// routeEvent 通过 BrowserWindow.getAllWindows() 广播，mock 必须提供这个入口。
+const electronProbe = vi.hoisted(() => ({ windows: [] as any[] }))
+
 vi.mock('electron', () => ({
-  BrowserWindow: class {},
+  BrowserWindow: { getAllWindows: () => electronProbe.windows },
   app: { isPackaged: false },
 }))
 
@@ -41,7 +44,9 @@ function baseConfig(extra: Record<string, unknown> = {}) {
 }
 
 function fakeWindow() {
-  return { isDestroyed: () => false, webContents: { send: vi.fn() } } as any
+  const win = { isDestroyed: () => false, webContents: { send: vi.fn() } } as any
+  electronProbe.windows.push(win)
+  return win
 }
 
 function lastProc(): FakeSessionProcess {
@@ -85,6 +90,7 @@ function caught(fn: () => unknown): any {
 }
 
 beforeEach(() => {
+  electronProbe.windows.length = 0
   FakeSessionProcess.instances = []
   FakeSessionProcess.failNextStart = null
   vi.useFakeTimers()
@@ -235,13 +241,14 @@ describe('evictIfNeeded 三级驱逐', () => {
     const win = fakeWindow()
     pool.setMainWindow(win)
     const procs = await fillToCap(pool) // 默认 status=active
-    procs[7].lastActivityAt = 1 // 最旧
+    const oldestIndex = procs.length - 1
+    procs[oldestIndex].lastActivityAt = 1 // 最旧
 
     await pool.startSession('sess-new', baseConfig())
 
-    expect(procs[7].suspend).toHaveBeenCalledTimes(1)
+    expect(procs[oldestIndex].suspend).toHaveBeenCalledTimes(1)
     expect(win.webContents.send).toHaveBeenCalledWith('claude-code:suspended', {
-      sessionId: 'sess-07',
+      sessionId: `sess-${String(oldestIndex).padStart(2, '0')}`,
       data: { reason: 'eviction' },
     })
   })

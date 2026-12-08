@@ -42,9 +42,10 @@ vi.mock('../../tools/rtkManager', () => ({
   rtkManager: { isBinaryInstalled: vi.fn(() => false), getBinaryDir: vi.fn(() => '/rtk/bin') },
 }))
 
-const eng = vi.hoisted(() => ({ killTree: vi.fn() }))
+const eng = vi.hoisted(() => ({ killTree: vi.fn(), killTreeAsync: vi.fn() }))
 vi.mock('../engineChildProcess', () => ({
   killTree: (...a: unknown[]) => eng.killTree(...(a as [])),
+  killTreeAsync: (...a: unknown[]) => eng.killTreeAsync(...(a as [])),
   resolveBunPath: vi.fn(() => 'bun'),
   resolveBunPathForPackagedDesktop: vi.fn(() => null),
   isProbableBunExecutable: vi.fn(() => false),
@@ -150,7 +151,7 @@ describe('suspend / kill', () => {
     proc.removeAllListeners()
   })
 
-  it('suspend marks the session suspended, kills the child and drops the handle', () => {
+  it('suspend marks the session suspended, kills the whole process tree and drops the handle', () => {
     const proc = newProc() as any
     const child = { pid: 777, kill: vi.fn(() => true) }
     proc.process = child
@@ -158,7 +159,9 @@ describe('suspend / kill', () => {
     proc.suspend()
 
     expect(proc.status).toBe('suspended')
-    expect(child.kill).toHaveBeenCalledTimes(1)
+    // 只 kill 根进程会在 Windows 上留下 MCP 孤儿树：必须走 killTreeAsync
+    expect(eng.killTreeAsync).toHaveBeenCalledWith(child, 'SessionProcess')
+    expect(child.kill).not.toHaveBeenCalled()
     expect(proc.process).toBeNull()
     proc.removeAllListeners()
   })

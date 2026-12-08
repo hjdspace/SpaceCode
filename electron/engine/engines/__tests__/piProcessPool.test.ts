@@ -173,7 +173,9 @@ const H = vi.hoisted(() => {
   }
 })
 
-vi.mock('electron', () => ({ BrowserWindow: class {} }))
+// routeEvent 通过 BrowserWindow.getAllWindows() 广播，mock 必须提供这个入口。
+const electronProbe = vi.hoisted(() => ({ windows: [] as any[] }))
+vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => electronProbe.windows } }))
 
 vi.mock('../PiSessionProcess', () => ({ PiSessionProcess: H.FakePiProcess }))
 
@@ -202,10 +204,12 @@ const FakePiProcess = PiSessionProcess as unknown as typeof H.FakePiProcess
 type FakePiProcessInstance = InstanceType<typeof H.FakePiProcess>
 
 function makeWindow() {
-  return {
+  const win = {
     isDestroyed: vi.fn(() => false),
     webContents: { send: vi.fn() },
   }
+  electronProbe.windows.push(win)
+  return win
 }
 
 function makePool({ withWindow = true } = {}) {
@@ -226,6 +230,7 @@ async function seedSessions(pool: PiProcessPool, count: number): Promise<FakePiP
 }
 
 beforeEach(() => {
+  electronProbe.windows.length = 0
   vi.resetAllMocks()
   H.state.mapped = null
   H.state.planModeExtensionPath = null

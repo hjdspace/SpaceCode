@@ -36,9 +36,10 @@ vi.mock('fs/promises', () => ({
   readFile: async () => '',
   readdir: async () => [],
   stat: async () => ({ size: 0, mtime: new Date() }),
+  appendFile: async (_path: string, data: string) => { fsProbe.appended.push(data) },
 }))
 
-import { initLogger, info } from '../logger'
+import { initLogger, info, flushLogs } from '../logger'
 import { redactArgsForLog } from '../redactArgs'
 
 beforeEach(() => {
@@ -97,16 +98,18 @@ describe('formatLine 兜底', () => {
     initLogger()
   })
 
-  it('任意日志行里 --api-key 的值都不回显', () => {
+  it('任意日志行里 --api-key 的值都不回显', async () => {
     info('SessionProcess', 'Starting process | args=--mode rpc --api-key probe-key-not-a-secret --model gpt | cwd=/x')
+    await flushLogs()
     const all = fsProbe.appended.join('')
     expect(all).not.toContain('probe-key-not-a-secret')
     expect(all).toContain('--api-key ****')
     expect(all).toContain('--model gpt')
   })
 
-  it('redactArgsForLog 已打码的形态不再被吞，保留首尾 4 位', () => {
+  it('redactArgsForLog 已打码的形态不再被吞，保留首尾 4 位', async () => {
     info('PiSessionProcess', `Starting Pi RPC process | args=${redactArgsForLog(['--api-key', 'probe-key-not-a-secret']).join(' ')}`)
+    await flushLogs()
     const all = fsProbe.appended.join('')
     expect(all).not.toContain('probe-key-not-a-secret')
     expect(all).toContain('--api-key prob****cret')

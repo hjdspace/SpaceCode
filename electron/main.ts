@@ -39,7 +39,7 @@ import { registerPromptOptimizerIPC } from './skills/promptOptimizerIPC'
 import { registerDesignIPCHandlers } from './design/designService'
 import { bringToFront, parseNotificationLaunchArgv, registerNotificationIPCHandlers, registerNotificationProtocol } from './infra/notificationService'
 import {
-  initLogger, info, warn, error, debug, isDebugMode,
+  initLogger, info, warn, error, debug, isDebugMode, flushLogsSync,
 } from './infra/logger'
 import { flushTraceSidecars } from './infra/traceSidecar'
 import { proxyManager, buildProxyConfigFromSettings } from './infra/proxyManager'
@@ -737,6 +737,8 @@ app.on('before-quit', async () => {
     const { getPool } = await import('./engine/claudeCodeIPC')
     getPool()?.killAll()
   })
+  // 日志队列是异步落盘的：退出链走到这里时事件循环随时可能停，必须同步写空。
+  await runQuitStep('flushLogs', async () => flushLogsSync())
   await runQuitStep('mobileServer.stop', async () => {
     const ms = getMobileServer()
     if (ms) { await ms.stop(); setMobileServer(null) }

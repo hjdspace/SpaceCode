@@ -12,6 +12,10 @@ import type { EffortLevel } from '@/shared/effort'
 // 引擎事件按类型动态派发：后缀 → 完整 channel 名，与 renderer 端订阅共享同一真相源
 const CLAUDE_CODE_EVENT_BY_SUFFIX = eventChannelsBySuffix(claudeCodeNamespace.events, 'claude-code:')
 
+/**
+ * 进程池上限是安全阀，不是内存策略：ADR-0010 的编排扇出需要 20 个并发会话。
+ * 常驻内存由下面的空闲回收负责（IDLE_RECYCLE_MS），不要为了省内存调低这个值。
+ */
 export const MAX_PROCESSES = 20
 
 /**
@@ -21,6 +25,18 @@ export const MAX_PROCESSES = 20
  */
 export const WARM_IDLE_RECYCLE_MS = 120_000
 const RECYCLE_SWEEP_INTERVAL_MS = 15_000
+
+/**
+ * 用过一轮的会话在轮次收口后也参与空闲回收。
+ *
+ * 引擎进程是每个会话一份的完整运行时（实测 150–350MB），加上它可能拉起的
+ * MCP / 浏览器子进程；旧策略只回收"预热后从没发过消息"的会话，用户用过一次
+ * 的会话会一直活到应用退出 —— 开三五个会话就是 GB 级常驻。
+ *
+ * 保留最近 N 个热会话：切回去继续用不吃冷启动，其余挂起后由下次发送自动 resume。
+ */
+export const IDLE_RECYCLE_MS = 10 * 60_000
+export const IDLE_KEEP_WARM = 2
 
 /**
  * 判断两次 startSession 的配置是否等价（single-flight 共享在飞 spawn 的依据）。
@@ -59,6 +75,8 @@ export class ClaudeCodeProcessPool {
   private startingSessions: Map<string, { promise: Promise<void>; config: SessionConfig }> = new Map()
   /** 预热拉起且从未转发过用户消息的 sessionId → 预热时刻；超时由 sweep 挂起回收。 */
   private warmedSessions: Map<string, number> = new Map()
+  /** 轮次收口后转为空闲的 sessionId → 空闲起始时刻；超过 IDLE_RECYCLE_MS 由 sweep 挂起。 */
+  private idleSessions: Map<string, number> = new Map()
   private recycleTimer: ReturnType<typeof setInterval> | null = null
   private routeEventListeners: Array<(sessionId: string, eventType: string, data: unknown) => void> = []
   private poolHandlers: Map<
@@ -189,6 +207,8 @@ export class ClaudeCodeProcessPool {
     if (!proc) return
     info('ProcessPool', `[${sessionId.slice(0, 8)}] Suspending session | canSafelySuspend=${proc.canSafelySuspend()} | pendingTools=${proc.getPendingToolCount()}`)
     proc.suspend()
+    this.idleSessions.delete(sessionId)
+    this.warmedSessions.delete(sessionId)
   }
 
   /**
@@ -337,15 +357,60 @@ export class ClaudeCodeProcessPool {
     proc.sendMessage(content, images)
     // 会话已被真正使用：预热回收标记就此作废，进程生命周期回归常规管理
     this.warmedSessions.delete(sessionId)
+    // 正在跑就不算空闲
+    this.idleSessions.delete(sessionId)
   }
 
   /** 记录一个"预热拉起、尚无用户消息"的会话，并确保回收 sweep 在跑。 */
   private markWarmed(sessionId: string): void {
     this.warmedSessions.set(sessionId, Date.now())
-    if (!this.recycleTimer) {
-      this.recycleTimer = setInterval(() => this.sweepWarmedSessions(), RECYCLE_SWEEP_INTERVAL_MS)
-      // 不阻塞应用退出（Electron 主进程的 Node timer 支持 unref）
-      ;(this.recycleTimer as unknown as { unref?: () => void })?.unref?.()
+    this.ensureSweepTimer()
+  }
+
+  /** 轮次收口后登记空闲起点；sweep 负责到点挂起。 */
+  private markIdle(sessionId: string): void {
+    this.idleSessions.set(sessionId, Date.now())
+    // 不超过保留名额时没有可回收对象，不必空转一个 15s 定时器。
+    if (this.idleSessions.size > IDLE_KEEP_WARM) this.ensureSweepTimer()
+  }
+
+  private ensureSweepTimer(): void {
+    if (this.recycleTimer) return
+    this.recycleTimer = setInterval(() => this.sweepIdle(), RECYCLE_SWEEP_INTERVAL_MS)
+    // 不阻塞应用退出（Electron 主进程的 Node timer 支持 unref）
+    ;(this.recycleTimer as unknown as { unref?: () => void })?.unref?.()
+  }
+
+  private sweepIdle(): void {
+    this.sweepWarmedSessions()
+    this.sweepUsedIdleSessions()
+    if (this.warmedSessions.size === 0 && this.idleSessions.size === 0 && this.recycleTimer) {
+      clearInterval(this.recycleTimer)
+      this.recycleTimer = null
+    }
+  }
+
+  /**
+   * 用过的会话空闲回收：保留最近 IDLE_KEEP_WARM 个热会话，其余到点挂起。
+   * 只看 status === 'idle'（no-op result 会把会话留在 active，不能被误挂）。
+   */
+  private sweepUsedIdleSessions(): void {
+    const now = Date.now()
+    const idle = Array.from(this.idleSessions.entries())
+      .sort((a, b) => b[1] - a[1]) // 最近的在前
+    if (idle.length <= IDLE_KEEP_WARM) return
+
+    for (const [sessionId, idleSince] of idle.slice(IDLE_KEEP_WARM)) {
+      if (now - idleSince < IDLE_RECYCLE_MS) continue
+      const proc = this.processes.get(sessionId)
+      if (!proc || !proc.isRunning()) {
+        this.idleSessions.delete(sessionId)
+        continue
+      }
+      if (proc.status !== 'idle' || !proc.canSafelySuspend()) continue
+      info('ProcessPool', `[${sessionId.slice(0, 8)}] Recycling idle session | idleMs=${now - idleSince}`)
+      this.suspendSession(sessionId)
+      this.routeEvent(sessionId, 'suspended', { reason: 'idle-recycle' })
     }
   }
 
@@ -367,12 +432,8 @@ export class ClaudeCodeProcessPool {
       if (!proc.canSafelySuspend()) continue
       info('ProcessPool', `[${sessionId.slice(0, 8)}] Recycling warmed session after idle timeout | idleMs=${now - warmedAt}`)
       this.warmedSessions.delete(sessionId)
-      proc.suspend()
+      this.suspendSession(sessionId)
       this.routeEvent(sessionId, 'suspended', { reason: 'idle-recycle' })
-    }
-    if (this.warmedSessions.size === 0 && this.recycleTimer) {
-      clearInterval(this.recycleTimer)
-      this.recycleTimer = null
     }
   }
 
@@ -626,6 +687,7 @@ export class ClaudeCodeProcessPool {
     this.processes.delete(sessionId)
     this.modeRepairTried.delete(sessionId)
     this.warmedSessions.delete(sessionId)
+    this.idleSessions.delete(sessionId)
   }
 
   getSessionStatus(sessionId: string): SessionStatusInfo | null {
@@ -666,6 +728,7 @@ export class ClaudeCodeProcessPool {
     this.poolHandlers.clear()
     this.modeRepairTried.clear()
     this.warmedSessions.clear()
+    this.idleSessions.clear()
     if (this.recycleTimer) {
       clearInterval(this.recycleTimer)
       this.recycleTimer = null
@@ -686,7 +749,7 @@ export class ClaudeCodeProcessPool {
     if (safeIdleCandidates.length > 0) {
       const victim = safeIdleCandidates[0]
       info('ProcessPool', `[${victim.sessionId.slice(0, 8)}] Evicting idle session | lastActivity=${new Date(victim.lastActivityAt).toISOString()}`)
-      victim.suspend()
+      this.suspendSession(victim.sessionId)
       this.routeEvent(victim.sessionId, 'suspended', { reason: 'eviction' })
       return
     }
@@ -699,7 +762,7 @@ export class ClaudeCodeProcessPool {
     if (safeActiveCandidates.length > 0) {
       const victim = safeActiveCandidates[0]
       info('ProcessPool', `[${victim.sessionId.slice(0, 8)}] Evicting active session | lastActivity=${new Date(victim.lastActivityAt).toISOString()}`)
-      victim.suspend()
+      this.suspendSession(victim.sessionId)
       this.routeEvent(victim.sessionId, 'suspended', { reason: 'eviction' })
       return
     }
@@ -730,6 +793,9 @@ export class ClaudeCodeProcessPool {
             error('ProcessPool', `[${sessionId.slice(0, 8)}] Permission mode reconcile after init failed`, { error: String(err) }),
           )
         } else if (msg.type === 'result') {
+          // 本轮结束 = 空闲起点。no-op result 会把 status 留在 active，markIdle 后
+          // sweep 仍会因 status !== 'idle' 跳过它，不会误挂还在排队的 prompt。
+          if (proc.status === 'idle') this.markIdle(sessionId)
           // 本轮结束 = 安全点：把轮次进行中欠下的两件事补上（spawn 参数、权限模式重启）。
           if (this.isSpawnArgsStale(proc) && proc.canSafelySuspend()) {
             info('ProcessPool', `[${sessionId.slice(0, 8)}] Turn ended with stale spawn-only args | suspending so the next send respawns with them`)
@@ -744,8 +810,9 @@ export class ClaudeCodeProcessPool {
       },
       log: (data: string) => this.routeEvent(sessionId, 'log', data),
       exit: (data: { code: number | null; signal?: string | null; stderr?: string }) => {
-        // 进程没了，预热回收标记不再有意义
+        // 进程没了，预热 / 空闲回收标记都不再有意义
         this.warmedSessions.delete(sessionId)
+        this.idleSessions.delete(sessionId)
         // 会话没了就没人替在途生图收尾：那些计费请求必须就地中止 (#114)。
         cancelImageGenWork(sessionId, 'shutdown')
         this.routeEvent(sessionId, 'exit', data)

@@ -10,8 +10,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// routeEvent 通过 BrowserWindow.getAllWindows() 广播；本文件不关心窗口断言。
 vi.mock('electron', () => ({
-  BrowserWindow: class {},
+  BrowserWindow: { getAllWindows: () => [] },
   app: { isPackaged: false },
 }))
 

@@ -34,6 +34,7 @@ vi.mock('fs/promises', () => ({
   readFile: async () => '',
   readdir: async () => [],
   stat: async () => ({ size: 0, mtime: new Date() }),
+  appendFile: async (_path: string, data: string) => { fsProbe.appended.push(data) },
 }))
 
 /** 每个用例要一份干净的模块状态（consoleMirrorBroken 是模块级开关）。 */
@@ -62,6 +63,7 @@ describe('writeLog 的 console 镜像', () => {
     const spy = brokenConsole('log')
 
     expect(() => logger.info('App', 'App quitting')).not.toThrow()
+    await logger.flushLogs()
     expect(fsProbe.appended.join('')).toContain('App quitting')
     spy.mockRestore()
   })
@@ -72,10 +74,12 @@ describe('writeLog 的 console 镜像', () => {
 
     logger.info('App', 'first')
     logger.info('App', 'second')
+    await logger.flushLogs()
 
     expect(spy).toHaveBeenCalledTimes(1)
-    expect(fsProbe.appended).toHaveLength(2)
-    expect(fsProbe.appended.join('')).toContain('second')
+    const written = fsProbe.appended.join('')
+    expect(written).toContain('first')
+    expect(written).toContain('second')
     spy.mockRestore()
   })
 
@@ -114,6 +118,7 @@ describe('writeLog 的 console 镜像', () => {
     const logSpy = brokenConsole('log')
     handlers[0](Object.assign(new Error('write EIO'), { code: 'EIO' }))
     logger.info('App', 'after stdio failure')
+    await logger.flushLogs()
 
     expect(logSpy).not.toHaveBeenCalled()
     expect(fsProbe.appended.join('')).toContain('after stdio failure')
@@ -129,12 +134,24 @@ describe('流式日志落盘', () => {
 
     logger.processRaw('session-stream', 'stdout', '{"type":"stream_event"}\n')
     logger.sdkMessage('session-stream', 'stream_event', { type: 'stream_event' })
+    await logger.flushLogs()
 
-    expect(fsProbe.appended).toHaveLength(0)
+    expect(fsProbe.appended.join('')).not.toContain('stream_event')
 
     logger.sdkMessage('session-stream', 'result', { type: 'result', result: 'ok' })
-    expect(fsProbe.appended).toHaveLength(2)
+    await logger.flushLogs()
     expect(fsProbe.appended.join('')).toContain('result')
+  })
+
+  it('thinking_tokens 心跳在普通模式下既不写主日志也不写会话日志', async () => {
+    const logger = await freshLogger()
+    logger.setSessionLogPath('session-thinking')
+    fsProbe.appended.length = 0
+
+    logger.sdkMessage('session-thinking', 'system', { type: 'system', subtype: 'thinking_tokens' })
+    await logger.flushLogs()
+
+    expect(fsProbe.appended.join('')).not.toContain('thinking_tokens')
   })
 
   it('debug 模式保留原始 stdout 与 stream_event 详细流', async () => {
@@ -145,9 +162,10 @@ describe('流式日志落盘', () => {
 
     logger.processRaw('session-debug', 'stdout', '{"type":"stream_event"}\n')
     logger.sdkMessage('session-debug', 'stream_event', { type: 'stream_event' })
+    await logger.flushLogs()
 
-    expect(fsProbe.appended).toHaveLength(4)
-    expect(fsProbe.appended.join('')).toContain('PROCESS')
-    expect(fsProbe.appended.join('')).toContain('stream_event')
+    const written = fsProbe.appended.join('')
+    expect(written).toContain('PROCESS')
+    expect(written).toContain('stream_event')
   })
 })

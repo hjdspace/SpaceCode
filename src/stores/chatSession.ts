@@ -425,15 +425,43 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   // 压缩并 localStorage.setItem（同步阻塞主线程）。
   // 600ms 节流在长会话中仍会导致明显卡顿，提升到 2000ms 可将写入频率降低 3 倍。
   const SAVE_INTERVAL_MS = 2000
+  /**
+   * 流式正文更新（updateMessage）的落盘延迟。
+   *
+   * text_delta 每 50ms 合并一次，每次都触发全量会话序列化（深拷贝 + JSON.stringify
+   * + localStorage.setItem）。会话总量到几十 MB 时，这条路径是渲染线程上最稳定的
+   * 卡顿来源。正文不是必须实时持久化的数据：轮次收口、切会话、退出都会 flush，
+   * 中途崩溃最多丢最后 30s 的流式文本。
+   */
+  const DEFERRED_SAVE_MS = 30_000
+  let _deferredSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearDeferredSave() {
+    if (_deferredSaveTimer) {
+      clearTimeout(_deferredSaveTimer)
+      _deferredSaveTimer = null
+    }
+  }
+
+  function scheduleDeferredSave() {
+    if (_deferredSaveTimer) return
+    _deferredSaveTimer = setTimeout(() => {
+      _deferredSaveTimer = null
+      _lastSaveAt = Date.now()
+      saveSessionsToStorage(sessions.value)
+    }, DEFERRED_SAVE_MS)
+  }
 
   function flushSaveNow() {
     _saveScheduled = false
     _saveTrailing = false
+    clearDeferredSave()
     _lastSaveAt = Date.now()
     saveSessionsToStorage(sessions.value)
   }
 
   function saveToStorage() {
+    clearDeferredSave()
     const now = Date.now()
     const elapsed = now - _lastSaveAt
     if (elapsed >= SAVE_INTERVAL_MS && !_saveScheduled) {
@@ -1174,7 +1202,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         // 使用 spread + slice 创建新数组会导致 O(n) 复制 + 触发下游所有 computed 重建。
         // Vue 3 的 reactive 代理会正确追踪属性修改，下游组件通过属性访问建立响应式依赖。
         Object.assign(msg, updates)
-        saveToStorage()
+        // 正文流式更新走 30s 延迟落盘；轮次收口 / 退出时由 flushSaveNow 兜底。
+        scheduleDeferredSave()
       }
     }
   }

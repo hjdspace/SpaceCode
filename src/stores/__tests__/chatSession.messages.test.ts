@@ -178,6 +178,22 @@ describe('chatSession updateMessage', () => {
 
     expect(() => store.updateMessage('m1', { content: 'x' })).not.toThrow()
   })
+
+  it('流式正文更新延迟落盘，flushSaveNow 才真正写入', async () => {
+    seedSession('a', [{ id: 'm1', role: 'assistant', content: 'old', timestamp: 1 }])
+    const store = await loadStore()
+
+    store.updateMessage('m1', { content: 'streamed' }, 'a')
+
+    // 内存里已更新，但 localStorage 还是旧内容（30s 延迟窗口内不写）
+    expect(store.getSession('a')!.messages[0].content).toBe('streamed')
+    const beforeFlush = JSON.parse(localStorage.getItem('chat_sessions_v2') || '[]')
+    expect(beforeFlush[0]?.messages?.[0]?.content).toBe('old')
+
+    store.flushSaveNow()
+    const afterFlush = JSON.parse(localStorage.getItem('chat_sessions_v2') || '[]')
+    expect(afterFlush[0]?.messages?.[0]?.content).toBe('streamed')
+  })
 })
 
 describe('chatSession updateToolCall', () => {

@@ -11,8 +11,11 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// routeEvent 通过 BrowserWindow.getAllWindows() 广播，mock 必须提供这个入口。
+const electronProbe = vi.hoisted(() => ({ windows: [] as any[] }))
+
 vi.mock('electron', () => ({
-  BrowserWindow: class {},
+  BrowserWindow: { getAllWindows: () => electronProbe.windows },
   app: { isPackaged: false },
 }))
 
@@ -50,6 +53,7 @@ async function settle() {
 }
 
 beforeEach(() => {
+  electronProbe.windows.length = 0
   FakeSessionProcess.instances = []
   vi.useFakeTimers()
 })
@@ -237,7 +241,9 @@ describe('危险偏差下阻断发送', () => {
     const pool = new ClaudeCodeProcessPool()
     const routed: Array<{ channel: string; payload: any }> = []
     const send = vi.fn((channel: string, payload: any) => routed.push({ channel, payload }))
-    pool.setMainWindow({ isDestroyed: () => false, webContents: { send } } as any)
+    const win = { isDestroyed: () => false, webContents: { send } } as any
+    electronProbe.windows.push(win)
+    pool.setMainWindow(win)
     await stuckInBypass(pool)
 
     const rejected = expect(pool.sendMessage(SID, 'hi')).rejects.toThrow()

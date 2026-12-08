@@ -83,6 +83,7 @@ vi.mock('../../tools/rtkManager', () => ({
 }))
 vi.mock('../engineChildProcess', () => ({
   killTree: vi.fn(),
+  killTreeAsync: vi.fn(),
   resolveBunPath: vi.fn(() => 'bun'),
   resolveBunPathForPackagedDesktop: vi.fn(() => null),
   isProbableBunExecutable: vi.fn(() => false),

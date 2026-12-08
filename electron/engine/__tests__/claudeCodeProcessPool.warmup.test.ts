@@ -9,8 +9,11 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// routeEvent 通过 BrowserWindow.getAllWindows() 广播到所有窗口，mock 必须提供这个入口。
+const electronProbe = vi.hoisted(() => ({ windows: [] as any[] }))
+
 vi.mock('electron', () => ({
-  BrowserWindow: class {},
+  BrowserWindow: { getAllWindows: () => electronProbe.windows },
   app: { isPackaged: false },
 }))
 
@@ -34,10 +37,13 @@ function baseConfig(extra: Record<string, unknown> = {}) {
 }
 
 function fakeWindow() {
-  return { isDestroyed: () => false, webContents: { send: vi.fn() } } as any
+  const win = { isDestroyed: () => false, webContents: { send: vi.fn() } } as any
+  electronProbe.windows.push(win)
+  return win
 }
 
 beforeEach(() => {
+  electronProbe.windows.length = 0
   FakeSessionProcess.instances = []
   FakeSessionProcess.failNextStart = null
   vi.useFakeTimers()

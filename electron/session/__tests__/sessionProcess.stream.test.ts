@@ -66,13 +66,14 @@ vi.mock('../../tools/rtkManager', () => ({
 
 vi.mock('../engineChildProcess', () => ({
   killTree: vi.fn(),
+  killTreeAsync: vi.fn(),
   resolveBunPath: vi.fn(() => 'bun'),
   resolveBunPathForPackagedDesktop: vi.fn(() => null),
   isProbableBunExecutable: vi.fn(() => false),
   resolveCliRoot: vi.fn(() => engineRoot),
 }))
 
-import { warn as loggerWarn } from '../../infra/logger'
+import { sdkMessage, warn as loggerWarn } from '../../infra/logger'
 
 function baseConfig(overrides: Partial<SessionConfig> = {}): SessionConfig {
   return { cwd: '/tmp/ws', provider: 'anthropic', permissionMode: 'default', ...overrides }
@@ -182,6 +183,21 @@ describe('SessionProcess stdout framing — chunks are not messages', () => {
     )
     // ...and the valid line after it still reaches the handler
     expect(seen).toEqual(['result'])
+  })
+})
+
+describe('thinking_tokens 心跳', () => {
+  it('不写 SDK 日志、不向渲染层派发（每 ~3 token 一条，UI 无消费者）', () => {
+    proc = wired()
+    const seen: any[] = []
+    proc.on('message', (m: any) => seen.push(m))
+
+    feed(proc, '{"type":"system","subtype":"thinking_tokens","estimated_tokens":42}\n')
+
+    expect(seen).toHaveLength(0)
+    expect(sdkMessage).not.toHaveBeenCalled()
+    // 心跳不是活动信号，不能把会话从 starting 推到 active
+    expect(proc.status).toBe('starting')
   })
 })
 

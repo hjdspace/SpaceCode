@@ -11,6 +11,7 @@ import { info, warn, error, debug, processRaw, setSessionLogPath, sdkMessage, tr
 import { redactArgsForLog } from '../infra/redactArgs'
 import {
   killTree as engineKillTree,
+  killTreeAsync as engineKillTreeAsync,
   resolveBunPath as engineResolveBunPath,
   resolveBunPathForPackagedDesktop as engineResolveBunPathForPackagedDesktop,
   resolveCliRoot as engineResolveCliRoot,
@@ -1131,9 +1132,9 @@ export class SessionProcess extends EventEmitter {
     this.controlProtocol.rejectAllPending('process suspended')
     this.controlReady = false
     this.settleInitWaiters(false)
-    try {
-      this.process.kill()
-    } catch {}
+    // 挂起要连 MCP / 浏览器子进程一起收掉：只 TerminateProcess 根进程会在
+    // Windows 上留下一整棵孤儿树（见 engineChildProcess.killTreeAsync）。
+    engineKillTreeAsync(this.process, 'SessionProcess')
     this.process = null
   }
 
@@ -1336,6 +1337,10 @@ export class SessionProcess extends EventEmitter {
    */
   private handleSDKMessage(msg: SDKMessage) {
     this.lastActivityAt = Date.now()
+    // 引擎的 thinking 估算心跳每 ~3 个 token 一条，渲染层没有任何消费者
+    // （turn store 的 onSystem 对它直接落空）。在源头丢掉：不落盘、不过 IPC。
+    // 实测它占普通模式 SDK 日志的 95%，是主进程同步 I/O 的最大来源。
+    if (msg.type === 'system' && (msg as { subtype?: string }).subtype === 'thinking_tokens') return
     sdkMessage(this.sessionId, msg.type, msg)
     this.trackLiveToolOutput(msg)
 

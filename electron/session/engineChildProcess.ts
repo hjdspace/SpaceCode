@@ -15,7 +15,7 @@
  * adapters share identical, correct semantics.
  */
 
-import { ChildProcess } from 'child_process'
+import { ChildProcess, spawn } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 import { app } from 'electron'
@@ -119,6 +119,40 @@ export function suspendProcess(proc: ChildProcess): void {
   } catch {
     // already dead
   }
+}
+
+/**
+ * 非阻塞地杀掉整棵进程树，用于"挂起"。
+ *
+ * Windows 上 `proc.kill()` 只会 TerminateProcess 根进程：引擎拉起的 MCP /
+ * 浏览器子进程会变成孤儿，每次挂起-恢复循环就漏一整棵。这里异步调用
+ * taskkill /T，不阻塞主进程事件循环（同步版 killTree 最多能卡 5s）。
+ */
+export function killTreeAsync(proc: ChildProcess, logTag: string): void {
+  const pid = proc.pid
+  if (!pid) return
+
+  info(logTag, `Killing process tree (async) | pid=${pid}`)
+
+  if (process.platform === 'win32') {
+    try {
+      const child = spawn('taskkill', ['/F', '/T', '/PID', String(pid)], {
+        stdio: 'ignore',
+        windowsHide: true,
+      })
+      child.on('error', () => {
+        warn(logTag, `taskkill spawn failed, falling back to SIGKILL | pid=${pid}`)
+        try { proc.kill('SIGKILL') } catch {}
+      })
+      child.unref()
+      return
+    } catch {
+      // fall through to SIGKILL
+    }
+  }
+  try {
+    proc.kill('SIGKILL')
+  } catch {}
 }
 
 // ─── Bun binary resolution (cached) ─────────────────────────────────────
