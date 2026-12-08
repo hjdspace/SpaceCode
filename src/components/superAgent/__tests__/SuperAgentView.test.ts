@@ -263,8 +263,9 @@ function setProjectRoot(path: string): void {
   probe.appState!.projectRoot = path
 }
 
-function mountView() {
+function mountView(props: Record<string, unknown> = {}) {
   return mount(SuperAgentView, {
+    props,
     global: {
       // 真实 MessageList 与 WorkerTaskCard：不能由测试桩发明宿主不存在的 slot。
       stubs: {
@@ -852,6 +853,24 @@ describe('SuperAgentView authorization policy（T25 #96）', () => {
     await flushPromises()
 
     expect(probe.loadAuthorizationPolicy).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('齿轮挂在 tab 行时不再渲染视图内入口，改由事件驱动面板', async () => {
+    probe.authorizationPolicy = {
+      repoRoot: 'D:/repo',
+      policy: { version: 3, acceptMode: 'off', rules: [], admissions: [] },
+    }
+    const wrapper = mountView({ settingsEntryInTabBar: true })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="super-agent-authorization-entry"]').exists()).toBe(false)
+
+    window.dispatchEvent(new CustomEvent('bot:toggle-router-settings'))
+    await flushPromises()
+
+    expect(probe.loadAuthorizationPolicy).toHaveBeenCalledWith('D:/repo')
+    expect(wrapper.find('[data-testid="super-agent-authorization-policy"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

@@ -31,7 +31,7 @@
                   class="bot-tab"
                   :class="{ active: appStore.activeCenterTab === tab.id }"
                 >
-                  <button class="bot-tab-select" type="button" @click="appStore.activeCenterTab = tab.id">
+                  <button class="bot-tab-select" type="button" @click="handleTabSelect(tab.id)">
                     <TeammateAvatar
                       v-if="tab.avatar"
                       v-bind="tab.avatar"
@@ -107,6 +107,18 @@
                   </Transition>
                 </div>
               </template>
+              <!-- Router 的授权策略入口：挂在 tab 行右端，不再单独占一行 -->
+              <button
+                v-if="showRouterSettingsEntry"
+                class="bot-tab-settings"
+                type="button"
+                :title="t('superAgent.authorization.entry')"
+                :aria-label="t('superAgent.authorization.entry')"
+                data-testid="bot-tab-settings"
+                @click="toggleRouterSettings"
+              >
+                <Settings :size="15" />
+              </button>
             </nav>
             <ChatPanel />
           </div>
@@ -150,7 +162,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, MessageCirclePlus, MessagesSquare, Plus, X } from 'lucide-vue-next'
+import { ChevronDown, MessageCirclePlus, MessagesSquare, Plus, Settings, X } from 'lucide-vue-next'
 import { isBotBaseTabId, useAppStore } from '@/stores/app'
 import { useResizablePanel } from '@/composables/useResizablePanel'
 import { useTeamStore } from '@/stores/team'
@@ -259,6 +271,32 @@ const topicMenuWrap = ref<HTMLElement | null>(null)
 function selectTopic(tabId: string) {
   appStore.activeCenterTab = tabId
   topicMenuOpen.value = false
+}
+
+/** Router 的授权策略入口只在 Router 主页 tab 上出现。 */
+const showRouterSettingsEntry = computed(() => appStore.activeCenterTab === 'teammate-router')
+
+function toggleRouterSettings() {
+  window.dispatchEvent(new CustomEvent('bot:toggle-router-settings'))
+}
+
+/**
+ * tab 点击：首次点击只切换；再次点击当前助手/频道 tab 才打开其设置面板。
+ * Router 的设置入口是 tab 行右端的齿轮（授权策略），不参与再次点击。
+ */
+function handleTabSelect(tabId: string) {
+  const wasActive = appStore.activeCenterTab === tabId
+  appStore.activeCenterTab = tabId
+  if (!wasActive) return
+  if (tabId.startsWith('channel-')) {
+    const item = channelStore.channelById(tabId.slice('channel-'.length))
+    if (item) appStore.openChannelSettings(item.channel.id, item.channel.name)
+    return
+  }
+  if (tabId === 'teammate-router' || !tabId.startsWith('teammate-')) return
+  if (tabId.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) return
+  const teammate = teamStore.teammateById(tabId.slice('teammate-'.length))
+  if (teammate) appStore.openTeammateSettings(teammate.id, teammate.name)
 }
 
 function handleTopicMenuOutside(e: MouseEvent) {
@@ -380,16 +418,18 @@ function startSidebarResize(e: MouseEvent) {
 </script>
 
 <style scoped lang="scss">
+// 画布色与 TitleBar / 左图标栏一致：卡片外留白不再是近白色断层
 .bot-layout {
   display: flex;
   flex: 1;
   min-width: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-primary);
+  background: var(--shell-canvas);
 }
 
 // 侧边栏 + tab 行 + 聊天区：一整张圆角卡片（openbot workspace shell）
+// 侧边栏与聊天区同属一张面板色卡片，只靠中间 1px 竖线分层
 .bot-workbench {
   flex: 1;
   min-width: 0;
@@ -398,7 +438,8 @@ function startSidebarResize(e: MouseEvent) {
   overflow: hidden;
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-xl);
-  background: var(--bg-primary);
+  background: var(--shell-panel);
+  box-shadow: var(--shell-panel-shadow);
 }
 
 .bot-main {
@@ -471,7 +512,8 @@ function startSidebarResize(e: MouseEvent) {
 
   &.active {
     color: var(--text-primary);
-    background: var(--bg-elevated);
+    // 卡片底色就是面板色，白色药丸会消失；用一层淡灰保持选中感
+    background: var(--surface-glass-active);
     box-shadow: inset 0 0 0 1px var(--surface-border);
   }
 }
@@ -525,9 +567,10 @@ function startSidebarResize(e: MouseEvent) {
   opacity: 1;
 }
 
-// ── 新话题按钮 + 话题菜单（openbot ThreadHeader）──
+// ── 新话题按钮 + 话题菜单 + Router 设置齿轮（openbot ThreadHeader）──
 .bot-tab-new,
-.bot-tab-menu-btn {
+.bot-tab-menu-btn,
+.bot-tab-settings {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -550,6 +593,11 @@ function startSidebarResize(e: MouseEvent) {
     outline: 2px solid var(--accent-primary);
     outline-offset: -2px;
   }
+}
+
+// 齿轮靠右端，和新话题入口分开
+.bot-tab-settings {
+  margin-left: auto;
 }
 
 .bot-tab-menu-wrap {

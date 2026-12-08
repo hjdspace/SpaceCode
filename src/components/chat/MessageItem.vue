@@ -636,6 +636,12 @@ function handleUserCopy(e: ClipboardEvent) {
       border-color: transparent;
       border-radius: 18px;
 
+      // 用户气泡本身就是 accent 底色，全局 accent 选区色在里面等于不可见
+      ::selection {
+        background: rgba(255, 255, 255, 0.35);
+        color: #fff;
+      }
+
       p,
       .user-text {
         color: #fff;

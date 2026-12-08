@@ -1108,8 +1108,8 @@ function closeTeammateTabs(teammateId: string): void {
   min-width: 200px;
   max-width: 360px;
   height: auto;
-  // 与主聊天区同属一张外卡：自身不再画边框/圆角，只用底色区分
-  background: var(--bg-secondary);
+  // 与主聊天区同属一张外卡：同底色，靠中间 1px 竖线分层
+  background: transparent;
   overflow: hidden;
   flex-shrink: 0;
 }

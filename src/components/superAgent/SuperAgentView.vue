@@ -6,7 +6,10 @@
          系统问题平时不占位：计数为 0 就没有可做的事；面板展开期间保留入口，
          否则忽略掉最后一条问题后没人能把面板收起来。
          授权策略是低频设置，收进右侧齿轮，不与运维入口并排挂在主区。 -->
-    <header class="health-entry">
+    <header
+      v-if="!settingsEntryInTabBar || superAgentStore.healthProblemCount > 0 || superAgentStore.healthPanelOpen"
+      class="health-entry"
+    >
       <div class="entry-group">
         <button
           v-if="superAgentStore.healthProblemCount > 0 || superAgentStore.healthPanelOpen"
@@ -26,6 +29,7 @@
         </button>
       </div>
       <button
+        v-if="!settingsEntryInTabBar"
         class="settings-chip"
         :class="{ open: authorizationPanelOpen }"
         type="button"
@@ -248,6 +252,11 @@ import { findCommand } from '@/lib/constants/commands'
 import type { EffortLevel } from '@/shared/effort'
 import type { Message } from '@/types'
 
+const props = withDefaults(defineProps<{
+  /** Bot 工作台把授权策略齿轮挂在 tab 行：视图内不再渲染，改由行内齿轮发事件。 */
+  settingsEntryInTabBar?: boolean
+}>(), { settingsEntryInTabBar: false })
+
 const { t } = useI18n()
 const appStore = useAppStore()
 const settingsStore = useSettingsStore()
@@ -325,11 +334,21 @@ async function followProjectRoot(repoRoot: string): Promise<void> {
   if (authorizationPanelOpen.value) void loadAuthorizationPolicy()
 }
 
-onMounted(() => followProjectRoot(appStore.projectRoot))
+onMounted(() => {
+  // Bot 工作台的齿轮在 tab 行，经事件驱动同一个授权策略面板；
+  // 只在 tab 行承载入口的实例上监听，避免两个 SuperAgentView 同时响应
+  if (props.settingsEntryInTabBar) {
+    window.addEventListener('bot:toggle-router-settings', toggleAuthorizationPanel)
+  }
+  void followProjectRoot(appStore.projectRoot)
+})
 
 watch(() => appStore.projectRoot, root => { void followProjectRoot(root) })
 
 onUnmounted(() => {
+  if (props.settingsEntryInTabBar) {
+    window.removeEventListener('bot:toggle-router-settings', toggleAuthorizationPanel)
+  }
   unmounted = true
   stopWatchingHealth?.()
   stopWatchingHealth = null
@@ -785,7 +804,8 @@ async function handleToolSkip(messageId: string, toolId: string) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-primary);
+  // 透出宿主面板色，Bot 工作台里聊天区与侧栏同底色
+  background: transparent;
 }
 
 // ── 顶部操作区（T13 健康入口 + T05 新建工单入口 + T08 待处理计数）──

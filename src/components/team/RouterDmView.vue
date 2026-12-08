@@ -12,7 +12,7 @@
     与 SuperAgentView 的区别：这是 teammate-router tab 的内容，
     不再单独占用 'super-agent' 中心 tab。旧入口已移除。
   -->
-  <SuperAgentView />
+  <SuperAgentView settings-entry-in-tab-bar />
 </template>
 
 <script setup lang="ts">

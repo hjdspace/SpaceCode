@@ -222,6 +222,90 @@ describe('BotLayout 新话题按钮', () => {
   })
 })
 
+describe('BotLayout tab 再次点击打开设置', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('再次点击当前助手 tab 打开助手设置', async () => {
+    mocks.app.activeCenterTab = 'teammate-tm-1'
+    mocks.app.centerTabs = [{ id: 'teammate-tm-1', label: 'Scout', icon: null, closable: false }]
+    mocks.team.teammateById = vi.fn((id?: string) =>
+      (id === 'tm-1' ? { id: 'tm-1', name: 'Scout' } : null))
+
+    const wrapper = await mountBotLayout()
+    await wrapper.find('.bot-tab-select').trigger('click')
+
+    expect(mocks.app.openTeammateSettings).toHaveBeenCalledWith('tm-1', 'Scout')
+    wrapper.unmount()
+  })
+
+  it('再次点击当前频道 tab 打开频道设置', async () => {
+    mocks.app.activeCenterTab = 'channel-ch-1'
+    mocks.app.centerTabs = [{ id: 'channel-ch-1', label: 'test', icon: null, closable: false }]
+    mocks.channel.channelById.mockReturnValue({
+      channel: { id: 'ch-1', name: 'test' },
+      members: [],
+      lastMessage: null,
+      unreadCount: 0,
+    })
+
+    const wrapper = await mountBotLayout()
+    await wrapper.find('.bot-tab-select').trigger('click')
+
+    expect(mocks.app.openChannelSettings).toHaveBeenCalledWith('ch-1', 'test')
+    wrapper.unmount()
+  })
+
+  it('切换到别的 tab 不打开设置', async () => {
+    mocks.app.activeCenterTab = 'teammate-router'
+    mocks.app.centerTabs = [
+      { id: 'teammate-router', label: 'Router', icon: null, closable: false },
+      { id: 'teammate-tm-1', label: 'Scout', icon: null, closable: false },
+    ]
+    mocks.team.teammateById = vi.fn(() => ({ id: 'tm-1', name: 'Scout' }))
+
+    const wrapper = await mountBotLayout()
+    await wrapper.findAll('.bot-tab-select')[1].trigger('click')
+
+    expect(mocks.app.openTeammateSettings).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('BotLayout Router tab 行齿轮', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('Router 主页 tab 上显示齿轮并派发授权策略事件', async () => {
+    mocks.app.activeCenterTab = 'teammate-router'
+    mocks.app.centerTabs = [{ id: 'teammate-router', label: 'Router', icon: null, closable: false }]
+
+    const wrapper = await mountBotLayout()
+    const gear = wrapper.find('[data-testid="bot-tab-settings"]')
+    expect(gear.exists()).toBe(true)
+
+    const listener = vi.fn()
+    window.addEventListener('bot:toggle-router-settings', listener)
+    await gear.trigger('click')
+    window.removeEventListener('bot:toggle-router-settings', listener)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+  })
+
+  it('助手 tab 上不显示 Router 齿轮', async () => {
+    mocks.app.activeCenterTab = 'teammate-tm-1'
+    mocks.app.centerTabs = [{ id: 'teammate-tm-1', label: 'Scout', icon: null, closable: false }]
+    mocks.team.teammateById = vi.fn(() => ({ id: 'tm-1', name: 'Scout' }))
+
+    const wrapper = await mountBotLayout()
+    expect(wrapper.find('[data-testid="bot-tab-settings"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 describe('BotLayout 频道 tab 身份', () => {
   it('频道 tab 用成员头像堆叠替掉 # 图标', async () => {
     mocks.channel.channelById.mockReturnValue({
