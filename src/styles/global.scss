@@ -397,3 +397,17 @@ body.panel-resizing {
   opacity: 0;
   transform: scale(0.95);
 }
+
+// 无障碍兜底：系统开启「减弱动态效果」时停掉全应用的装饰动画与过渡。
+// 属性与各组件内已有的 prefers-reduced-motion 块（如 AgentTimeline）保持同一套
+// 写法；infinite 动画收敛到 1 次迭代后停在收尾关键帧，而不是半途冻结。
+// 只影响显式开启该系统设置的用户，默认用户零变化。
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
