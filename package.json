@@ -26,6 +26,7 @@
     "check:performance": "node scripts/check-build-performance.cjs",
     "build:proxy": "node -e \"const esbuild=require('esbuild');esbuild.buildSync({entryPoints:['electron/proxy/index.ts'],bundle:true,outdir:'dist-electron/proxy',platform:'node',format:'cjs',external:['electron']})\"",
     "build:linux-pty": "node scripts/build-linux-pty.mjs",
+    "build:linux-sqlite3": "node scripts/build-linux-sqlite3.mjs",
     "build:all": "npm run build && npm run build:proxy",
     "preview": "vite preview",
     "preelectron:dev": "npm run patch:dev-electron",
@@ -36,7 +37,7 @@
     "electron:build": "npm run icons:generate && npm run copy-bun && npm run prebuild:cua-driver && npm run prebuild:officecli && npm run engine:build:desktop && npm run clean:electron && npm run build:all && electron-builder",
     "electron:build:win": "npm run icons:generate && npm run copy-bun && npm run prebuild:cua-driver && npm run prebuild:officecli && npm run engine:build:desktop && npm run clean:electron && npm run build:all && electron-builder --win",
     "electron:build:mac": "npm run icons:generate && npm run copy-bun && npm run prebuild:cua-driver && npm run prebuild:officecli && npm run engine:build:desktop && npm run clean:electron && npm run build:all && electron-builder --mac",
-    "electron:build:linux": "npm run icons:generate && npm run copy-bun && npm run prebuild:cua-driver && npm run prebuild:officecli && npm run engine:build:desktop && npm run clean:electron && npm run build:all && npm run patch:node-pty && npm run build:linux-pty && electron-builder --linux",
+    "electron:build:linux": "npm run icons:generate && npm run copy-bun && npm run prebuild:cua-driver && npm run prebuild:officecli && npm run engine:build:desktop && npm run clean:electron && npm run build:all && npm run patch:node-pty && npm run build:linux-pty && npm run build:linux-sqlite3 && electron-builder --linux",
     "electron:build:local": "node scripts/electron-build-local.cjs",
     "electron:build:win:local": "node scripts/electron-build-local.cjs --win",
     "electron:build:mac:local": "node scripts/electron-build-local.cjs --mac",
@@ -169,6 +170,7 @@
       "!**/node_modules/koffi/vendor/**/*"
     ],
     "asarUnpack": [
+      "node_modules/better-sqlite3/**/*",
       "node_modules/node-pty/**/*",
       "node_modules/sherpa-onnx-node/**/*",
       "node_modules/sherpa-onnx-*/**/*",

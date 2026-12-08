@@ -82,7 +82,7 @@ import type { SuperAgentService } from './superAgent/service'
 import { defaultSuperAgentEngineBridge } from './superAgent/engineBridge'
 import { truncateTeammateInstructions, type SuperAgentTeammateRosterEntry } from './superAgent/prompts'
 import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize'
-import { TeamDatabaseError } from './team/database'
+import { TeamDatabaseError, formatTeamDatabaseErrorDetail } from './team/database'
 import { createTeamService } from './team/service'
 import { registerTeamIPCHandlers } from './team/teamIpc'
 import { registerAgentWindowIPC } from './windows/agentWindow'
@@ -300,10 +300,13 @@ app.whenReady().then(async () => {
   } catch (err) {
     const code = err instanceof TeamDatabaseError ? err.code : 'unknown'
     const reason = err instanceof Error ? err.message : String(err)
-    error('Startup', `Team storage initialization failed | code=${code} | ${reason}`, err)
+    // message 只带稳定描述，真正原因（例如 dlopen 的 `version 'GLIBC_2.34' not found`）
+    // 在 detail 里；不透出来线上就只剩一句无从下手的错误。
+    const detail = formatTeamDatabaseErrorDetail(err)
+    error('Startup', `Team storage initialization failed | code=${code} | ${reason}${detail ? ` | detail=${detail}` : ''}`, err)
     dialog.showErrorBox(
       'SpaceCode 启动失败',
-      `团队数据库初始化失败（${code}）。\n旧数据目录已保留，可升级或回退后再试。\n\n${reason}`,
+      `团队数据库初始化失败（${code}）。\n旧数据目录已保留，可升级或回退后再试。\n\n${reason}${detail ? `\n${detail}` : ''}`,
     )
     app.quit()
     return

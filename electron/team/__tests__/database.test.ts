@@ -8,6 +8,7 @@ import {
   TEAM_MIGRATIONS,
   TEAM_SCHEMA_VERSION,
   TeamDatabaseError,
+  formatTeamDatabaseErrorDetail,
   openTeamDatabase,
   teamDatabasePath,
   type TeamDatabaseErrorCode,
@@ -160,5 +161,29 @@ describe('openTeamDatabase', () => {
     db.close()
     const reopened = openTeamDatabase({ userDataDir })
     reopened.close()
+  })
+})
+
+describe('formatTeamDatabaseErrorDetail', () => {
+  it('returns an empty string for errors without team detail', () => {
+    expect(formatTeamDatabaseErrorDetail(new Error('boom'))).toBe('')
+  })
+
+  it('surfaces the underlying reason so startup failures are diagnosable', () => {
+    const err = new TeamDatabaseError('databaseUnavailable', 'failed to open team database', {
+      path: '/home/u/.config/SpaceCode/team/team.sqlite3',
+      reason: "version `GLIBC_2.34' not found",
+    })
+    const text = formatTeamDatabaseErrorDetail(err)
+    expect(text).toContain("version `GLIBC_2.34' not found")
+    expect(text).toContain('/home/u/.config/SpaceCode/team/team.sqlite3')
+  })
+
+  it('returns an empty string when detail carries nothing useful', () => {
+    expect(
+      formatTeamDatabaseErrorDetail(
+        new TeamDatabaseError('databaseUnavailable', 'failed to open team database'),
+      ),
+    ).toBe('')
   })
 })

@@ -67,6 +67,7 @@ frontend-code-review/
 
 _temp/
 .cache/linux-pty/
+.cache/linux-sqlite3/
 
 .codegraph/
 .choccy/

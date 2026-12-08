@@ -51,6 +51,24 @@ export class TeamDatabaseError extends Error {
   }
 }
 
+/**
+ * 把底层 detail 压成单行诊断文本（日志与启动失败弹窗共用）。
+ *
+ * message 只带稳定描述（如 `failed to open team database`），真正的原因
+ * 在 detail.reason（例如 dlopen 的 `version 'GLIBC_2.34' not found`）。
+ * 不把它透出来，线上就只能看到一句无从下手的错误。
+ */
+export function formatTeamDatabaseErrorDetail(err: unknown): string {
+  if (!(err instanceof TeamDatabaseError)) return ''
+  const { reason, path, version, targetVersion } = err.detail
+  const parts: string[] = []
+  if (reason) parts.push(reason)
+  if (path) parts.push(`path=${path}`)
+  if (version !== undefined) parts.push(`schemaVersion=${version}`)
+  if (targetVersion !== undefined) parts.push(`targetVersion=${targetVersion}`)
+  return parts.join(' | ')
+}
+
 export type TeamTable =
   | 'teams'
   | 'teammates'
