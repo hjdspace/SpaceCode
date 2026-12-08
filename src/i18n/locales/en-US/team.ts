@@ -264,6 +264,7 @@ export default {
   dmQuickStartReview: 'Review my current work',
   dmQuickStartAsk: 'What can you help me with?',
   dmComposerPlaceholder: 'Message {name}',
+  dmTopicComposerPlaceholder: 'New thread with {name}',
   dmArchivedBanner: 'This teammate is archived — the conversation is read-only. History is preserved.',
   dmSuspendedHint: 'Suspended after idle — sending a message resumes the conversation with full context.',
   dmLoadOlder: 'Load earlier messages',

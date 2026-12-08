@@ -1,67 +1,117 @@
 <template>
   <div class="bot-layout">
-    <!-- 左栏：IM 风格侧边栏 -->
-    <BotSidebar
-      :style="{ width: sidebarWidth + 'px' }"
-      @add-agent="showCreateAgent = true"
-      @add-channel="showCreateChannel = true"
-      @add-folder="showCreateFolder = true"
-    />
-
-    <!-- 左侧拖拽分隔条 -->
-    <div class="bot-resize-handle" @mousedown="startSidebarResize" />
-
-    <!-- 中栏：个人助手、频道与 Router 共用主聊天路由。 -->
-    <div class="bot-main">
-      <CreateAgentModal
-        v-if="showCreateAgent"
-        @close="showCreateAgent = false"
-        @created="handleAgentCreated"
+    <!-- 侧边栏、tab 行与聊天区同属一张圆角卡片；侧边栏与聊天区之间只留一条竖线 -->
+    <div class="bot-workbench">
+      <!-- 左栏：IM 风格侧边栏 -->
+      <BotSidebar
+        :style="{ width: sidebarWidth + 'px' }"
+        @add-agent="showCreateAgent = true"
+        @add-channel="showCreateChannel = true"
+        @add-folder="showCreateFolder = true"
       />
-      <template v-else>
-        <!-- Tab 与主聊天区同属一个圆角容器：openbot 的 tab+chat 一体式布局 -->
-        <div class="bot-main-card">
-          <nav class="bot-tabs" :aria-label="t('sidebar.botView.title')">
-            <div
-              v-for="tab in botTabs"
-              :key="tab.id"
-              class="bot-tab"
-              :class="{ active: appStore.activeCenterTab === tab.id }"
-            >
-              <button class="bot-tab-select" type="button" @click="appStore.activeCenterTab = tab.id">
-                <TeammateAvatar
-                  v-if="tab.avatar"
-                  v-bind="tab.avatar"
-                  :size="18"
-                  class="bot-tab-avatar"
-                />
-                <component v-else :is="tab.icon" :size="14" aria-hidden="true" />
-                <span>{{ tab.label }}</span>
-              </button>
-              <button
-                v-if="tab.closable"
-                class="bot-tab-close"
-                :aria-label="t('common.close')"
-                type="button"
-                @click.stop="appStore.closeCenterTab(tab.id)"
-              ><X :size="12" /></button>
-            </div>
-            <!-- 新话题：为当前队友开启一条独立线程（openbot thread 的 + 按钮） -->
-            <button
-              v-if="canStartTopic"
-              class="bot-tab-new"
-              type="button"
-              :title="t('sidebar.botView.sidebar.newTopic')"
-              :aria-label="t('sidebar.botView.sidebar.newTopic')"
-              data-testid="bot-new-topic-btn"
-              @click="handleNewTopic"
-            >
-              <Plus :size="15" />
-            </button>
-          </nav>
-          <ChatPanel />
-        </div>
-      </template>
+
+      <!-- 左侧拖拽分隔条（同时是侧边栏与聊天区之间的竖线） -->
+      <div class="bot-resize-handle" @mousedown="startSidebarResize" />
+
+      <!-- 中栏：个人助手、频道与 Router 共用主聊天路由。 -->
+      <div class="bot-main">
+        <CreateAgentModal
+          v-if="showCreateAgent"
+          @close="showCreateAgent = false"
+          @created="handleAgentCreated"
+        />
+        <template v-else>
+          <!-- Tab 与主聊天区同属一个圆角容器：openbot 的 tab+chat 一体式布局 -->
+          <div class="bot-main-card">
+            <nav class="bot-tabs" :aria-label="t('sidebar.botView.title')">
+              <div class="bot-tabs-scroll">
+                <div
+                  v-for="tab in botTabs"
+                  :key="tab.id"
+                  class="bot-tab"
+                  :class="{ active: appStore.activeCenterTab === tab.id }"
+                >
+                  <button class="bot-tab-select" type="button" @click="appStore.activeCenterTab = tab.id">
+                    <TeammateAvatar
+                      v-if="tab.avatar"
+                      v-bind="tab.avatar"
+                      :size="18"
+                      class="bot-tab-avatar"
+                    />
+                    <ChannelAvatar
+                      v-else-if="tab.channelMembers"
+                      :members="tab.channelMembers"
+                      :size="18"
+                      :max-avatars="3"
+                      layout="row"
+                      class="bot-tab-avatar"
+                    />
+                    <component v-else :is="tab.icon" :size="14" aria-hidden="true" />
+                    <span>{{ tab.label }}</span>
+                  </button>
+                  <button
+                    v-if="tab.closable"
+                    class="bot-tab-close"
+                    :aria-label="t('common.close')"
+                    type="button"
+                    @click.stop="appStore.closeCenterTab(tab.id)"
+                  ><X :size="12" /></button>
+                </div>
+              </div>
+              <!-- 新话题：openbot thread 的 + 按钮；chevron 打开当前助手的话题列表 -->
+              <template v-if="canStartTopic">
+                <button
+                  class="bot-tab-new"
+                  type="button"
+                  :title="t('sidebar.botView.sidebar.newTopic')"
+                  :aria-label="t('sidebar.botView.sidebar.newTopic')"
+                  data-testid="bot-new-topic-btn"
+                  @click="handleNewTopic"
+                >
+                  <Plus :size="15" />
+                </button>
+                <div class="bot-tab-menu-wrap" ref="topicMenuWrap">
+                  <button
+                    class="bot-tab-menu-btn"
+                    type="button"
+                    :title="t('sidebar.botView.sidebar.topicList')"
+                    :aria-label="t('sidebar.botView.sidebar.topicList')"
+                    aria-haspopup="menu"
+                    :aria-expanded="topicMenuOpen"
+                    data-testid="bot-topic-menu-btn"
+                    @click="topicMenuOpen = !topicMenuOpen"
+                  >
+                    <ChevronDown :size="14" />
+                  </button>
+                  <Transition name="dropdown">
+                    <div v-if="topicMenuOpen" class="bot-tab-menu" role="menu">
+                      <button class="bot-tab-menu-item" role="menuitem" @click="handleNewTopic">
+                        <MessageCirclePlus :size="14" />
+                        <span>{{ t('sidebar.botView.sidebar.newTopic') }}</span>
+                      </button>
+                      <template v-if="topicTabs.length > 0">
+                        <div class="bot-tab-menu-divider" />
+                        <button
+                          v-for="topic in topicTabs"
+                          :key="topic.id"
+                          class="bot-tab-menu-item"
+                          :class="{ active: appStore.activeCenterTab === topic.id }"
+                          role="menuitem"
+                          @click="selectTopic(topic.id)"
+                        >
+                          <MessagesSquare :size="14" />
+                          <span class="bot-tab-menu-label">{{ topic.label }}</span>
+                        </button>
+                      </template>
+                    </div>
+                  </Transition>
+                </div>
+              </template>
+            </nav>
+            <ChatPanel />
+          </div>
+        </template>
+      </div>
     </div>
 
     <!-- 右侧拖拽分隔条 -->
@@ -98,10 +148,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, X } from 'lucide-vue-next'
-import { useAppStore } from '@/stores/app'
+import { ChevronDown, MessageCirclePlus, MessagesSquare, Plus, X } from 'lucide-vue-next'
+import { isBotBaseTabId, useAppStore } from '@/stores/app'
 import { useResizablePanel } from '@/composables/useResizablePanel'
 import { useTeamStore } from '@/stores/team'
 import { useTeamDmStore } from '@/stores/teamDm'
@@ -113,7 +163,8 @@ import CreateAgentModal from './CreateAgentModal.vue'
 import CreateChannelModal from './CreateChannelModal.vue'
 import CreateFolderModal from './CreateFolderModal.vue'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
-import type { TeammateSummary } from '@/shared/channels/team'
+import ChannelAvatar from '../team/ChannelAvatar.vue'
+import type { ChannelMemberSummary, TeammateSummary } from '@/shared/channels/team'
 import type {
   TeammateAvatarFace,
   TeammateAvatarHue,
@@ -166,9 +217,58 @@ function resolveTabAvatar(tabId: string): TabAvatarProps | null {
   }
 }
 
+/** 频道 tab 用成员头像堆叠替掉 # 图标（openbot channel cluster）。 */
+function resolveChannelMembers(tabId: string): ChannelMemberSummary[] | null {
+  if (!tabId.startsWith('channel-')) return null
+  return channelStore.channelById(tabId.slice('channel-'.length))?.members ?? null
+}
+
+/** 唯一的 Bot 主页 tab（当前助手/频道/Router）；话题 tab 不算。 */
+const baseBotTab = computed(() =>
+  appStore.centerTabs.find((tab) => isBotBaseTabId(tab.id)) ?? null)
+
+/** 主页 tab 指向的助手 id；Router/频道/无主页时为 null。 */
+const baseTeammateId = computed<string | null>(() => {
+  const id = baseBotTab.value?.id ?? ''
+  if (!id.startsWith('teammate-') || id === 'teammate-router') return null
+  return id.slice('teammate-'.length)
+})
+
+/** 只显示当前助手自己的话题 tab（openbot 每助手一套 thread tab）。 */
 const botTabs = computed(() => appStore.centerTabs
-  .filter((tab) => tab.id !== 'chat' || appStore.activeCenterTab === 'chat')
-  .map((tab) => ({ ...tab, avatar: resolveTabAvatar(tab.id) })))
+  .filter((tab) => {
+    if (tab.id === 'chat') return appStore.activeCenterTab === 'chat'
+    if (tab.id.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) {
+      const teammateId = sessionStore.getSession(tab.id.slice(TEAMMATE_TOPIC_TAB_PREFIX.length))?.dmTeammateId
+      return !!baseTeammateId.value && teammateId === baseTeammateId.value
+    }
+    return true
+  })
+  .map((tab) => ({
+    ...tab,
+    avatar: resolveTabAvatar(tab.id),
+    channelMembers: resolveChannelMembers(tab.id),
+  })))
+
+const topicTabs = computed(() =>
+  botTabs.value.filter((tab) => tab.id.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)))
+
+const topicMenuOpen = ref(false)
+const topicMenuWrap = ref<HTMLElement | null>(null)
+
+function selectTopic(tabId: string) {
+  appStore.activeCenterTab = tabId
+  topicMenuOpen.value = false
+}
+
+function handleTopicMenuOutside(e: MouseEvent) {
+  if (topicMenuWrap.value && !topicMenuWrap.value.contains(e.target as Node)) {
+    topicMenuOpen.value = false
+  }
+}
+
+onMounted(() => document.addEventListener('click', handleTopicMenuOutside))
+onUnmounted(() => document.removeEventListener('click', handleTopicMenuOutside))
 
 /** 当前 tab 指向的队友 id（规范 DM tab 或话题 tab）；非队友 tab 为 null。 */
 const activeTeammateId = computed<string | null>(() => {
@@ -185,6 +285,7 @@ const canStartTopic = computed(() => !!activeTeammateId.value)
 
 /** 为当前队友开启一条新话题线程，并以新 tab 打开。 */
 async function handleNewTopic() {
+  topicMenuOpen.value = false
   const teammateId = activeTeammateId.value
   if (!teammateId) return
   const teammate = teamStore.teammateById(teammateId)
@@ -281,9 +382,22 @@ function startSidebarResize(e: MouseEvent) {
 <style scoped lang="scss">
 .bot-layout {
   display: flex;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 100%;
   overflow: hidden;
+  background: var(--bg-primary);
+}
+
+// 侧边栏 + tab 行 + 聊天区：一整张圆角卡片（openbot workspace shell）
+.bot-workbench {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  margin: 8px;
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-xl);
   background: var(--bg-primary);
 }
 
@@ -293,25 +407,20 @@ function startSidebarResize(e: MouseEvent) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 8px;
+  padding: 0;
 }
 
-// Tab 栏与聊天区共处一个圆角容器（openbot tab+chat 一体式）
+// Tab 栏与聊天区同底色，不另起色带
 .bot-main-card {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-primary);
+  background: transparent;
 
-  // Router 工卡挂点：卡顶提到 tab 行内（-46px = tab 行总高，挂绳 18px 从卡顶算起，
-  // 卡顶落在胶囊带的下沿附近）。中间层（chat-panel / 各视图 wrapper）平时靠
-  // overflow: hidden 兜底，这里只在 bot 布局放开，让挂绳能探进 tab 行；
-  // 最终裁切仍由本容器的圆角 overflow: hidden 承担。
-  --router-badge-top: -46px;
+  // Router 工卡挂点：卡顶提到 tab 行内（-38px = tab 行总高）。
+  --router-badge-top: -38px;
 
   :deep(.chat-panel),
   :deep(.super-agent-wrapper),
@@ -320,14 +429,25 @@ function startSidebarResize(e: MouseEvent) {
   }
 }
 
-// ── Tab 栏：openbot ui-sliding-tabs 胶囊分段控件（圆角容器 + 圆角 pill），与主聊天区同底色无分割线 ──
+// ── Tab 栏：openbot conversation-header 规格（38px 行高、28px tab、8px 圆角）──
 .bot-tabs {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  overflow-x: auto;
+  gap: 4px;
+  height: 38px;
+  padding: 0 12px 0 8px;
   background: transparent;
+}
+
+// 只有 tab 列表横向滚动；+/菜单在滚动层外，下拉不会被裁切
+.bot-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 100%;
+  overflow-x: auto;
   @include scrollbar-hidden;
 }
 
@@ -336,11 +456,11 @@ function startSidebarResize(e: MouseEvent) {
   align-items: center;
   flex-shrink: 0;
   min-width: 0;
-  max-width: 220px;
-  height: 30px;
+  max-width: 180px;
+  height: 28px;
   padding: 0 4px 0 6px;
-  border-radius: var(--radius-full);
-  color: var(--text-muted);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
   background: transparent;
   transition: color var(--transition-fast), background var(--transition-fast);
 
@@ -359,14 +479,14 @@ function startSidebarResize(e: MouseEvent) {
 .bot-tab-select {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
-  padding: 0 8px 0 10px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: var(--text-base);
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -378,17 +498,21 @@ function startSidebarResize(e: MouseEvent) {
   }
 }
 
+// 关闭按钮只在 hover/聚焦时露出（openbot tab 的 X 行为）
 .bot-tab-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
   border-radius: var(--radius-full);
   border: 0;
   background: transparent;
   color: inherit;
+  opacity: 0;
   cursor: pointer;
+  transition: opacity var(--transition-fast), background var(--transition-fast);
 
   &:hover {
     background: var(--surface-glass-active);
@@ -396,43 +520,133 @@ function startSidebarResize(e: MouseEvent) {
   }
 }
 
-// ── 新话题按钮（openbot tab 栏的 +）：圆角按钮，与 tab 行同高 ──
-.bot-tab-new {
+.bot-tab:hover .bot-tab-close,
+.bot-tab:focus-within .bot-tab-close {
+  opacity: 1;
+}
+
+// ── 新话题按钮 + 话题菜单（openbot ThreadHeader）──
+.bot-tab-new,
+.bot-tab-menu-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  margin-left: 2px;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-full);
+  border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+  transition: color var(--transition-fast), background var(--transition-fast);
 
   &:hover {
     background: var(--surface-glass-hover);
-    border-color: var(--border-strong, var(--surface-border));
     color: var(--text-primary);
   }
 
   &:focus-visible {
     outline: 2px solid var(--accent-primary);
-    outline-offset: 2px;
+    outline-offset: -2px;
   }
 }
 
-.bot-resize-handle {
-  width: 4px;
+.bot-tab-menu-wrap {
+  position: relative;
   flex-shrink: 0;
-  cursor: col-resize;
+}
+
+.bot-tab-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 6px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  z-index: 100;
+}
+
+.bot-tab-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
-  transition: background var(--transition-fast);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  > svg {
+    flex-shrink: 0;
+    color: var(--text-muted);
+  }
 
   &:hover {
-    background: var(--border-strong);
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+
+    > svg {
+      color: var(--accent-primary);
+    }
+  }
+
+  &.active {
+    color: var(--text-primary);
+    background: var(--surface-glass-active);
+  }
+}
+
+.bot-tab-menu-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-tab-menu-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--surface-border);
+}
+
+.dropdown-enter-active,
+.dropdown-leave-active {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.dropdown-enter-from,
+.dropdown-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+// 1px 竖线，7px 命中区；hover 高亮
+.bot-resize-handle {
+  position: relative;
+  width: 1px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: var(--surface-border);
+  transition: background var(--transition-fast);
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0 -3px;
+  }
+
+  &:hover {
+    background: var(--accent-primary);
   }
 }
 

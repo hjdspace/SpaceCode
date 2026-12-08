@@ -124,7 +124,10 @@ const workingDirectory = computed(() =>
 )
 
 const composerPlaceholder = computed(() =>
-  t('team.dmComposerPlaceholder', { name: teammate.value?.name ?? t('team.navTitle') }),
+  t(
+    props.sessionId ? 'team.dmTopicComposerPlaceholder' : 'team.dmComposerPlaceholder',
+    { name: teammate.value?.name ?? t('team.navTitle') },
+  ),
 )
 
 /** 模型：DM 会话自己的选择优先，之后是全局最近选择；变更记录到会话（下一次 spawn 生效）。 */

@@ -583,7 +583,7 @@ function handleUserCopy(e: ClipboardEvent) {
    */
   &.im {
     gap: 8px;
-    max-width: 86%;
+    max-width: 100%;
     padding: 2px 0;
     border-top: 0;
 
@@ -596,13 +596,19 @@ function handleUserCopy(e: ClipboardEvent) {
     .message-body {
       flex: 0 1 auto;
       min-width: 0;
+      max-width: 100%;
     }
 
     .message-content {
+      width: fit-content;
+      max-width: var(--message-wide-bubble-width, min(100%, max(720px, 70%), 1200px));
       padding: 8px 12px;
-      border-radius: var(--radius-lg);
+      border: 1px solid transparent;
+      border-radius: 18px;
+      background: var(--bg-secondary);
       font-size: var(--text-md);
-      line-height: 1.55;
+      line-height: 1.625;
+      letter-spacing: -0.15px;
     }
 
     .message-action-bar {
@@ -611,7 +617,8 @@ function handleUserCopy(e: ClipboardEvent) {
   }
 
   &.im.user {
-    // .minimap-anchor 是整宽的块级容器，不是 flex 子项 —— 靠右只能靠外边距
+    // openbot：用户气泡比助手窄，且靠右
+    max-width: var(--message-narrow-bubble-width, min(92%, max(420px, 50%), 800px));
     margin-left: auto;
 
     .message-avatar {
@@ -619,10 +626,15 @@ function handleUserCopy(e: ClipboardEvent) {
       color: #fff;
     }
 
+    .message-body {
+      align-items: flex-end;
+    }
+
     .message-content {
+      max-width: 100%;
       background: var(--accent-primary);
       border-color: transparent;
-      border-bottom-right-radius: var(--radius-xs);
+      border-radius: 18px;
 
       p,
       .user-text {

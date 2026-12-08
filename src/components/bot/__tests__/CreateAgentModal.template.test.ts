@@ -1,8 +1,9 @@
 /**
  * CreateAgentModal 内置模板本地化：
  *
- * 中文环境点选内置助手后，名称/角色/指令都应取中文字段。角色栏曾直接写入
- * 英文 category 码（如 architect），创建出的队友在侧边栏与 DM 空态卡上都显示英文。
+ * 中文环境点选内置助手后名称取中文字段；指令栏填模板的完整 prompt 正文
+ *（不再用一句话描述代替）。角色栏曾直接写入英文 category 码（如 architect），
+ * 创建出的队友在侧边栏与 DM 空态卡上都显示英文。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -62,14 +63,12 @@ async function mountAndUseFirstTemplate() {
 }
 
 describe('CreateAgentModal 内置模板中英文', () => {
-  it('中文环境点选模板后名称与用途使用中文字段', async () => {
+  it('中文环境点选模板后名称使用中文字段，指令取完整 prompt 正文', async () => {
     H.locale = 'zh-CN'
     const wrapper = await mountAndUseFirstTemplate()
 
     expect((wrapper.get('[data-testid="create-agent-name"]').element as HTMLInputElement).value).toBe('系统架构师')
-    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe(
-      '负责系统设计、可扩展性与技术决策的软件架构专家。',
-    )
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('full prompt')
   })
 
   it('英文环境仍使用英文字段', async () => {
@@ -77,6 +76,6 @@ describe('CreateAgentModal 内置模板中英文', () => {
     const wrapper = await mountAndUseFirstTemplate()
 
     expect((wrapper.get('[data-testid="create-agent-name"]').element as HTMLInputElement).value).toBe('architect')
-    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('Software architecture specialist.')
+    expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('full prompt')
   })
 })

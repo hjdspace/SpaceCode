@@ -141,6 +141,19 @@ export interface CenterTab {
   closable: boolean
 }
 
+/** 话题 tab 的 id 前缀（与 teammate-<id> 区分，靠会话 id 反查队友）。 */
+export const TEAMMATE_TOPIC_TAB_PREFIX = 'teammate-topic-'
+
+/**
+ * Bot 工作台的主页 tab：当前助手/频道/Router 共用这一个 tab。
+ * 话题 tab（teammate-topic-*）是额外 tab，不在此列。
+ */
+export function isBotBaseTabId(tabId: string): boolean {
+  if (tabId === 'teammate-router' || tabId === 'super-agent') return true
+  if (tabId.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) return false
+  return tabId.startsWith('teammate-') || tabId.startsWith('channel-')
+}
+
 const PROJECT_ROOT_STORAGE_KEY = 'app_project_root'
 const SHOW_HIDDEN_FILES_STORAGE_KEY = 'app_show_hidden_files'
 const MODE_STORAGE_KEY = 'app_mode'
@@ -357,6 +370,24 @@ export const useAppStore = defineStore('app', () => {
   /** 进入 Bot 视图前激活的中置标签；退出时恢复 —— bot 视图会把中间切到 Router/队友 DM */
   let centerTabBeforeBotView: string | null = null
 
+  /**
+   * Bot 工作台只有一个主页 tab：从普通三栏布局进来时，把此前开着的
+   * 多个队友/频道 tab 收敛成当前激活的那个（没有则保留第一个）。
+   */
+  function collapseBotTabsForSinglePage() {
+    const bases = centerTabs.value.filter(t => isBotBaseTabId(t.id))
+    if (bases.length === 0) return
+
+    const keep = bases.find(t => t.id === activeCenterTab.value) ?? bases[0]
+    keep.closable = false
+    for (const tab of bases) {
+      if (tab.id === keep.id) continue
+      const index = centerTabs.value.indexOf(tab)
+      if (index !== -1) centerTabs.value.splice(index, 1)
+    }
+    if (!isBotBaseTabId(activeCenterTab.value)) activeCenterTab.value = keep.id
+  }
+
   /** 进入 Bot UI 全屏接管模式 */
   function enterBotView() {
     if (!botViewActive.value) {
@@ -372,6 +403,7 @@ export const useAppStore = defineStore('app', () => {
     showTraceViewer.value = false
     showWorkGallery.value = false
     botViewActive.value = true
+    collapseBotTabsForSinglePage()
   }
 
   /** 退出 Bot UI，回到正常三栏布局；恢复进入前激活的中置标签（通常是之前的会话聊天页） */
@@ -970,13 +1002,46 @@ export const useAppStore = defineStore('app', () => {
   }
 
   /**
+   * Bot 视图里切换助手/频道是「换当前页面」，不是「再开一个 tab」：
+   * 原地替换唯一的 Bot 主页 tab。非 Bot 视图保持每个目标一个 tab 的旧行为。
+   */
+  function openOrReplaceCenterTab(tabId: string, label: string, icon: LucideIcon): void {
+    const existing = centerTabs.value.find(t => t.id === tabId)
+    if (existing) {
+      existing.label = label
+      activeCenterTab.value = tabId
+      return
+    }
+
+    if (botViewActive.value) {
+      const base = centerTabs.value.find(t => isBotBaseTabId(t.id))
+      if (base) {
+        base.id = tabId
+        base.label = label
+        base.icon = icon
+        base.closable = false
+        activeCenterTab.value = tabId
+        return
+      }
+    }
+
+    centerTabs.value.push({
+      id: tabId,
+      label,
+      icon,
+      closable: !botViewActive.value,
+    })
+    activeCenterTab.value = tabId
+  }
+
+  /**
    * 打开 Router DM 中置 tab（PA-15 #144）。
    *
    * Router 是固定第一位的队友，点击侧边栏 Router 行即打开此 tab。
    * tab id 为 teammate-router（复用 teammate- 前缀路由），
    * ChatPanel 据此渲染 RouterDmView（SuperAgentView 的全部内容迁入此视图）。
-   * 重复点击只激活，不再入列。旧 openSuperAgentTab 保留为别名以兼容
-   * 仍引用它的入口（如通知点击）。
+   * 重复点击只激活；Bot 视图里它是主页 tab，会被其他助手/频道原地替换。
+   * 旧 openSuperAgentTab 保留为别名以兼容仍引用它的入口（如通知点击）。
    */
   function openRouterTab() {
     // 关闭所有可能阻塞中央面板的全屏视图
@@ -989,19 +1054,7 @@ export const useAppStore = defineStore('app', () => {
     showTodoManager.value = false
     showTraceViewer.value = false
 
-    const existing = centerTabs.value.find(t => t.id === 'teammate-router')
-    if (existing) {
-      activeCenterTab.value = existing.id
-      return
-    }
-
-    centerTabs.value.push({
-      id: 'teammate-router',
-      label: i18n.global.t('team.routerName'),
-      icon: markRaw(Bot),
-      closable: true
-    })
-    activeCenterTab.value = 'teammate-router'
+    openOrReplaceCenterTab('teammate-router', i18n.global.t('team.routerName'), markRaw(Bot))
   }
 
   /** Super Agent 中置 tab 固定为单例：重复点击只激活，不再入列。 */
@@ -1033,7 +1086,8 @@ export const useAppStore = defineStore('app', () => {
 
   /**
    * 打开队友直接对话（DM）中置 tab（PA-05 #134 先落占位，PA-08 接消息收发）。
-   * 每个队友一个 tab：重复点击只激活；队友改名后重开，标签随最新名字更新。
+   * 重复点击只激活；队友改名后重开，标签随最新名字更新。
+   * Bot 视图里它是主页 tab：切换到其他助手/频道时原地替换，不再叠 tab。
    */
   function openTeammateTab(teammateId: string, label: string) {
     // 关闭所有可能阻塞中央面板的全屏视图
@@ -1046,25 +1100,8 @@ export const useAppStore = defineStore('app', () => {
     showTodoManager.value = false
     showTraceViewer.value = false
 
-    const tabId = `teammate-${teammateId}`
-    const existing = centerTabs.value.find(t => t.id === tabId)
-    if (existing) {
-      existing.label = label
-      activeCenterTab.value = tabId
-      return
-    }
-
-    centerTabs.value.push({
-      id: tabId,
-      label,
-      icon: markRaw(MessagesSquare),
-      closable: true
-    })
-    activeCenterTab.value = tabId
+    openOrReplaceCenterTab(`teammate-${teammateId}`, label, markRaw(MessagesSquare))
   }
-
-  /** 话题 tab 的 id 前缀（与 teammate-<id> 区分，靠会话 id 反查队友）。 */
-  const TEAMMATE_TOPIC_TAB_PREFIX = 'teammate-topic-'
 
   /**
    * 打开队友 DM 的新话题 tab（openbot thread 语义）。
@@ -1102,7 +1139,7 @@ export const useAppStore = defineStore('app', () => {
 
   /**
    * 打开频道会话中置 tab（PA-18 #147 先落占位，PA-19 接消息视图）。
-   * 每个频道一个 tab：重复点击只激活。
+   * 重复点击只激活；Bot 视图里复用主页 tab。
    */
   function openChannelTab(channelId: string, label: string) {
     // 关闭所有可能阻塞中央面板的全屏视图
@@ -1115,21 +1152,7 @@ export const useAppStore = defineStore('app', () => {
     showTodoManager.value = false
     showTraceViewer.value = false
 
-    const tabId = `channel-${channelId}`
-    const existing = centerTabs.value.find(t => t.id === tabId)
-    if (existing) {
-      existing.label = label
-      activeCenterTab.value = tabId
-      return
-    }
-
-    centerTabs.value.push({
-      id: tabId,
-      label,
-      icon: markRaw(Hash),
-      closable: true
-    })
-    activeCenterTab.value = tabId
+    openOrReplaceCenterTab(`channel-${channelId}`, label, markRaw(Hash))
   }
 
   /** 打开助手设置（右侧 InfoPanel；每个助手一个标签）。 */
@@ -1158,33 +1181,41 @@ export const useAppStore = defineStore('app', () => {
 
   function closeCenterTab(tabId: string) {
     const index = centerTabs.value.findIndex(t => t.id === tabId)
-    if (index > -1 && centerTabs.value[index].closable) {
-      centerTabs.value.splice(index, 1)
+    if (index === -1) return
 
-      if (tabId.startsWith('terminal-')) {
-        const terminalStore = useTerminalStore()
-        terminalStore.closeTab(tabId)
-      }
-
-      if (activeCenterTab.value === tabId) {
-        if (botViewActive.value) {
-          // Bot 视图没有 'chat' 默认页：回退到视图内其余 tab，没有了就回 Router DM
-          const fallback = centerTabs.value.find(t => t.id !== 'chat')
-          if (fallback) {
-            activeCenterTab.value = fallback.id
-          } else {
-            openRouterTab()
-          }
-        } else {
-          activeCenterTab.value = centerTabs.value[0]?.id || 'chat'
-        }
-      }
-
-      // 分屏联动：清理所有引用该 tab 的 pane（避免悬空显示已关闭的内容）
-      try {
-        useSplitLayoutStore().clearLeavesForTab(tabId)
-      } catch { /* defensive */ }
+    const closing = centerTabs.value[index]
+    if (!closing.closable) {
+      // Bot 主页 tab 不提供关闭按钮；删除助手/频道时退回 Router，
+      // 避免主页还指向一个已不存在的目标。
+      if (botViewActive.value && isBotBaseTabId(tabId)) openRouterTab()
+      return
     }
+
+    centerTabs.value.splice(index, 1)
+
+    if (tabId.startsWith('terminal-')) {
+      const terminalStore = useTerminalStore()
+      terminalStore.closeTab(tabId)
+    }
+
+    if (activeCenterTab.value === tabId) {
+      if (botViewActive.value) {
+        // Bot 视图没有 'chat' 默认页：回退到视图内其余 tab，没有了就回 Router DM
+        const fallback = centerTabs.value.find(t => t.id !== 'chat')
+        if (fallback) {
+          activeCenterTab.value = fallback.id
+        } else {
+          openRouterTab()
+        }
+      } else {
+        activeCenterTab.value = centerTabs.value[0]?.id || 'chat'
+      }
+    }
+
+    // 分屏联动：清理所有引用该 tab 的 pane（避免悬空显示已关闭的内容）
+    try {
+      useSplitLayoutStore().clearLeavesForTab(tabId)
+    } catch { /* defensive */ }
   }
 
   function setProjectRoot(path: string) {

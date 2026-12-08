@@ -1199,13 +1199,16 @@ onUnmounted(() => {
 }
 
 /*
- * IM 气泡流（设计 §10.2）：更窄的单列，条目之间靠间距而不是分隔线拉开。
- * 只影响 presentation='im' 的宿主（Super Agent Router），主聊天排版不变。
+ * IM 气泡流（设计 §10.2）：条目之间靠间距而不是分隔线拉开。
+ * 气泡宽度按 openbot 的 message bubble 变量收敛：
+ * 助手最多 min(100%, max(720px,70%),1200px)，用户最多 min(92%, max(420px,50%),800px)。
  */
 .messages-container.im {
-  max-width: 720px;
-  gap: 10px;
-  padding: 18px 20px 12px;
+  --message-wide-bubble-width: min(100%, max(720px, 70%), 1200px);
+  --message-narrow-bubble-width: min(92%, max(420px, 50%), 800px);
+  max-width: 1120px;
+  gap: 12px;
+  padding: 12px 16px;
 }
 
 .session-dialog-list {

@@ -1900,12 +1900,14 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 }
 
 .chat-input-container.is-im {
-  padding: 10px 16px 14px;
+  padding: 8px 16px 12px;
 
+  // openbot compact composer：48px 高、24px 胶囊、28px + / 发送圆钮
   .input-wrapper {
     gap: 8px;
-    padding: 10px;
-    border-radius: 20px;
+    min-height: 48px;
+    padding: 8px 10px;
+    border-radius: 24px;
     background: var(--bg-primary);
   }
 
@@ -1957,8 +1959,8 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 
   .add-btn {
     order: 1;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
     background: var(--surface-glass);
   }
@@ -1975,10 +1977,8 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 
   .send-btn {
     order: 4;
-    width: 30px;
-    height: 30px;
-    background: var(--accent-primary);
-    color: var(--text-on-accent, #fff);
+    width: 28px;
+    height: 28px;
 
     &:not(.has-content),
     &:disabled:not(.is-sending) {

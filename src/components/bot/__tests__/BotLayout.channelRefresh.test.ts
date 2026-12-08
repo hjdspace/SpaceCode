@@ -91,7 +91,14 @@ vi.mock('vue-i18n', () => ({
   createI18n: () => ({ global: { t: (key: string) => key } }),
 }))
 vi.mock('@/services/electronAPI', () => ({ api: mocks.api }))
-vi.mock('@/stores/app', () => ({ useAppStore: () => mocks.app }))
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => mocks.app,
+  isBotBaseTabId: (id: string) =>
+    id === 'teammate-router'
+    || id === 'super-agent'
+    || (id.startsWith('teammate-') && !id.startsWith('teammate-topic-'))
+    || id.startsWith('channel-'),
+}))
 vi.mock('@/stores/team', () => ({ useTeamStore: () => mocks.team }))
 vi.mock('@/stores/teamDm', () => ({ useTeamDmStore: () => mocks.teamDm }))
 vi.mock('@/stores/channel', () => ({ useChannelStore: () => mocks.channel }))

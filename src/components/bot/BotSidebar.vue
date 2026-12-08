@@ -1107,12 +1107,9 @@ function closeTeammateTabs(teammateId: string): void {
   flex-direction: column;
   min-width: 200px;
   max-width: 360px;
-  // 让出上下 margin，由 flex 拉伸到与主聊天卡相同的 8px 内缩
   height: auto;
-  margin: 8px 0 8px 8px;
+  // 与主聊天区同属一张外卡：自身不再画边框/圆角，只用底色区分
   background: var(--bg-secondary);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-lg);
   overflow: hidden;
   flex-shrink: 0;
 }
@@ -1233,20 +1230,20 @@ function closeTeammateTabs(teammateId: string): void {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 50%;
-  background: var(--accent-primary);
-  color: #fff;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
   cursor: pointer;
   transition: all var(--transition-fast);
   flex-shrink: 0;
 
   &:hover {
-    background: var(--accent-primary-hover, var(--accent-primary));
-    transform: scale(1.08);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    background: var(--surface-glass-hover);
+    border-color: var(--border-strong, var(--surface-border));
+    color: var(--text-primary);
   }
 
   &:focus-visible {
@@ -1327,15 +1324,12 @@ function closeTeammateTabs(teammateId: string): void {
   @include scrollbar-overlay;
 }
 
-// ── 分组块：圆角 Group 卡片（参考 openbot ui-item-group：圆角容器 + 边框 + 提升背景）──
+// ── 分组块：侧边栏已在一张外卡里，内部分组只靠间距和标签分层 ──
 .sidebar-section {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-elevated);
+  padding: 2px 4px;
 }
 
 .section-label {

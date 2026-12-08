@@ -1277,14 +1277,15 @@ function formatOutput(output: string): string {
 
   .event-text-content {
     display: inline-block;
-    max-width: min(86%, 560px);
+    // openbot：助手气泡最多 min(100%, max(720px,70%),1200px)，变量由 MessageList 提供
+    max-width: var(--message-wide-bubble-width, min(100%, max(720px, 70%), 1200px));
     padding: 8px 12px;
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-lg);
-    border-bottom-left-radius: var(--radius-xs);
-    background: var(--bg-elevated);
+    border: 1px solid transparent;
+    border-radius: 18px;
+    background: var(--bg-secondary);
     font-size: var(--text-md);
-    line-height: 1.55;
+    line-height: 1.625;
+    letter-spacing: -0.15px;
   }
 
   .im-author-row {

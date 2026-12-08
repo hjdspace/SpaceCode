@@ -67,6 +67,7 @@ export default {
       ticketCompleted: '已完成',
       ticketIdle: '待处理',
       newTopic: '新话题',
+      topicList: '话题列表',
       backToChat: '返回主界面',
     },
     createAgent: {

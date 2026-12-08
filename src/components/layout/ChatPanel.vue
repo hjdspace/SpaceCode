@@ -1667,6 +1667,7 @@ async function handleToolSkip(messageId: string, toolId: string) {
 
 .super-agent-wrapper {
   flex: 1;
+  min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1674,6 +1675,7 @@ async function handleToolSkip(messageId: string, toolId: string) {
 
 .teammate-dm-wrapper {
   flex: 1;
+  min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
