@@ -306,6 +306,18 @@ function startSidebarResize(e: MouseEvent) {
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-lg);
   background: var(--bg-primary);
+
+  // Router 工卡挂点：卡顶提到 tab 行内（-46px = tab 行总高，挂绳 18px 从卡顶算起，
+  // 卡顶落在胶囊带的下沿附近）。中间层（chat-panel / 各视图 wrapper）平时靠
+  // overflow: hidden 兜底，这里只在 bot 布局放开，让挂绳能探进 tab 行；
+  // 最终裁切仍由本容器的圆角 overflow: hidden 承担。
+  --router-badge-top: -46px;
+
+  :deep(.chat-panel),
+  :deep(.super-agent-wrapper),
+  :deep(.teammate-dm-wrapper) {
+    overflow: visible;
+  }
 }
 
 // ── Tab 栏：openbot ui-sliding-tabs 胶囊分段控件（圆角容器 + 圆角 pill），与主聊天区同底色无分割线 ──

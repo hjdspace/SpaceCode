@@ -226,8 +226,10 @@ function toggle(): void {
 
 <style scoped lang="scss">
 .router-badge {
+  // 挂点由宿主布局决定：bot 布局里 .bot-main-card 把卡顶提到 tab 行内，
+  // 其他布局走默认值（消息区上沿）。
   position: absolute;
-  top: 4px;
+  top: var(--router-badge-top, 4px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
