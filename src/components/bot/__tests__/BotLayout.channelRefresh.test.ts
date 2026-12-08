@@ -61,7 +61,7 @@ const mocks = vi.hoisted(() => ({
   channel: {
     channels: [] as unknown[],
     archivedChannels: [] as unknown[],
-    channelById: vi.fn(() => null),
+    channelById: vi.fn((_id?: string): unknown => null),
     ensureLoaded: vi.fn(async () => {}),
     refresh: vi.fn(async () => {}),
     markRead: vi.fn(),
@@ -218,6 +218,40 @@ describe('BotLayout 新话题按钮', () => {
 
     const wrapper = await mountBotLayout()
     expect(wrapper.find('[data-testid="bot-new-topic-btn"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('BotLayout 频道 tab 身份', () => {
+  it('频道 tab 用成员头像堆叠替掉 # 图标', async () => {
+    mocks.channel.channelById.mockReturnValue({
+      channel: { id: 'ch-1', name: 'test' },
+      members: [
+        { memberId: 'tm-1', role: 'agent', addedAt: '' },
+        { memberId: 'tm-2', role: 'agent', addedAt: '' },
+      ],
+      lastMessage: null,
+      unreadCount: 0,
+    })
+    mocks.app.activeCenterTab = 'channel-ch-1'
+    mocks.app.centerTabs = [{ id: 'channel-ch-1', label: 'test', icon: null, closable: false }]
+
+    const wrapper = mount(BotLayout, {
+      global: {
+        stubs: {
+          ChatPanel: true,
+          TeammateAvatar: true,
+          CreateAgentModal: { name: 'CreateAgentModal', template: '<div />' },
+        },
+      },
+    })
+    await flushPromises()
+
+    const tab = wrapper.find('.bot-tab')
+    expect(tab.find('.channel-avatar-stack').exists()).toBe(true)
+    expect(tab.find('.channel-avatar-fallback').exists()).toBe(false)
+    expect(tab.text()).toContain('test')
+
     wrapper.unmount()
   })
 })
