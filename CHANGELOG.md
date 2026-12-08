@@ -1,3 +1,23 @@
+## [0.9.6](https://github.com/hjdspace/SpaceCode/compare/v0.9.5...v0.9.6) (2026-12-08)
+
+### Features
+
+- **bot:** 设置入口收进 tab 行并统一工作台配色
+
+### Bug Fixes
+
+- **team:** Linux 包按 glibc 2.28 基线编译 better-sqlite3，修复启动失败
+
+### Refactor
+
+- **bot:** 单页 tab 模型与 OpenBot 风格聊天 UI
+
+### Performance
+
+- **ui:** 全局兜底 prefers-reduced-motion，停用装饰动画
+- **chat:** 流式输出改为增量渲染并合并主进程增量事件
+- **engine:** 回收空闲会话并静默高频日志
+
 ## [0.9.5](https://github.com/hjdspace/SpaceCode/compare/v0.9.4...v0.9.5) (2026-12-08)
 
 ### Features
