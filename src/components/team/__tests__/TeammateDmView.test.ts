@@ -32,6 +32,7 @@ const turnMocks = vi.hoisted(() => ({
   sendMessage: vi.fn().mockResolvedValue(undefined),
   abort: vi.fn().mockResolvedValue(undefined),
   getIsLoading: vi.fn(() => false),
+  answerToolPrompt: vi.fn().mockResolvedValue(undefined),
   hasPendingPermissionForToolUse: vi.fn(() => false),
   allowPermission: vi.fn(),
   denyPermission: vi.fn(),
@@ -332,6 +333,47 @@ describe('TeammateDmView', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="dm-load-older"]').exists()).toBe(false)
+  })
+
+  it('routes tool card answers to the DM session itself, not currentSessionId', async () => {
+    mocks.teammates = [teammate('tm-1', { name: 'Scout' })]
+    const sid = await teammateDmSessionId('tm-1')
+    localStorage.setItem('chat_sessions_v2', JSON.stringify([{
+      id: sid,
+      title: 'Scout',
+      messages: [],
+      createdAt: 1,
+      updatedAt: 2,
+      workingDirectory: 'D:/repo',
+      processStatus: 'none',
+      isTabOpen: true,
+      lastActivityAt: 2,
+      mode: 'code',
+      sessionType: 'teammateDm',
+      dmTeammateId: 'tm-1',
+      systemPrompt: '指令-tm-1',
+    }]))
+    mocks.teamCommand.mockResolvedValue({
+      ok: true,
+      value: { messages: [{ id: 'm-1', role: 'assistant', content: '问', timestamp: 2 }], hasMore: false, oldestSeq: 1 },
+    })
+
+    const wrapper = mountView('tm-1')
+    await flushPromises()
+
+    // DM 会话是 activate:false 建的，从来不是 currentSessionId；卡片应答必须按它自己的 id 寻址，
+    // 否则 pending 询问查不到，答案会被错当成 tool_result 写回 stdin（点了没反应）。
+    const list = wrapper.findComponent(MessageList)
+    list.vm.$emit('tool-submit', 'm-1', 'tu-1', { answers: { q: 'a' } })
+    await flushPromises()
+    expect(turnMocks.answerToolPrompt).toHaveBeenCalledWith(sid, 'm-1', 'tu-1', {
+      kind: 'submit',
+      updatedInput: { answers: { q: 'a' } },
+    })
+
+    list.vm.$emit('tool-skip', 'm-1', 'tu-1')
+    await flushPromises()
+    expect(turnMocks.answerToolPrompt).toHaveBeenLastCalledWith(sid, 'm-1', 'tu-1', { kind: 'skip' })
   })
 
   it('never creates tickets during DM send flows', async () => {

@@ -37,6 +37,15 @@ export interface TurnState {
 }
 
 /**
+ * 工具卡片的应答决定：
+ * - `submit` 携带合并后的 updatedInput（AskUserQuestion 的 answers、ExitPlanMode 的 plan 等）；
+ * - `skip` 表示用户不回答。
+ */
+export type ToolPromptDecision =
+  | { kind: 'submit'; updatedInput: Record<string, unknown> }
+  | { kind: 'skip'; message?: string }
+
+/**
  * sendMessage 遇到同会话已有在飞回合时抛出：这条正文不会被派发给引擎。
  * 调用方应改用 steerPendingMessage（立即发送）或等回合收口后重发。
  */

@@ -23,7 +23,7 @@ import {
 import { useAutoRetry } from '@/composables/useAutoRetry'
 import type { GenuiSubmissionUserMessageMetadata } from '@/types/genui'
 import type { ElectronClaudeCodeAPI } from '@/types/electron'
-import { TurnInFlightError, type PendingMessage, type TurnState } from './types'
+import { TurnInFlightError, type PendingMessage, type ToolPromptDecision, type TurnState } from './types'
 import type {
   EngineAssistantPayload,
   EngineResultPayload,
@@ -1232,6 +1232,54 @@ export function useTurnStore(injectedApi?: unknown) {
       }
     }
 
+    /**
+     * 工具卡「提交 / 跳过」的统一应答入口。
+     *
+     * 引擎对这类工具先发 `can_use_tool` 询问，只有针对该 requestId 的 control_response
+     * （allowPermission / denyPermission）能解除阻塞；submitToolAnswer / skipToolAnswer
+     * 是另一条通道（把 tool_result 写回 stdin），在没有待答询问时才成立。两者混用会
+     * 表现为「提交成功、卡片不消失、助手不回复」。
+     *
+     * 寻址必须用面板自己的 sessionId：DM 会话是 activate:false 创建的，从来不是
+     * currentSessionId；回退会让 pending 查不到，整条应答错走 tool_result 通道。
+     * 会话内查不到时再按 toolUseId 跨会话找回（引擎生成的 id 全局唯一），并按该请求
+     * 实际所属的会话作答。
+     */
+    async function answerToolPrompt(
+      sessionId: string | null | undefined,
+      messageId: string,
+      toolUseId: string,
+      decision: ToolPromptDecision,
+    ): Promise<void> {
+      const sid = sessionId || sessionStore.currentSessionId
+      if (!sid) return
+
+      const pending = getPendingPermissionForToolUse(toolUseId, sid)
+        ?? findPendingPermissionByToolUse(toolUseId)
+      if (pending) {
+        if (decision.kind === 'submit') {
+          await allowPermission(messageId, toolUseId, decision.updatedInput, undefined, undefined, pending.sessionId)
+        } else {
+          await denyPermission(
+            messageId,
+            toolUseId,
+            decision.message ?? i18n.global.t('chatPanel.userSkippedQuestions'),
+            {},
+            pending.sessionId,
+          )
+        }
+        return
+      }
+
+      // 引擎已自动批准这次工具调用（没有待答的 can_use_tool）：走工具自答通道。
+      if (decision.kind === 'submit') {
+        const answers = (decision.updatedInput?.answers as Record<string, string> | undefined) ?? {}
+        await submitToolAnswer(sid, messageId, toolUseId, answers)
+      } else {
+        await skipToolAnswer(sid, messageId, toolUseId)
+      }
+    }
+
     async function skipToolAnswer(sessionId: string, messageId: string, toolCallId: string): Promise<void> {
       const sid = sessionId
       if (!sid) return
@@ -1617,6 +1665,7 @@ export function useTurnStore(injectedApi?: unknown) {
       sendGoalContinuation,
       submitToolAnswer,
       skipToolAnswer,
+      answerToolPrompt,
       allowPermission,
       denyPermission,
       getPendingPermissionForToolUse,

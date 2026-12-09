@@ -278,20 +278,11 @@ async function handleStop() {
 
 // ── 工具事件转发 ──
 async function handleToolSubmit(messageId: string, toolId: string, updatedInput: Record<string, unknown>) {
-  if (turnStore.hasPendingPermissionForToolUse(toolId)) {
-    await turnStore.allowPermission(messageId, toolId, updatedInput)
-    return
-  }
-  const answers = (updatedInput?.answers as Record<string, string> | undefined) ?? {}
-  await turnStore.submitToolAnswer(props.sessionId, messageId, toolId, answers)
+  await turnStore.answerToolPrompt(props.sessionId, messageId, toolId, { kind: 'submit', updatedInput })
 }
 
 async function handleToolSkip(messageId: string, toolId: string) {
-  if (turnStore.hasPendingPermissionForToolUse(toolId)) {
-    await turnStore.denyPermission(messageId, toolId, 'User skipped')
-    return
-  }
-  await turnStore.skipToolAnswer(props.sessionId, messageId, toolId)
+  await turnStore.answerToolPrompt(props.sessionId, messageId, toolId, { kind: 'skip' })
 }
 
 function handleRewind(_message: Message) {

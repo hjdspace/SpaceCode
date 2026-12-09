@@ -775,24 +775,11 @@ async function executeRouterCommand(command: string, args: string, sid: string):
 
 // ── 工具问答 / 授权：与主聊天同源，按 routerSessionId 寻址 ──
 async function handleToolSubmit(messageId: string, toolId: string, updatedInput: Record<string, unknown>) {
-  const sid = routerSessionId.value
-  if (!sid) return
-  if (turnStore.hasPendingPermissionForToolUse(toolId)) {
-    await turnStore.allowPermission(messageId, toolId, updatedInput)
-    return
-  }
-  const answers = (updatedInput?.answers as Record<string, string> | undefined) ?? {}
-  await turnStore.submitToolAnswer(sid, messageId, toolId, answers)
+  await turnStore.answerToolPrompt(routerSessionId.value, messageId, toolId, { kind: 'submit', updatedInput })
 }
 
 async function handleToolSkip(messageId: string, toolId: string) {
-  const sid = routerSessionId.value
-  if (!sid) return
-  if (turnStore.hasPendingPermissionForToolUse(toolId)) {
-    await turnStore.denyPermission(messageId, toolId, 'User skipped')
-    return
-  }
-  await turnStore.skipToolAnswer(sid, messageId, toolId)
+  await turnStore.answerToolPrompt(routerSessionId.value, messageId, toolId, { kind: 'skip' })
 }
 </script>
 

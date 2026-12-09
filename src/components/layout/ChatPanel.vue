@@ -1598,35 +1598,18 @@ function handleOpenSkills() {
 
 // 处理工具提交（AskUserQuestion / 任何 behavior:'ask' 工具）
 //
-// 卡片现在传的是「更新后的 updatedInput」（含 answers / plan / 等等），
-// 直接对应 engine PermissionAllowResult.updatedInput 的语义。
-// 我们走新的 control_response 通道：turnStore.allowPermission。
+// 卡片传的是「更新后的 updatedInput」（含 answers / plan / 等等），
+// 对应 engine PermissionAllowResult.updatedInput 的语义。查 pending 与应答都按
+// 面板自己的会话寻址：嵌入式面板显示的会话往往不是 currentSessionId。
 async function handleToolSubmit(messageId: string, toolId: string, updatedInput: Record<string, unknown>) {
   console.log('[ChatPanel] Tool submit:', { messageId, toolId, updatedInput })
-
-  // 按面板自己的会话查/答：嵌入式面板（接管面板、侧边任务）显示的会话
-  // 往往不是 currentSessionId，回落到默认值会把应答送进另一条会话。
-  if (turnStore.hasPendingPermissionForToolUse(toolId, paneSessionId.value)) {
-    await turnStore.allowPermission(messageId, toolId, updatedInput, undefined, undefined, paneSessionId.value)
-    return
-  }
-
-  // Fallback：极少数遗留路径下没有 pending permission（例如 engine 端走
-  // 工具自调用流程，permission 已被自动批准），把 answers 当作 tool_result 推回。
-  const answers = (updatedInput?.answers as Record<string, string> | undefined) ?? {}
-  await turnStore.submitToolAnswer(paneSessionId.value, messageId, toolId, answers)
+  await turnStore.answerToolPrompt(paneSessionId.value, messageId, toolId, { kind: 'submit', updatedInput })
 }
 
 // 处理工具跳过（AskUserQuestion / 任何 behavior:'ask' 工具）
 async function handleToolSkip(messageId: string, toolId: string) {
   console.log('[ChatPanel] Tool skip:', { messageId, toolId })
-
-  if (turnStore.hasPendingPermissionForToolUse(toolId, paneSessionId.value)) {
-    await turnStore.denyPermission(messageId, toolId, t('chatPanel.userSkippedQuestions'), {}, paneSessionId.value)
-    return
-  }
-  // Fallback for legacy path
-  await turnStore.skipToolAnswer(paneSessionId.value, messageId, toolId)
+  await turnStore.answerToolPrompt(paneSessionId.value, messageId, toolId, { kind: 'skip' })
 }
 
 </script>

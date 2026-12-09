@@ -43,6 +43,7 @@ const probe = vi.hoisted(() => ({
   watchRouterStatus: vi.fn().mockReturnValue(() => {}),
   routerRunning: false,
   getIsLoading: vi.fn(() => false),
+  answerToolPrompt: vi.fn().mockResolvedValue(undefined),
   addMessage: vi.fn().mockResolvedValue(undefined),
   getDisplayMessages: vi.fn<() => Message[]>(() => []),
   getSessionMessages: vi.fn(() => []),
@@ -189,6 +190,7 @@ vi.mock('@/stores/turn', () => ({
     getIsLoading: probe.getIsLoading,
     isEngineStarting: () => false,
     getMcpFailures: () => [],
+    answerToolPrompt: probe.answerToolPrompt,
     hasPendingPermissionForToolUse: () => false,
     allowPermission: vi.fn(),
     denyPermission: vi.fn(),
@@ -535,6 +537,24 @@ describe('SuperAgentView router conversation wiring', () => {
     expect(wrapper.findComponent(MessageList).props('presentation')).toBe('im')
     // Router 是单助手宿主：宿主直接给出作者名，气泡上方才能显示头像+名字
     expect(wrapper.findComponent(MessageList).props('assistantAuthorName')).toBe('team.routerName')
+    wrapper.unmount()
+  })
+
+  it('工具卡应答按 Router 会话寻址（不走 currentSessionId 回退）', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    const list = wrapper.findComponent(MessageList)
+    list.vm.$emit('tool-submit', 'msg-1', 'tu-1', { answers: { q: 'a' } })
+    await flushPromises()
+    expect(probe.answerToolPrompt).toHaveBeenCalledWith('router-1', 'msg-1', 'tu-1', {
+      kind: 'submit',
+      updatedInput: { answers: { q: 'a' } },
+    })
+
+    list.vm.$emit('tool-skip', 'msg-1', 'tu-1')
+    await flushPromises()
+    expect(probe.answerToolPrompt).toHaveBeenLastCalledWith('router-1', 'msg-1', 'tu-1', { kind: 'skip' })
     wrapper.unmount()
   })
 

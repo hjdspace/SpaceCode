@@ -1088,6 +1088,74 @@ describe('Turn 权限裁决', () => {
 
     expect(fake.claudeCode.denyPermission).toHaveBeenCalledWith('sess-pane', 'req1', 'nope', {})
   })
+
+  describe('answerToolPrompt', () => {
+    it('DM 会话不是 currentSessionId 时，提交答案走 allowPermission 而不是 submitToolAnswer', async () => {
+      const fake = makeFakeApi()
+      const { useTurnStore } = await import('../turn')
+      const turn = useTurnStore(fake as any)
+      const sessionStore = useChatSessionStore()
+      sessionStore.createSession('Chat', undefined, 'sess-chat')
+      sessionStore.createSession('Scout', undefined, 'sess-dm', { sessionType: 'teammateDm', activate: false })
+      sessionStore.selectSession('sess-chat')
+      const msg = sessionStore.addMessage({ role: 'assistant', content: '', toolCalls: [{ id: 'tu-dm', name: 'AskUserQuestion', input: {}, status: 'running', startTime: 0, endTime: 0 }] }, 'sess-dm')
+
+      fake._handlers.onPermissionRequest({ sessionId: 'sess-dm', data: { toolUseId: 'tu-dm', toolName: 'AskUserQuestion', requestId: 'req-dm' } })
+      const updatedInput = { questions: [{ question: 'q', options: [] }], answers: { q: 'a' } }
+      await turn.answerToolPrompt('sess-dm', msg.id, 'tu-dm', { kind: 'submit', updatedInput })
+
+      expect(fake.claudeCode.allowPermission).toHaveBeenCalledWith('sess-dm', 'req-dm', updatedInput, undefined, undefined)
+      expect(fake.claudeCode.submitToolAnswer).not.toHaveBeenCalled()
+      expect(turn.hasPendingPermissionForToolUse('tu-dm', 'sess-dm')).toBe(false)
+      const updated = sessionStore.sessions.find(s => s.id === 'sess-dm')!.messages.find(m => m.id === msg.id)!
+      expect(updated.toolCalls!.find(t => t.id === 'tu-dm')!.status).toBe('completed')
+    })
+
+    it('跳过走 denyPermission，不往 stdin 写 tool_result', async () => {
+      const fake = makeFakeApi()
+      const { useTurnStore } = await import('../turn')
+      const turn = useTurnStore(fake as any)
+      const sessionStore = useChatSessionStore()
+      sessionStore.createSession('Scout', undefined, 'sess-dm', { sessionType: 'teammateDm', activate: false })
+      const msg = sessionStore.addMessage({ role: 'assistant', content: '', toolCalls: [{ id: 'tu-dm', name: 'AskUserQuestion', input: {}, status: 'running', startTime: 0, endTime: 0 }] }, 'sess-dm')
+
+      fake._handlers.onPermissionRequest({ sessionId: 'sess-dm', data: { toolUseId: 'tu-dm', toolName: 'AskUserQuestion', requestId: 'req-dm' } })
+      await turn.answerToolPrompt('sess-dm', msg.id, 'tu-dm', { kind: 'skip' })
+
+      expect(fake.claudeCode.denyPermission).toHaveBeenCalledWith('sess-dm', 'req-dm', expect.any(String), {})
+      expect(fake.claudeCode.skipToolAnswer).not.toHaveBeenCalled()
+    })
+
+    it('会话内查不到 pending 时按 toolUseId 跨会话找回，并把 control_response 送回它真正所属的会话', async () => {
+      const fake = makeFakeApi()
+      const { useTurnStore } = await import('../turn')
+      const turn = useTurnStore(fake as any)
+      const sessionStore = useChatSessionStore()
+      sessionStore.createSession('Scout', undefined, 'sess-dm', { sessionType: 'teammateDm', activate: false })
+      const msg = sessionStore.addMessage({ role: 'assistant', content: '', toolCalls: [{ id: 'tu-dm', name: 'AskUserQuestion', input: {}, status: 'running', startTime: 0, endTime: 0 }] }, 'sess-dm')
+
+      fake._handlers.onPermissionRequest({ sessionId: 'sess-dm', data: { toolUseId: 'tu-dm', toolName: 'AskUserQuestion', requestId: 'req-dm' } })
+      // 面板传了个不对的会话 id：不能因此掉进 tool_result 通道
+      await turn.answerToolPrompt('sess-other', msg.id, 'tu-dm', { kind: 'submit', updatedInput: { answers: { q: 'a' } } })
+
+      expect(fake.claudeCode.allowPermission).toHaveBeenCalledWith('sess-dm', 'req-dm', { answers: { q: 'a' } }, undefined, undefined)
+      expect(fake.claudeCode.submitToolAnswer).not.toHaveBeenCalled()
+    })
+
+    it('没有任何 pending 询问（引擎自动批准）时回落到 submitToolAnswer', async () => {
+      const fake = makeFakeApi()
+      const { useTurnStore } = await import('../turn')
+      const turn = useTurnStore(fake as any)
+      const sessionStore = useChatSessionStore()
+      sessionStore.createSession('Scout', undefined, 'sess-dm', { sessionType: 'teammateDm', activate: false })
+      const msg = sessionStore.addMessage({ role: 'assistant', content: '', toolCalls: [{ id: 'tu-dm', name: 'Read', input: {}, status: 'running', startTime: 0, endTime: 0 }] }, 'sess-dm')
+
+      await turn.answerToolPrompt('sess-dm', msg.id, 'tu-dm', { kind: 'submit', updatedInput: { answers: { q: 'a' } } })
+
+      expect(fake.claudeCode.allowPermission).not.toHaveBeenCalled()
+      expect(fake.claudeCode.submitToolAnswer).toHaveBeenCalledWith('sess-dm', 'tu-dm', { q: 'a' })
+    })
+  })
 })
 
 describe('Turn pending messages', () => {
