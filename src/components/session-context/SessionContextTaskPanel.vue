@@ -561,8 +561,9 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
 <style lang="scss" scoped>
 .sc-right-panel {
   flex-shrink: 0;
-  background: var(--bg-primary);
-  border-left: 1px solid var(--surface-border);
+  // 与所在聊天卡片同一表面：只在左侧保留一条细分隔线
+  background: var(--shell-panel);
+  border-left: 1px solid var(--border-default);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -857,7 +858,7 @@ watch(() => [sessionContext.rightPanelView, sessionContext.showRightPanel], () =
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--text-secondary);
-  background: var(--bg-primary);
+  background: var(--shell-panel);
   position: sticky;
   top: 0;
   z-index: 1;

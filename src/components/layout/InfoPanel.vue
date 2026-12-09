@@ -523,11 +523,28 @@ watch(() => appStore.webviewUrl, () => {
   position: relative;
   animation: slideInRight var(--transition-normal) ease-out;
 
+  /*
+   * 全屏：铺满主内容区，沿用中央聊天卡的白色表面。
+   * 否则会退回玻璃层（--surface-glass 透出画布色）+ 灰色 tab 条。
+   */
   &.fullscreen {
     width: auto;
     min-width: 0;
     max-width: none;
     flex: 1;
+    background: var(--shell-panel);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+
+    // tab 条与面板同底色，不再是一条独立的灰色带
+    :deep(.info-panel-tab-bar) {
+      background: transparent;
+    }
+
+    // 活跃 tab 与内容区同一表面
+    :deep(.info-tab.active) {
+      background: var(--shell-panel);
+    }
   }
 
   /*

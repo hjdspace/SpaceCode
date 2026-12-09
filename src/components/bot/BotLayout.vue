@@ -1,7 +1,11 @@
 <template>
   <div class="bot-layout">
     <!-- 侧边栏、tab 行与聊天区同属一张圆角卡片；侧边栏与聊天区之间只留一条竖线 -->
-    <div class="bot-workbench">
+    <div
+      class="bot-workbench"
+      :class="{ 'has-info-panel': infoPanelDocked }"
+      v-show="!appStore.infoPanelFullscreen"
+    >
       <!-- 左栏：IM 风格侧边栏 -->
       <BotSidebar
         :style="{ width: sidebarWidth + 'px' }"
@@ -126,22 +130,21 @@
       </div>
     </div>
 
-    <!-- 右侧拖拽分隔条 -->
+    <!-- 右侧拖拽分隔条：与主聊天区共用同一张卡片的分隔线，全屏时让位 -->
     <div
-      v-if="!showCreateAgent && (appStore.infoPanelVisible || appStore.infoPanelTabs.length > 0)"
-      class="bot-resize-handle"
+      v-if="infoPanelDocked"
+      class="bot-panel-divider"
       @mousedown="startRightResize"
+      :class="{ active: isRightResizing }"
     />
 
-    <!-- 右栏：保留原有 InfoPanel -->
-    <div
+    <!-- 右栏：保留原有 InfoPanel；停靠时与工作台拼成同一张卡片 -->
+    <InfoPanel
       v-if="!showCreateAgent && (appStore.infoPanelVisible || appStore.infoPanelTabs.length > 0)"
       v-show="appStore.infoPanelVisible"
-      class="bot-right-panel"
-      :style="{ width: rightWidth + 'px' }"
-    >
-      <InfoPanel :class="{ 'info-panel-fullscreen': appStore.infoPanelFullscreen }" />
-    </div>
+      :class="{ 'info-panel-docked': infoPanelDocked }"
+      :style="appStore.infoPanelFullscreen ? undefined : { width: rightWidth + 'px' }"
+    />
 
     <!-- 新建频道弹窗 -->
     <CreateChannelModal
@@ -378,6 +381,7 @@ function handleFolderCreated() {
 // ── 右侧面板拖拽（复用通用 composable）──
 const {
   size: rightWidth,
+  isResizing: isRightResizing,
   onMousedown: startRightResize,
 } = useResizablePanel({
   initial: 560,
@@ -386,6 +390,10 @@ const {
   direction: 'horizontal',
   reverse: true,
 })
+
+/** 停靠态：右侧面板与工作台拼成同一张卡片（全屏时各占整行）。 */
+const infoPanelDocked = computed(() =>
+  !showCreateAgent.value && appStore.infoPanelVisible && !appStore.infoPanelFullscreen)
 
 // ── 左侧侧边栏拖拽 ──
 const sidebarWidth = ref(280)
@@ -436,10 +444,18 @@ function startSidebarResize(e: MouseEvent) {
   display: flex;
   margin: 8px;
   overflow: hidden;
-  border: 1px solid var(--surface-border);
+  border: 1px solid var(--shell-panel-border);
   border-radius: var(--radius-xl);
   background: var(--shell-panel);
   box-shadow: var(--shell-panel-shadow);
+}
+
+// 右面板停靠时，工作台让出右半边：与右面板拼成同一张卡片，交接处不画边
+.bot-workbench.has-info-panel {
+  margin-right: 0;
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .bot-main {
@@ -698,11 +714,41 @@ function startSidebarResize(e: MouseEvent) {
   }
 }
 
-.bot-right-panel {
+/*
+ * 工作台与右面板之间的分隔条：本身是同一张卡片的一部分（面板底色），
+ * 上下补齐卡片的横边框，中线画一条 1px 竖线；拖动/悬停只高亮这条线。
+ * 与主界面 App.vue 的 .panel-divider 保持同一套外观。
+ */
+.bot-panel-divider {
+  position: relative;
+  z-index: 2;
+  width: 5px;
   flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-left: 1px solid var(--surface-border);
+  margin: 8px 0;
+  cursor: col-resize;
+  background:
+    linear-gradient(var(--shell-panel-border), var(--shell-panel-border)) top left / 100% 1px no-repeat,
+    linear-gradient(var(--shell-panel-border), var(--shell-panel-border)) bottom left / 100% 1px no-repeat,
+    var(--shell-panel);
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    // 落在整像素上，避免 1px 线被抗锯齿摊成两条半透明线
+    left: calc(50% - 0.5px);
+    width: 1px;
+    background: var(--border-default);
+    transition: background var(--transition-fast);
+  }
+
+  &:hover::after {
+    background: var(--border-strong);
+  }
+
+  &.active::after {
+    background: var(--accent-primary);
+  }
 }
 </style>

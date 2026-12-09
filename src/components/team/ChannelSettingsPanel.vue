@@ -312,7 +312,8 @@ function removeDirectory(path: string): void {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  background: var(--bg-primary);
+  // 作为 InfoPanel 停靠/全屏时的内容：沿用面板自身的白色表面，不再叠一层灰底
+  background: var(--shell-panel);
 }
 
 .settings-header {
