@@ -35,7 +35,7 @@
           :class="{ active: isLeftResizing }"
           :style="{ display: appStore.sidebarCollapsed || appStore.infoPanelFullscreen ? 'none' : 'block' }"
         ></div>
-        <div class="center-panel" v-show="!appStore.infoPanelFullscreen">
+        <div class="center-panel" :class="{ 'has-info-panel': infoPanelDocked }" v-show="!appStore.infoPanelFullscreen">
           <OnboardingBanner v-if="!appStore.showSettings" />
           <div class="center-content">
             <SkillsManager v-if="appStore.showSkillsManager" />
@@ -71,14 +71,14 @@
         </div>
         <div
           v-if="!appStore.showSkillsManager && !appStore.showOldSkills && appStore.infoPanelVisible && !appStore.infoPanelFullscreen"
-          class="resize-handle vertical"
+          class="resize-handle vertical panel-divider"
           @mousedown="startRightResize"
           :class="{ active: isRightResizing }"
         ></div>
         <InfoPanel
           v-if="!appStore.showSkillsManager && !appStore.showOldSkills && (appStore.infoPanelVisible || appStore.infoPanelTabs.length > 0)"
           v-show="appStore.infoPanelVisible"
-          :class="{ 'info-panel-fullscreen': appStore.infoPanelFullscreen }"
+          :class="{ 'info-panel-fullscreen': appStore.infoPanelFullscreen, 'info-panel-docked': infoPanelDocked }"
           :style="appStore.infoPanelFullscreen ? undefined : { width: rightWidth + 'px' }"
         />
       </template>
@@ -102,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, ref, onMounted, onUnmounted, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, ref, onMounted, onUnmounted, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
@@ -311,6 +311,14 @@ const {
     }
   },
 })
+
+// 右面板停靠在主聊天区右侧时，两者拼成同一张圆角面板，由拖拽分隔条画一条竖线
+const infoPanelDocked = computed(() =>
+  appStore.infoPanelVisible &&
+  !appStore.infoPanelFullscreen &&
+  !appStore.showSkillsManager &&
+  !appStore.showOldSkills
+)
 
 // 退出全屏时恢复全屏前的面板宽度
 watch(() => appStore.infoPanelFullscreen, (fullscreen) => {
@@ -575,6 +583,14 @@ onUnmounted(() => {
   box-shadow: var(--shell-panel-shadow);
 }
 
+/* 右面板停靠时，聊天面板让出右半边：与右面板拼成同一张卡片，交接处不画边 */
+.center-panel.has-info-panel {
+  margin-right: 0;
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .info-panel-fullscreen {
   flex: 1 !important;
   width: auto !important;
@@ -675,6 +691,40 @@ onUnmounted(() => {
     }
 
     &.active {
+      background: var(--accent-primary);
+    }
+  }
+
+  /*
+   * 聊天区与右面板之间的分隔条：本身是同一张卡片的一部分（面板底色），
+   * 上下补齐卡片的横边框，中线画一条 1px 竖线；拖动/悬停只高亮这条线。
+   */
+  &.vertical.panel-divider {
+    position: relative;
+    z-index: 2;
+    margin: 8px 0;
+    background:
+      linear-gradient(var(--shell-panel-border), var(--shell-panel-border)) top left / 100% 1px no-repeat,
+      linear-gradient(var(--shell-panel-border), var(--shell-panel-border)) bottom left / 100% 1px no-repeat,
+      var(--shell-panel);
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      // 落在整像素上，避免 1px 线被抗锯齿摊成两条半透明线
+      left: calc(50% - 0.5px);
+      width: 1px;
+      background: var(--border-default);
+      transition: background var(--transition-fast);
+    }
+
+    &:hover::after {
+      background: var(--border-strong);
+    }
+
+    &.active::after {
       background: var(--accent-primary);
     }
   }

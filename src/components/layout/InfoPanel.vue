@@ -529,6 +529,33 @@ watch(() => appStore.webviewUrl, () => {
     max-width: none;
     flex: 1;
   }
+
+  /*
+   * 停靠在主聊天区右侧：与中央聊天卡片共用同一张面板 —— 同底色、同外框，
+   * 左侧交给拖拽分隔条的 1px 竖线，不再用玻璃层透出画布色。
+   */
+  &.info-panel-docked {
+    height: auto;
+    margin: 8px 8px 8px 0;
+    overflow: hidden;
+    background: var(--shell-panel);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 1px solid var(--shell-panel-border);
+    border-left: none;
+    border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
+    box-shadow: var(--shell-panel-shadow);
+
+    // tab 条与面板同底色，不再是一条独立的灰色带
+    :deep(.info-panel-tab-bar) {
+      background: transparent;
+    }
+
+    // 活跃 tab 与内容区同一表面（衬在下方的白色面板上）
+    :deep(.info-tab.active) {
+      background: var(--shell-panel);
+    }
+  }
 }
 
 .panel-content {
