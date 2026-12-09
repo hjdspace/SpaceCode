@@ -216,4 +216,44 @@ describe('chatSession hydrate race protection', () => {
       previewUrl: 'data:image/png;base64,zzz',
     })
   })
+
+  /**
+   * 转录瘦身的回归：localStorage 里落盘的 slim 记录（content=''，只留
+   * role+timestamp+metadata）仍要驱动 hydrate 的前端 metadata 位置合并 ——
+   * duration 用时/卡片状态是 JSONL 重建不了的，位置序列是唯一对齐依据。
+   */
+  it('merges frontend metadata from slim persisted records onto JSONL-restored messages by assistant position', async () => {
+    mocks.getFullSession.mockResolvedValue({
+      messages: [
+        { type: 'user', uuid: 'u1', timestamp: '2026-12-09T01:00:00.000Z', message: { role: 'user', content: '你好' } },
+        { type: 'assistant', uuid: 'a1', timestamp: '2026-12-09T01:00:05.000Z', message: { role: 'assistant', content: '第一轮回复' } },
+        { type: 'user', uuid: 'u2', timestamp: '2026-12-09T01:01:00.000Z', message: { role: 'user', content: '再写个测试' } },
+        { type: 'assistant', uuid: 'a2', timestamp: '2026-12-09T01:01:05.000Z', message: { role: 'assistant', content: '第二轮回复' } },
+      ],
+    })
+
+    // seed 成 prepareSessionsForStorage 瘦身后回读的形状：正文为空、骨架保留
+    seedSession('slim-1', {
+      messages: [
+        { id: 'm1', role: 'user', content: '', timestamp: 1 },
+        { id: 'm2', role: 'assistant', content: '', timestamp: 2 },
+        { id: 'm3', role: 'user', content: '', timestamp: 3 },
+        {
+          id: 'm4', role: 'assistant', content: '', timestamp: 4,
+          metadata: { duration: 424242, genUiCards: [{ id: 'card-1', schema: {}, protocolVersion: 1 }] },
+        },
+      ],
+    })
+    const store = useChatSessionStore()
+
+    await store.selectSession('slim-1')
+    await flushMicrotasks()
+
+    const msgs = store.sessions.find(s => s.id === 'slim-1')!.messages
+    expect(msgs).toHaveLength(4)
+    expect(msgs.map(m => m.content)).toEqual(['你好', '第一轮回复', '再写个测试', '第二轮回复'])
+    // 末位 assistant（位置 1）按位置合并回 duration 与卡片记录
+    expect(msgs[3].metadata?.duration).toBe(424242)
+    expect(msgs[3].metadata?.genUiCards).toEqual([{ id: 'card-1', schema: {}, protocolVersion: 1 }])
+  })
 })

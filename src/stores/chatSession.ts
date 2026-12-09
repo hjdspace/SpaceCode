@@ -523,6 +523,9 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       for (const session of sessions.value) {
         const entry = historyById.get(session.id)
         if (!entry) continue
+        // 历史清单来自引擎转录目录：命中的会话都有 JSONL 真相源，打标后落盘
+        // 走转录瘦身（老会话可能没有 engineSessionId，但转录按会话 id 存在）。
+        session.transcriptBacked = true
         if (!session.engineType && entry.engineType) {
           session.engineType = entry.engineType
           if (entry.engineSessionId) session.engineSessionId = entry.engineSessionId
@@ -562,6 +565,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
           // （通常是 claude-code）接管，续聊接不到原来的 pi 会话文件。
           engineType: entry.engineType,
           engineSessionId: entry.engineSessionId,
+          // 从转录目录恢复出的条目天然有 JSONL 真相源
+          transcriptBacked: true,
           processStatus: 'none',
           isTabOpen: false,
           lastActivityAt: timestamp,

@@ -84,6 +84,10 @@ export async function hydrateSessionsFromJsonl(sessions: Session[], messageIdsAt
       const restoredMessages = buildMessagesFromHistory(fullSession.messages as unknown[])
       if (restoredMessages.length === 0) continue
 
+      // 转录确认存在：打标后落盘走转录瘦身（sessionPersistence），
+      // 只持久化 JSONL 重建不了的前端 metadata 与尾部正文。
+      session.transcriptBacked = true
+
       // ★ 竞态保护：hydrate 是 selectSession 中 fire-and-forget 的异步任务，getFullSession
       // 读取 + 解析 635KB+ JSONL 的耗时窗口内，用户可能已经发送了新消息（turn 启动会同步把
       // processStatus 置为 'active'/'starting'）。此时本地消息比 JSONL 快照新（快照甚至是在

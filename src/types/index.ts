@@ -311,6 +311,12 @@ export interface Session {
   updatedAt: number
   workingDirectory?: string
   engineSessionId?: string
+  /**
+   * 引擎侧存在该会话的 JSONL 转录（hydrate 可整体重建消息）。
+   * 由 boot 时与引擎历史对账（recoverSessionsFromHistory）或 hydrate 成功时打标，
+   * 落盘据此做转录瘦身：只持久化 JSONL 重建不了的部分（见 sessionPersistence）。
+   */
+  transcriptBacked?: boolean
   /** Engine that currently owns the live process for this session (if any). */
   engineType?: SessionEngineType
   /** Engine source (bundled vs installed) used when starting this session. */

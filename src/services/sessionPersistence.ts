@@ -21,6 +21,27 @@ const TOOL_OUTPUT_PERSIST_LIMIT = 4_000
 const REASONING_PERSIST_LIMIT = 2_000
 const TIMELINE_CONTENT_PERSIST_LIMIT = 1_000
 
+/**
+ * 引擎会话（有 engineSessionId = 引擎侧存在 JSONL 转录）在 localStorage 里
+ * 尾部保留完整消息的条数。
+ *
+ * 消息真相源是引擎转录，selectSession 时 hydrateSessionsFromJsonl 整体重建；
+ * localStorage 里的全文只是冗余副本。全量深拷贝 + JSON.stringify + 压缩在
+ * 渲染主线程上随已水合会话数线性增长（实测 4 个大会话 ≈ 0.5-0.9s/次），
+ * 切会话 / 打字 / 滚轮期间触发时全应用冻结。尾部几条正文只用于转录缺失
+ * （被删 / 解析失败）时的兜底显示。
+ */
+const TRANSCRIPT_BACKED_TAIL = 6
+/**
+ * 队友转录尾部正文的截断上限（比消息的 8KB 更紧）：转录尾部只承担
+ * 「重开面板瞬间的显示连续性」，完整历史由 hydrate 从 JSONL 重建。
+ * 实测未截断的尾部（tool 输出留在正文里，均 16KB/条）让 210 个会话的
+ * 转录合计超 1MB，把 payload 顶过配额、降级阶梯每档重序列化。
+ */
+const TRANSCRIPT_TAIL_CONTENT_LIMIT = 2_000
+/** 转录尾部每条消息保留的工具调用条数（每条输出再截到上面的上限）。 */
+const TRANSCRIPT_TAIL_TOOL_CALLS = 3
+
 // ============================================================
 // Types
 // ============================================================
@@ -193,20 +214,32 @@ export function stripPersistedPayload(
   }))
 }
 
+function isTranscriptBacked(session: Session): boolean {
+  return session.transcriptBacked === true || !!session.engineSessionId
+}
+
 /**
  * 保留全部会话索引，只清空消息体。
  *
  * localStorage 是左栏会话索引的唯一来源；超配额时删整条会话会让用户
  * 永久丢失会话身份（pi 尤其明显：它的历史只认 SpaceCode sessionId）。
  * 消息可以从引擎 JSONL 重新水合，索引丢了就找不回来。
+ *
+ * 已打标（transcriptBacked）的会话只清尾部正文、保留骨架记录：骨架里的
+ * 前端 metadata（用时/用量/卡片状态）是 JSONL 重建不了的，hydrate 的位置
+ * 合并靠它恢复，清零就永久丢失。
  */
 export function clearSessionMessages(sessions: Session[]): Session[] {
-  return sessions.map(session =>
-    session.messages.length === 0 ? session : { ...session, messages: [] },
-  )
+  return sessions.map(session => {
+    if (session.messages.length === 0) return session
+    if (isTranscriptBacked(session)) {
+      return { ...session, messages: session.messages.map(msg => slimPersistedMessage(msg)) }
+    }
+    return { ...session, messages: [] }
+  })
 }
 
-/** 只保留最近 keepCount 条会话的消息，其余会话保留索引。 */
+/** 只保留最近 keepCount 条会话的消息，其余会话保留索引（已打标的保留骨架）。 */
 export function keepRecentSessionMessages(sessions: Session[], keepCount: number): Session[] {
   const recentIds = new Set(
     [...sessions]
@@ -214,11 +247,14 @@ export function keepRecentSessionMessages(sessions: Session[], keepCount: number
       .slice(0, Math.max(0, keepCount))
       .map(session => session.id),
   )
-  return sessions.map(session =>
-    recentIds.has(session.id) || session.messages.length === 0
-      ? session
-      : { ...session, messages: [] },
-  )
+  return sessions.map(session => {
+    if (recentIds.has(session.id) || session.messages.length === 0) return session
+    if (isTranscriptBacked(session)) {
+      // prepare 阶段已瘦身，这里保持骨架（slim 记录 + 尾部）不动即可
+      return session
+    }
+    return { ...session, messages: [] }
+  })
 }
 
 export function cleanupOldSessions(
@@ -313,17 +349,134 @@ export function buildStoragePayload(sessions: Session[]): { payload: string; com
  * 合并为单次遍历后，截断在拷贝时同步完成，拷贝产物从一开始就是小对象，
  * 峰值内存从 ~4× 降至 ~2×（原始 + 拷贝）。
  */
+/**
+ * 引擎会话在 localStorage 里保留完整消息的条件：
+ * 尾部 TRANSCRIPT_BACKED_TAIL 条（转录缺失时的兜底显示），以及带卡片提交
+ * 状态的用户消息（hydrate 的折叠标记恢复按正文匹配，见
+ * hydrateSessionsFromJsonl 的 submissionMetaByContent）。
+ */
+function keepFullPersistedMessage(msg: Message, index: number, msgCount: number): boolean {
+  if (index >= msgCount - TRANSCRIPT_BACKED_TAIL) return true
+  return msg.role === 'user' && !!msg.metadata?.genUiSubmission
+}
+
+/**
+ * 瘦身后的落盘消息：只保留 id/role/timestamp/metadata。
+ * role + 位置序列供 hydrate 的前端 metadata 按位置合并使用；metadata 是
+ * JSONL 重建不了的部分。genUiCards 与既有路径一样拷贝成副本，
+ * 卡片预算驱逐不得改写 store 里的活记录。
+ */
+function slimPersistedMessage(msg: Message): Message {
+  const slim: Message = {
+    id: msg.id,
+    role: msg.role,
+    content: '',
+    timestamp: msg.timestamp,
+  }
+  if (msg.metadata) {
+    const cards = msg.metadata.genUiCards
+    slim.metadata = cards?.length
+      ? { ...msg.metadata, genUiCards: cards.map(card => ({ ...card })) }
+      : { ...msg.metadata }
+  }
+  return slim
+}
+
+/** 队友转录瘦身：与消息同一口径 —— 尾部保留正文与工具输出（截断到转录专属上限），其余只留 role+timestamp+metadata。 */
+function slimTeammateTranscripts(transcripts: NonNullable<Session['teammateTranscripts']>): Session['teammateTranscripts'] {
+  const out: NonNullable<Session['teammateTranscripts']> = {}
+  const tailLimits: PersistLimits = {
+    maxContent: TRANSCRIPT_TAIL_CONTENT_LIMIT,
+    maxToolOutput: TRANSCRIPT_TAIL_CONTENT_LIMIT,
+    maxReasoning: TRANSCRIPT_TAIL_CONTENT_LIMIT,
+    maxTimelineContent: 400,
+  }
+  for (const [teammateId, messages] of Object.entries(transcripts)) {
+    if (!messages?.length) continue
+    const count = messages.length
+    out[teammateId] = messages.map((msg, index) => {
+      if (index < count - TRANSCRIPT_BACKED_TAIL) return slimPersistedMessage(msg)
+      const tail = truncatePersistedMessage(msg, tailLimits)
+      // 工具调用条数封顶：单条 agent 消息可携带几十个调用，每条输出即使截到
+      // 2KB，20 条仍是 40KB —— 尾部只要「最近在干什么」的连续性。
+      if (tail.toolCalls?.length && tail.toolCalls.length > TRANSCRIPT_TAIL_TOOL_CALLS) {
+        tail.toolCalls = tail.toolCalls.slice(-TRANSCRIPT_TAIL_TOOL_CALLS)
+      }
+      return tail
+    })
+  }
+  return out
+}
+
+interface PersistLimits {
+  maxContent: number
+  maxToolOutput: number
+  maxReasoning: number
+  maxTimelineContent: number
+}
+
+/**
+ * 落盘消息的截断管线（剥离附件 base64 + 正文/推理/工具输出/时间线截断 +
+ * 卡片记录副本化）。消息主路径与队友转录尾部共用。
+ */
+function truncatePersistedMessage(msg: Message, limits: PersistLimits): Message {
+  const truncateText = (text: string, limit: number, suffix: string) =>
+    text.length > limit ? text.slice(0, limit) + suffix : text
+
+  // ── 剥离大附件 base64（与 stripLargeAttachmentData 同一实现）──
+  // 展开拷贝保护落盘动作不牵连 store 里的活消息
+  const next: Message = { ...stripMessageAttachmentData(msg) }
+
+  if (next.content && next.content.length > limits.maxContent) {
+    next.content = truncateText(next.content, limits.maxContent, '\n\n[Truncated for storage]')
+  }
+  if (next.reasoning?.content && next.reasoning.content.length > limits.maxReasoning) {
+    next.reasoning = { ...next.reasoning, content: truncateText(next.reasoning.content, limits.maxReasoning, '…') }
+  }
+  if (next.toolCalls?.length) {
+    next.toolCalls = next.toolCalls.map((toolCall) => ({
+      ...toolCall,
+      output: toolCall.output && toolCall.output.length > limits.maxToolOutput
+        ? truncateText(toolCall.output, limits.maxToolOutput, '\n[Truncated for storage]')
+        : toolCall.output,
+    }))
+  }
+  if (next.toolResults?.length) {
+    next.toolResults = next.toolResults.map((toolResult) => ({
+      ...toolResult,
+      output: toolResult.output.length > limits.maxToolOutput
+        ? truncateText(toolResult.output, limits.maxToolOutput, '\n[Truncated for storage]')
+        : toolResult.output,
+    }))
+  }
+  if (next.timelineEvents?.length) {
+    next.timelineEvents = next.timelineEvents.map((event) => ({
+      ...event,
+      content: event.content && event.content.length > limits.maxTimelineContent
+        ? truncateText(event.content, limits.maxTimelineContent, '…')
+        : event.content,
+    }))
+  }
+
+  // 卡片驱逐会改写记录本身，落盘用副本：store 里那份事实不受写入动作牵连。
+  const cards = msg.metadata?.genUiCards
+  if (cards?.length) {
+    next.metadata = { ...next.metadata, genUiCards: cards.map(card => ({ ...card })) }
+  }
+
+  return next
+}
+
 export function prepareSessionsForStorage(
   sessions: Session[],
   aggressive = false,
 ): Session[] {
-  const maxContent = aggressive ? 3_000 : MESSAGE_CONTENT_PERSIST_LIMIT
-  const maxToolOutput = aggressive ? 1_500 : TOOL_OUTPUT_PERSIST_LIMIT
-  const maxReasoning = aggressive ? 800 : REASONING_PERSIST_LIMIT
-  const maxTimelineContent = aggressive ? 400 : TIMELINE_CONTENT_PERSIST_LIMIT
-
-  const truncateText = (text: string, limit: number, suffix: string) =>
-    text.length > limit ? text.slice(0, limit) + suffix : text
+  const limits: PersistLimits = {
+    maxContent: aggressive ? 3_000 : MESSAGE_CONTENT_PERSIST_LIMIT,
+    maxToolOutput: aggressive ? 1_500 : TOOL_OUTPUT_PERSIST_LIMIT,
+    maxReasoning: aggressive ? 800 : REASONING_PERSIST_LIMIT,
+    maxTimelineContent: aggressive ? 400 : TIMELINE_CONTENT_PERSIST_LIMIT,
+  }
 
   // 侧边任务会话只在当前应用生命周期内存在，任何情况下都不写入存储
   // DM 会话的消息真相在 SQLite（PA-09）：localStorage 只保留会话索引
@@ -334,54 +487,33 @@ export function prepareSessionsForStorage(
       ? { ...s, messages: [] as Message[] }
       : s))
 
-  const prepared = persistable.map(session => ({
-    ...session,
-    messages: session.messages.map(msg => {
-      // ── 剥离大附件 base64（与 stripLargeAttachmentData 同一实现）──
-      // 展开拷贝保护落盘动作不牵连 store 里的活消息
-      const next: Message = { ...stripMessageAttachmentData(msg) }
-
-      // ── 截断 payload（原 stripPersistedPayload 逻辑）──
-      if (next.content && next.content.length > maxContent) {
-        next.content = truncateText(next.content, maxContent, '\n\n[Truncated for storage]')
-      }
-      if (next.reasoning?.content && next.reasoning.content.length > maxReasoning) {
-        next.reasoning = { ...next.reasoning, content: truncateText(next.reasoning.content, maxReasoning, '…') }
-      }
-      if (next.toolCalls?.length) {
-        next.toolCalls = next.toolCalls.map((toolCall) => ({
-          ...toolCall,
-          output: toolCall.output && toolCall.output.length > maxToolOutput
-            ? truncateText(toolCall.output, maxToolOutput, '\n[Truncated for storage]')
-            : toolCall.output,
-        }))
-      }
-      if (next.toolResults?.length) {
-        next.toolResults = next.toolResults.map((toolResult) => ({
-          ...toolResult,
-          output: toolResult.output.length > maxToolOutput
-            ? truncateText(toolResult.output, maxToolOutput, '\n[Truncated for storage]')
-            : toolResult.output,
-        }))
-      }
-      if (next.timelineEvents?.length) {
-        next.timelineEvents = next.timelineEvents.map((event) => ({
-          ...event,
-          content: event.content && event.content.length > maxTimelineContent
-            ? truncateText(event.content, maxTimelineContent, '…')
-            : event.content,
-        }))
-      }
-
-      // 卡片驱逐会改写记录本身，落盘用副本：store 里那份事实不受写入动作牵连。
-      const cards = msg.metadata?.genUiCards
-      if (cards?.length) {
-        next.metadata = { ...next.metadata, genUiCards: cards.map(card => ({ ...card })) }
-      }
-
-      return next
-    }),
-  }))
+  const prepared = persistable.map(session => {
+    // 引擎会话的转录瘦身：消息体由引擎 JSONL 重建，localStorage 只需持久化
+    // JSONL 重建不了的部分 —— 前端特有 metadata（用时/用量/产物/卡片提交状态，
+    // hydrate 按助手位置合并回重建消息）与尾部几条正文。非引擎会话没有转录
+    // 真相源，保持原有全量持久化。
+    // 打标来源：boot 对账（recoverSessionsFromHistory，老会话可能没有
+    // engineSessionId 但转录存在、hydrate 按会话 id 即可恢复）、hydrate 成功、
+    // 引擎建会话（engineSessionId）。
+    const transcriptBacked = isTranscriptBacked(session)
+    const msgCount = session.messages.length
+    return {
+      ...session,
+      messages: session.messages.map((msg, index) => {
+        if (transcriptBacked && !keepFullPersistedMessage(msg, index, msgCount)) {
+          return slimPersistedMessage(msg)
+        }
+        return truncatePersistedMessage(msg, limits)
+      }),
+      // 队友转录与消息同一口径：引擎会话的队友转录由 hydrate 从 JSONL 重建
+      // （hydrateSessionsFromJsonl 的 teammate-message 重建段），瘦身只留尾部
+      // 与 metadata。不处理的话，团队/Super Agent 会话的转录会独自把 payload
+      // 顶过配额（实测单个 0.7-1MB）。
+      ...(transcriptBacked && session.teammateTranscripts
+        ? { teammateTranscripts: slimTeammateTranscripts(session.teammateTranscripts) }
+        : {}),
+    }
+  })
 
   // 卡片配额在写出去之前收口：超预算的会话仍然保存成功，只是最旧的卡退成可见占位。
   for (const preparedSession of prepared) applyGenuiCardBudget(preparedSession)
