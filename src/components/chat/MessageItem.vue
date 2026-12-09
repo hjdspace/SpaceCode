@@ -556,6 +556,8 @@ function handleUserCopy(e: ClipboardEvent) {
     }
 
     .message-content {
+      // 用户气泡比助手正文窄，长 prompt 不再铺满整列（IM 模式另有更窄的阈值）
+      max-width: 80%;
       background: var(--bg-tertiary);
       color: var(--text-primary);
       border-radius: var(--radius-lg);
