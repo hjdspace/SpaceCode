@@ -40,7 +40,7 @@ export default {
   failedRemoveProject: 'Failed to remove project. Please try again.',
   orchestration: 'Orchestration',
   factory: 'Factory',
-  botEntry: 'Bots',
+  botEntry: 'Bot Workspace',
   botView: {
     title: 'Bot Workspace',
     sidebar: {

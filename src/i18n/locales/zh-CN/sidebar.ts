@@ -40,7 +40,7 @@ export default {
   failedRemoveProject: '移除项目失败，请重试。',
   orchestration: '编排',
   factory: '流水线',
-  botEntry: '机器人',
+  botEntry: 'Bot 工作台',
   botView: {
     title: 'Bot 工作台',
     sidebar: {
