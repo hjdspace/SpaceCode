@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import { diffLines } from 'diff'
 import { info, warn, error, debug } from '../infra/logger'
+import { readSessionTranscriptLines } from './transcriptCache'
 
 interface FileHistoryBackup {
   backupFileName: string | null
@@ -131,26 +132,43 @@ function getFileHistoryDir(sessionId: string): string {
 }
 
 function readSessionJsonl(sessionPath: string): SessionMessage[] {
-  if (!fs.existsSync(sessionPath)) {
+  // 行缓存（transcriptCache）+ 解析缓存：同一会话的轮次卡片、悬停 diff、回滚
+  // 预览共享同一份解析结果，转录未变时不重复读文件/parse。
+  let stat: { mtimeMs: number; size: number }
+  try {
+    const s = fs.statSync(sessionPath)
+    stat = { mtimeMs: s.mtimeMs, size: s.size }
+  } catch {
     debug('TurnCheckpoint', `Session file not found: ${sessionPath}`)
     return []
   }
 
-  const messages: SessionMessage[] = []
-  const fileContent = fs.readFileSync(sessionPath, 'utf8')
-  const lines = fileContent.split('\n').filter(line => line.trim())
+  const cached = jsonlParseCache.get(sessionPath)
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.messages
+  }
 
+  const lines = readSessionTranscriptLines(sessionPath)
+  if (!lines) return []
+
+  const messages: SessionMessage[] = []
   for (const line of lines) {
     try {
-      const msg = JSON.parse(line)
-      messages.push(msg)
+      messages.push(JSON.parse(line))
     } catch {
       // skip malformed lines
     }
   }
 
+  if (jsonlParseCache.size >= 8) {
+    const oldest = jsonlParseCache.keys().next().value
+    if (oldest) jsonlParseCache.delete(oldest)
+  }
+  jsonlParseCache.set(sessionPath, { ...stat, messages })
   return messages
 }
+
+const jsonlParseCache = new Map<string, { mtimeMs: number; size: number; messages: SessionMessage[] }>()
 
 function extractUserMessages(
   messages: SessionMessage[]

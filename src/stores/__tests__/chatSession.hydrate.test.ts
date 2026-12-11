@@ -257,3 +257,49 @@ describe('chatSession hydrate race protection', () => {
     expect(msgs[3].metadata?.genUiCards).toEqual([{ id: 'card-1', schema: {}, protocolVersion: 1 }])
   })
 })
+
+
+describe('hydrate in-place merge (object identity preserved)', () => {
+  // Replacing session.messages wholesale remounts the whole component tree
+  // (391-message session measured at a 1.7s long task); the in-place merge
+  // reuses object identity for unchanged messages keyed by role+content.
+  it('reuses old object identity for unchanged messages; new messages are new objects', async () => {
+    seedSession('merge-1')
+    mocks.getFullSession.mockResolvedValue({ messages: [] })
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { useChatSessionStore } = await import('@/stores/chatSession')
+    const store = useChatSessionStore()
+    await store.selectSession('merge-1')
+
+    // Seed two old messages (as restored from localStorage)
+    const s = store.sessions.find((x: { id: string }) => x.id === 'merge-1')
+    if (!s) throw new Error('session not found')
+    s.messages = [
+      { id: 'old-1', role: 'user', content: 'hello', timestamp: 100 },
+      { id: 'old-2', role: 'assistant', content: 'world', timestamp: 200 },
+    ]
+    const oldUser = s.messages[0]!
+    const oldAssistant = s.messages[1]!
+
+    // Rebuilt history: two messages matching the old ones + one new
+    const historyMessages = [
+      { type: 'user', message: { role: 'user', content: 'hello' }, timestamp: '1970-01-01T00:00:00.100Z' },
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'world' }] }, timestamp: '1970-01-01T00:00:00.200Z' },
+      { type: 'user', message: { role: 'user', content: 'second question' }, timestamp: '1970-01-01T00:00:00.300Z' },
+    ]
+    mocks.getFullSession.mockResolvedValue({ messages: historyMessages })
+
+    // refreshSessionHistory clears the hydrated flag then re-hydrates
+    await store.refreshSessionHistory('merge-1')
+
+    expect(s.messages).toHaveLength(3)
+    // Unchanged messages: old object identity kept (components stay mounted)
+    expect(s.messages[0]).toBe(oldUser)
+    expect(s.messages[1]).toBe(oldAssistant)
+    // New message: new object with correct content
+    expect(s.messages[2]!.content).toBe('second question')
+    expect(s.messages[2]).not.toBe(oldUser)
+  })
+})

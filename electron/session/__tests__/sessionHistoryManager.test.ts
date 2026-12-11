@@ -518,3 +518,83 @@ describe('SessionHistoryManager', () => {
     })
   })
 })
+
+describe('SessionHistoryManager lite sidecar', () => {
+  // �೵/�������Ϊ���ԣ����С�ʧЧ���ˡ�������һ���ԡ�
+  it('writes lite sidecar after first full scan and hits it on second list', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'proj-'))
+    const lines = [
+      { type: 'user', timestamp: '2026-12-10T10:00:00Z', cwd, message: { role: 'user', content: 'hello sidecar' } },
+      { type: 'assistant', timestamp: '2026-12-10T10:00:05Z', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } },
+    ]
+    writeSession(cwd, 'sidecar-1', lines)
+
+    const first = await SessionHistoryManager.listProjectSessions(cwd)
+    expect(first).toHaveLength(1)
+    expect(first[0].firstUserMessage).toBe('hello sidecar')
+    expect(first[0].lastMessageTimestamp).toBe(Date.parse('2026-12-10T10:00:05Z'))
+
+    // �೵����
+    const sidecarPath = path.join(projectDir(cwd), 'sidecar-1.jsonl.lite.json')
+    expect(fs.existsSync(sidecarPath)).toBe(true)
+    const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'))
+    expect(sidecar.firstUserMessage).toBe('hello sidecar')
+    expect(sidecar.realProjectPath).toBeTruthy()
+
+    // �ڶ����г����߲೵�����һ��
+    const second = await SessionHistoryManager.listProjectSessions(cwd)
+    expect(second).toHaveLength(1)
+    expect(second[0].firstUserMessage).toBe('hello sidecar')
+    expect(second[0].lastMessageTimestamp).toBe(Date.parse('2026-12-10T10:00:05Z'))
+  })
+
+  it('falls back to full scan when transcript changed after sidecar was written', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'proj-'))
+    writeSession(cwd, 'sidecar-2', [
+      { type: 'user', timestamp: '2026-12-10T11:00:00Z', cwd, message: { role: 'user', content: 'v1 prompt' } },
+    ])
+
+    await SessionHistoryManager.listProjectSessions(cwd)
+
+    // transcript grows (size + mtime change) -> sidecar is stale
+    const file = path.join(projectDir(cwd), 'sidecar-2.jsonl')
+    const stat = fs.statSync(file)
+    fs.utimesSync(file, stat.atime, new Date(stat.mtimeMs + 5000))
+    fs.appendFileSync(file, '\n' + JSON.stringify({ type: 'assistant', timestamp: '2026-12-10T11:01:00Z', message: { role: 'assistant', content: [{ type: 'text', text: 'late' }] } }))
+
+    const after = await SessionHistoryManager.listProjectSessions(cwd)
+    expect(after[0].lastMessageTimestamp).toBe(Date.parse('2026-12-10T11:01:00Z'))
+  })
+
+  it('caches full session lines and reuses them while transcript is unchanged', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'proj-'))
+    writeSession(cwd, 'full-1', [
+      { type: 'user', timestamp: '2026-12-10T12:00:00Z', cwd, message: { role: 'user', content: 'q' } },
+      { type: 'assistant', timestamp: '2026-12-10T12:00:01Z', message: { role: 'assistant', content: [{ type: 'text', text: 'a' }] } },
+    ])
+
+    const a = await SessionHistoryManager.getFullSession(cwd, 'full-1')
+    const b = await SessionHistoryManager.getFullSession(cwd, 'full-1')
+    expect(a?.messages).toHaveLength(2)
+    // same array reference = second call hit the cache, no re-read
+    expect(b?.messages).toBe(a?.messages)
+  })
+
+  it('full session cache invalidates when transcript grows', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'proj-'))
+    writeSession(cwd, 'full-2', [
+      { type: 'user', timestamp: '2026-12-10T13:00:00Z', cwd, message: { role: 'user', content: 'q' } },
+    ])
+    const a = await SessionHistoryManager.getFullSession(cwd, 'full-2')
+    expect(a?.messages).toHaveLength(1)
+
+    const file = path.join(projectDir(cwd), 'full-2.jsonl')
+    const stat = fs.statSync(file)
+    fs.utimesSync(file, stat.atime, new Date(stat.mtimeMs + 5000))
+    fs.appendFileSync(file, '\n' + JSON.stringify({ type: 'assistant', timestamp: '2026-12-10T13:00:01Z', message: { role: 'assistant', content: [{ type: 'text', text: 'a' }] } }))
+
+    const b = await SessionHistoryManager.getFullSession(cwd, 'full-2')
+    expect(b?.messages).toHaveLength(2)
+    expect(b?.messages).not.toBe(a?.messages)
+  })
+})

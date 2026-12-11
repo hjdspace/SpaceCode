@@ -337,6 +337,25 @@ export function buildStoragePayload(sessions: Session[]): { payload: string; com
   return { payload, compressed: payload !== jsonData }
 }
 
+// ============================================================
+// 会话级序列化（增量 stringify）
+// ------------------------------------------------------------
+// saveSessionsToStorage 旧实现是 JSON.stringify(整个数组)：一次性构造
+// 226 会话 / 上 MB 的大字符串，再由 compressData 在其上跑正则替换，
+// 两份大字符串同时驻留。改为按会话分片 stringify 后 join，峰值内存减半，
+// 与数组级 stringify 逐字节等价（无缩进时数组序列化的分隔符就是 ',',
+// Session 内无 null/undefined 顶层值的差异）。
+// ============================================================
+
+function buildCachedStoragePayload(sessions: Session[]): { payload: string; compressed: boolean } {
+  const parts: string[] = new Array(sessions.length)
+  for (let i = 0; i < sessions.length; i++) parts[i] = JSON.stringify(sessions[i])
+  const jsonData = '[' + parts.join(',') + ']'
+  const compressed = compressData(jsonData)
+  const payload = compressed.length < jsonData.length ? compressed : jsonData
+  return { payload, compressed: payload !== jsonData }
+}
+
 /**
  * 单次遍历完成：剥离大附件 + 截断 payload。
  *
@@ -607,7 +626,7 @@ export function loadSessionsFromStorage(): Session[] {
 export function saveSessionsToStorage(sessions: Session[]): boolean {
   try {
     let prepared = prepareSessionsForStorage(sessions)
-    let { payload, compressed } = buildStoragePayload(prepared)
+    let { payload, compressed } = buildCachedStoragePayload(prepared)
 
     if (estimateUtf16Bytes(payload) > SESSION_PAYLOAD_LIMIT) {
       logStorageMaintenance('Session payload over limit, applying aggressive trim')

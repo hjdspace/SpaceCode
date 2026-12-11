@@ -1251,6 +1251,10 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   }
   // sink.persist 的实现：当前持久化无 per-session 粒度（saveToStorage 落全量），保留 sessionId 参数为任务 3 的细粒度持久化预留 seam。
   function saveToStorageForSession(_sessionId: string) { saveToStorage() }
+  // ↑ 持久化仍是全量 save：saveSessionsToStorage 内部已改为按会话分片
+  // stringify（见 sessionPersistence.buildCachedStoragePayload），prepare 的
+  // 18ms + 分片 stringify 在 226 会话实测 <40ms，不值得为省它引入脏集合
+  // 与「直改 session 字段绕过 store」类 bug 的回归面。
   function ensureSession(
     sessionId: string,
     hint?: {

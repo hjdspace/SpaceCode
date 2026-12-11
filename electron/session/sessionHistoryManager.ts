@@ -133,14 +133,103 @@ function normalizeAbsolutePath(input: string): string {
  * 项目路径优先取记录里的 cwd：目录名是 sanitizePath 的有损编码（'-'、'.' 与分隔符
  * 都映射成同一个 '-'），只有文件内部还留着原始路径。调用方拿到目录名时不要先反解
  * 再重新编码 —— 那样会凭空造出一个不存在的目录名。
+ *
+ * 性能：lite 侧车（<sessionId>.lite.json）缓存 firstUserMessage / lastMessageTimestamp /
+ * cwd 的全文扫描结果，以 mtime+size 失效。转录未变时启动恢复只需 readdir + stat +
+ * 读几 KB 的侧车，不再对每个 JSONL 全文读取 + 全行 JSON.parse。
  */
+interface SessionLiteSidecar {
+  mtimeMs: number
+  size: number
+  firstUserMessage?: string
+  lastMessageTimestamp?: number
+  realProjectPath?: string
+}
+
+const liteSidecarCache = new Map<string, SessionLiteSidecar>()
+
+function readSessionLiteSidecar(sessionPath: string, stat: fs.Stats): SessionLiteSidecar | null {
+  const sidecarPath = `${sessionPath}.lite.json`
+  try {
+    const sidecarStat = fs.statSync(sidecarPath)
+    // 侧车比转录新才可信（转录写完之后生成的）；否则视为过期。
+    if (sidecarStat.mtimeMs < stat.mtimeMs) return null
+    const cached = JSON.parse(fs.readFileSync(sidecarPath, 'utf8')) as SessionLiteSidecar
+    if (cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached
+    return null
+  } catch {
+    return null
+  }
+}
+
+function writeSessionLiteSidecar(sessionPath: string, stat: fs.Stats, data: Omit<SessionLiteSidecar, 'mtimeMs' | 'size'>): void {
+  try {
+    fs.writeFileSync(`${sessionPath}.lite.json`, JSON.stringify({
+      ...data,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+    }), 'utf8')
+  } catch {
+    // 侧车写失败不影响正确性 —— 下次读取回退全文扫描。
+  }
+}
+
+/** 从 JSONL 全文提取 lite 字段（侧车缺失/失效时的回退路径，也是侧车的数据来源）。 */
+function scanSessionLiteFromContent(
+  lines: string[],
+): Pick<SessionLiteSidecar, 'firstUserMessage' | 'lastMessageTimestamp' | 'realProjectPath'> {
+  let firstUserMessage: string | undefined
+  let lastMessageTimestamp: number | undefined
+  let realProjectPath: string | undefined
+
+  for (const line of lines) {
+    try {
+      const msg = JSON.parse(line)
+
+      if (!realProjectPath && msg.cwd && typeof msg.cwd === 'string') {
+        realProjectPath = normalizeAbsolutePath(msg.cwd)
+      }
+
+      if (msg.type === 'user' && !firstUserMessage) {
+        const content = msg.message?.content
+        const rawText = typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+            ? (content.find((c: { type?: string; text?: string }) => c.type === 'text')?.text || '')
+            : ''
+
+        const previewText = rawText
+          ? parseEngineUserPrompt(rawText).text
+          : ''
+        if (previewText) firstUserMessage = previewText
+      }
+
+      if (msg.timestamp) {
+        const ts = new Date(msg.timestamp).getTime()
+        if (!isNaN(ts)) {
+          if (!lastMessageTimestamp || ts > lastMessageTimestamp) {
+            lastMessageTimestamp = ts
+          }
+        }
+      }
+    } catch {
+      // 坏行跳过 —— 与原实现一致。
+    }
+  }
+
+  return { firstUserMessage, lastMessageTimestamp, realProjectPath }
+}
+
 async function readSessionLiteFromFile(
   sessionPath: string,
   projectPathHint: string
 ): Promise<SessionLite | undefined> {
   const sessionId = path.basename(sessionPath, '.jsonl')
 
-  if (!fs.existsSync(sessionPath)) {
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(sessionPath)
+  } catch {
     debug('SessionHistory', `Session file not found: ${sessionPath}`)
     return undefined
   }
@@ -150,78 +239,67 @@ async function readSessionLiteFromFile(
   let metadata: SessionMetadata | undefined
   let realProjectPath: string | undefined
 
-  try {
-    const metadataPath = path.join(
-      path.dirname(sessionPath),
-      `${sessionId}.metadata.json`
-    )
+  const metadataPath = path.join(
+    path.dirname(sessionPath),
+    `${sessionId}.metadata.json`
+  )
 
-    if (fs.existsSync(metadataPath)) {
-      try {
-        const raw = fs.readFileSync(metadataPath, 'utf8')
-        metadata = JSON.parse(raw)
-
-        if (metadata?.timestamps?.lastMessageAt) {
-          lastMessageTimestamp = new Date(metadata.timestamps.lastMessageAt).getTime()
-        }
-
-        debug('SessionHistory', `Loaded metadata for session ${sessionId}`)
-      } catch (e) {
-        warn('SessionHistory', `Failed to parse metadata for ${sessionId}`, { error: String(e) })
-      }
+  if (fs.existsSync(metadataPath)) {
+    try {
+      const raw = fs.readFileSync(metadataPath, 'utf8')
+      metadata = JSON.parse(raw)
+      debug('SessionHistory', `Loaded metadata for session ${sessionId}`)
+    } catch (e) {
+      warn('SessionHistory', `Failed to parse metadata for ${sessionId}`, { error: String(e) })
     }
+  }
 
+  // 侧车命中：转录自上次扫描后未变，零全文读取。
+  const sidecar = readSessionLiteSidecar(sessionPath, stat) ?? liteSidecarCache.get(sessionPath)
+  if (sidecar && sidecar.mtimeMs === stat.mtimeMs && sidecar.size === stat.size) {
+    return {
+      projectPath: sidecar.realProjectPath || projectPathHint,
+      sessionId,
+      metadata,
+      firstUserMessage: sidecar.firstUserMessage,
+      lastMessageTimestamp: metadata?.timestamps?.lastMessageAt
+        ? new Date(metadata.timestamps.lastMessageAt).getTime()
+        : sidecar.lastMessageTimestamp,
+      engineType: 'claude-code',
+    }
+  }
+
+  // 回退：全文扫描（原路径），扫完写侧车供下次命中。
+  try {
     const fileContent = fs.readFileSync(sessionPath, 'utf8')
     const lines = fileContent.split('\n').filter(line => line.trim())
 
-    for (const line of lines) {
-      try {
-        const msg = JSON.parse(line)
+    const scanned = scanSessionLiteFromContent(lines)
+    firstUserMessage = scanned.firstUserMessage
+    lastMessageTimestamp = scanned.lastMessageTimestamp
+    realProjectPath = scanned.realProjectPath
 
-        // Extract real cwd from first message — sanitizePath is lossy
-        // (. and / both map to -), so decodeSanitizedPath can't round-trip
-        // paths like /pri/home4/jiadong.he2/project.
-        if (!realProjectPath && msg.cwd && typeof msg.cwd === 'string') {
-          realProjectPath = normalizeAbsolutePath(msg.cwd)
-        }
-
-        if (msg.type === 'user' && !firstUserMessage) {
-          const content = msg.message?.content
-          const rawText = typeof content === 'string'
-            ? content
-            : Array.isArray(content)
-              ? (content.find((c: { type?: string; text?: string }) => c.type === 'text')?.text || '')
-              : ''
-
-          // 引擎正文带着 @"路径" + Attachments 说明块；侧栏标题/预览只该显示用户输入。
-          // 纯附件消息洗出来是空串，继续往后找第一条有正文的消息。
-          const previewText = rawText
-            ? parseEngineUserPrompt(rawText).text
-            : ''
-          if (previewText) firstUserMessage = previewText
-        }
-        
-        if (!metadata?.timestamps?.lastMessageAt && msg.timestamp) {
-          const ts = new Date(msg.timestamp).getTime()
-          if (!isNaN(ts)) {
-            if (!lastMessageTimestamp || ts > lastMessageTimestamp) {
-              lastMessageTimestamp = ts
-            }
-          }
-        }
-      } catch (e) {
-      }
+    const sidecarData: SessionLiteSidecar = {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      ...scanned,
     }
-    
+    liteSidecarCache.set(sessionPath, sidecarData)
+    writeSessionLiteSidecar(sessionPath, stat, scanned)
+
     if (lines.length === 0) {
       warn('SessionHistory', `Empty session file: ${sessionPath}`)
     }
-    
   } catch (e) {
     error('SessionHistory', `Failed to read session file ${sessionPath}`, { error: String(e) })
     return undefined
   }
-  
+
+  // metadata 的时间戳与全文扫描同口径：metadata 优先（引擎权威），缺失才用扫描值。
+  if (metadata?.timestamps?.lastMessageAt) {
+    lastMessageTimestamp = new Date(metadata.timestamps.lastMessageAt).getTime()
+  }
+
   return {
     projectPath: realProjectPath || projectPathHint,
     sessionId,
@@ -325,32 +403,67 @@ async function loadAllProjectsSessions(): Promise<SessionLite[]> {
   return result
 }
 
+/**
+ * getFullSession 的全文缓存：同一会话反复切换/对账时避免重复读取+parse。
+ * 以 mtime+size 失效 —— 引擎追加写转录必然改变两者之一。
+ * 缓存的消息数组按只读约定共享（调用方 hydrate 后会重建自己的 Message[]，
+ * 不改这份原始行数组）。
+ */
+const fullSessionCache = new Map<string, { mtimeMs: number; size: number; messages: unknown[] }>()
+
+function readTranscriptLines(sessionPath: string): { lines: unknown[]; stat: fs.Stats } {
+  const stat = fs.statSync(sessionPath)
+  const cached = fullSessionCache.get(sessionPath)
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return { lines: cached.messages, stat }
+  }
+
+  const messages: unknown[] = []
+  const fileContent = fs.readFileSync(sessionPath, 'utf8')
+  const rawLines = fileContent.split('\n').filter(line => line.trim())
+
+  for (const line of rawLines) {
+    try {
+      messages.push(JSON.parse(line))
+    } catch (e) {
+      warn('SessionHistory', `Failed to parse line in ${path.basename(sessionPath, '.jsonl')}`, { error: String(e) })
+    }
+  }
+
+  // 缓存上限：防止长运行实例把全部历史转录都驻留在主进程内存。
+  // 超限时按插入序淘汰（旧会话先走 —— 全文缓存的主要收益就是「刚访问过」的会话）。
+  if (fullSessionCache.size >= FULL_SESSION_CACHE_LIMIT) {
+    const oldest = fullSessionCache.keys().next().value
+    if (oldest) fullSessionCache.delete(oldest)
+  }
+  fullSessionCache.set(sessionPath, { mtimeMs: stat.mtimeMs, size: stat.size, messages })
+  return { lines: messages, stat }
+}
+
+const FULL_SESSION_CACHE_LIMIT = 8
+
 async function loadFullSession(
   projectPath: string,
   sessionId: string
 ): Promise<FullSession | null> {
   const sessionPath = path.join(getProjectDir(projectPath), `${sessionId}.jsonl`)
-  
+
   if (!fs.existsSync(sessionPath)) {
     debug('SessionHistory', `Session file not found: ${sessionPath}`)
     return null
   }
-  
-  const messages: unknown[] = []
-  const fileContent = fs.readFileSync(sessionPath, 'utf8')
-  const lines = fileContent.split('\n').filter(line => line.trim())
-  
-  for (const line of lines) {
-    try {
-      messages.push(JSON.parse(line))
-    } catch (e) {
-      warn('SessionHistory', `Failed to parse line in ${sessionId}`, { error: String(e) })
-    }
+
+  let messages: unknown[]
+  try {
+    messages = readTranscriptLines(sessionPath).lines
+  } catch (e) {
+    error('SessionHistory', `Failed to read session file ${sessionPath}`, { error: String(e) })
+    return null
   }
-  
+
   let metadata: SessionMetadata | undefined
   const metadataPath = path.join(getProjectDir(projectPath), `${sessionId}.metadata.json`)
-  
+
   if (fs.existsSync(metadataPath)) {
     try {
       metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'))
@@ -358,7 +471,7 @@ async function loadFullSession(
       warn('SessionHistory', `Failed to parse metadata for ${sessionId}`, { error: String(e) })
     }
   }
-  
+
   return {
     messages,
     metadata,

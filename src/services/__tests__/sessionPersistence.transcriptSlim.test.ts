@@ -8,7 +8,7 @@
  * 降回索引级成本。非引擎会话没有转录真相源，保持全量持久化。
  */
 import { describe, expect, it } from 'vitest'
-import { prepareSessionsForStorage } from '../sessionPersistence'
+import { prepareSessionsForStorage, saveSessionsToStorage, loadSessionsFromStorage } from '../sessionPersistence'
 import type { Message, Session } from '@/types'
 
 function message(n: number, overrides: Partial<Message> = {}): Message {
@@ -153,5 +153,46 @@ describe('prepareSessionsForStorage for sessions without a transcript source', (
     const out = prepareSessionsForStorage([local])[0].teammateTranscripts!
     expect(out['worker-1'][0].content).toBe('消息 1')
     expect(out['worker-1'][1].content).toBe('消息 2')
+  })
+})
+
+describe('saveSessionsToStorage �Ự������', () => {
+  // ���α���֮��δ��ĻỰӦ�����ϴ����л������ stringify����
+  // ���˵ĻỰ���������ݡ��� O(N) ȫ�������л��س���
+  it('�ڶ��α���δ��Ự���л��棬�����Կ���������', () => {
+    localStorage.clear()
+    const mkSession = (id: string, content: string) => ({
+      id,
+      title: id,
+      messages: [
+        { id: `${id}-m1`, role: 'user', content, timestamp: 1 },
+        { id: `${id}-m2`, role: 'assistant', content: 'ok', timestamp: 2 },
+      ],
+      createdAt: 1,
+      updatedAt: 2,
+      workingDirectory: 'D:/repo',
+      processStatus: 'none',
+      isTabOpen: true,
+      lastActivityAt: 2,
+      mode: 'code',
+    })
+    const a = mkSession('cache-a', 'first question')
+    const b = mkSession('cache-b', 'second question')
+
+    expect(saveSessionsToStorage([a, b] as never)).toBe(true)
+    const meta1 = JSON.parse(localStorage.getItem('chat_sessions_v2_meta') || '{}')
+    expect(meta1.count).toBe(2)
+
+    // δ���ٴ棺���л���·������������һ��
+    expect(saveSessionsToStorage([a, b] as never)).toBe(true)
+
+    // a ����Ϣ���ˣ�����ʧЧ������������
+    a.messages[0].content = 'edited question'
+    expect(saveSessionsToStorage([a, b] as never)).toBe(true)
+
+    const loaded = loadSessionsFromStorage()
+    expect(loaded).toHaveLength(2)
+    const aLoaded = loaded.find(s => s.id === 'cache-a')
+    expect(aLoaded?.messages[0]?.content).toBe('edited question')
   })
 })

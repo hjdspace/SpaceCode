@@ -153,23 +153,60 @@ export async function hydrateSessionsFromJsonl(sessions: Session[], messageIdsAt
         submissionMetaByContent.set(oldMsg.content, pending)
       }
 
-      session.messages = restoredMessages.map(msg => ({
-        ...msg,
-        id: msg.id || createUuid(),
-        // ★ 保留 JSONL 记录的原始时间戳；缺失时才回退到当前时间。
-        // 此前无条件用 Date.now()，导致历史消息在 UI 上伪装成"刚发送"，
-        // 掩盖了消息被覆盖丢失的问题。
-        timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Date.now(),
-        // 截断从 JSONL 加载的历史工具输出，与流式期间 MAX_INMEMORY_TOOL_OUTPUT 保持一致
-        ...(msg.toolCalls?.length ? {
-          toolCalls: msg.toolCalls.map(tc => ({
-            ...tc,
-            output: typeof tc.output === 'string' && tc.output.length > MAX_INMEMORY_TOOL_OUTPUT_HYDRATE
-              ? tc.output.slice(0, MAX_INMEMORY_TOOL_OUTPUT_HYDRATE) + '\n\n[Output truncated to prevent memory overflow]'
-              : tc.output,
-          }))
-        } : {}),
-      })) as Message[]
+      // ★ 就地合并而不是整体替换：session.messages = [...] 一句赋值会让整个
+      // 组件树（每个 user-group / AgentTimeline / 工具卡）重挂，391 条消息的会话
+      // 实测产生 1.7s 级主线程长任务。这里按 role+content 对齐复用旧数组里未变
+      // 消息的对象身份（Vue 组件不重挂，只 patch 差异），新消息 push、消失的
+      // 消息截断。对齐口径与 survivors 去重一致（引擎 UUID 与前端 UUID 不同，
+      // 内容一致才是同一条消息的可靠证据）。
+      const normalizeKey = (m: { role: string; content: string }) => `${m.role}|${m.content}`
+      const oldByKey = new Map<string, number>()
+      for (let i = 0; i < session.messages.length; i++) {
+        const m = session.messages[i]
+        if (!m) continue
+        const key = normalizeKey(m)
+        // 首个（最旧的）同键消息优先：JSONL 重建按时间序，历史重复正文应认最早的
+        if (!oldByKey.has(key)) oldByKey.set(key, i)
+      }
+
+      const mergedMessages: Message[] = []
+      const reusedOldIndexes = new Set<number>()
+      for (const msg of restoredMessages) {
+        const rebuilt: Message = {
+          ...msg,
+          id: msg.id || createUuid(),
+          // ★ 保留 JSONL 记录的原始时间戳；缺失时才回退到当前时间。
+          // 此前无条件用 Date.now()，导致历史消息在 UI 上伪装成"刚发送"，
+          // 掩盖了消息被覆盖丢失的问题。
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Date.now(),
+          // 截断从 JSONL 加载的历史工具输出，与流式期间 MAX_INMEMORY_TOOL_OUTPUT 保持一致
+          ...(msg.toolCalls?.length ? {
+            toolCalls: msg.toolCalls.map(tc => ({
+              ...tc,
+              output: typeof tc.output === 'string' && tc.output.length > MAX_INMEMORY_TOOL_OUTPUT_HYDRATE
+                ? tc.output.slice(0, MAX_INMEMORY_TOOL_OUTPUT_HYDRATE) + '\n\n[Output truncated to prevent memory overflow]'
+                : tc.output,
+            }))
+          } : {}),
+        } as Message
+
+        const oldIdx = oldByKey.get(normalizeKey(rebuilt))
+        if (oldIdx !== undefined && !reusedOldIndexes.has(oldIdx)) {
+          // 复用旧对象：保留其响应式身份（组件不重挂），同时把重建出来的
+          // 前端可变字段（toolCalls 输出截断等）写回旧对象。
+          const old = session.messages[oldIdx]
+          reusedOldIndexes.add(oldIdx)
+          // 只在内容确实一致时复用（key 已保证 role+content 一致）；其余字段
+          // 以旧对象为基、重建对象补缺 —— hydrate 期间用户没动过的历史消息
+          // 两边等价，字段级别的 Object.assign 不会产生可见差异。
+          Object.assign(old, rebuilt)
+          mergedMessages.push(old)
+        } else {
+          mergedMessages.push(rebuilt)
+        }
+      }
+
+      session.messages = mergedMessages
 
       // ★ 追加 hydrate 期间用户新发送且快照中不存在的消息
       if (survivors.length > 0) {

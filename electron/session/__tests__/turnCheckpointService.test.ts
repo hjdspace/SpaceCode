@@ -884,3 +884,46 @@ describe('turnCheckpointService', () => {
     })
   })
 })
+
+describe('turnCheckpointService transcript read caching (perf)', () => {
+  beforeEach(() => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-ckpt-'))
+    configHome = path.join(tmpRoot, 'cfg')
+    projectDir = path.join(tmpRoot, 'proj')
+    osState.home = path.join(tmpRoot, 'home')
+    fs.mkdirSync(path.join(configHome, 'claude'), { recursive: true })
+    fs.mkdirSync(projectDir, { recursive: true })
+    savedXdg = process.env.XDG_CONFIG_HOME
+    process.env.XDG_CONFIG_HOME = configHome
+  })
+
+  afterEach(() => {
+    if (savedXdg === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = savedXdg
+    fs.rmSync(tmpRoot, { recursive: true, force: true })
+  })
+
+  it('reuses parsed messages while transcript is unchanged and rescans when it grows', async () => {
+    writeSession([userMsg('u1'), assistantMsg('a1'), snapshot('u1', { 'a.ts': backup('b1') })])
+    putBackup('s1', 'b1', 'x\ny\n')
+    putWork('a.ts', 'x\nz\n')
+
+    const first = await listSessionTurnCheckpoints('s1', projectDir)
+    expect(first).toHaveLength(1)
+
+    // same transcript read again -> cache hit, identical result
+    const second = await listSessionTurnCheckpoints('s1', projectDir)
+    expect(second).toHaveLength(1)
+    expect(second[0].target.targetUserMessageId).toBe(first[0].target.targetUserMessageId)
+
+    // transcript grows (size+mtime change) -> cache invalidates -> rescan sees new turn
+    const file = sessionFile(projectDir, 's1')
+    const stat = fs.statSync(file)
+    fs.utimesSync(file, stat.atime, new Date(stat.mtimeMs + 5000))
+    fs.appendFileSync(file, '\n' + JSON.stringify(userMsg('u2', undefined, '2026-12-10T09:10:00Z')))
+    fs.appendFileSync(file, '\n' + JSON.stringify(assistantMsg('a2')))
+
+    const third = await listSessionTurnCheckpoints('s1', projectDir)
+    expect(third[0].target.userMessageCount).toBe(2)
+  })
+})
