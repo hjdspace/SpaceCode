@@ -33,6 +33,7 @@ import type { ClaudeCodeRendererApi, ClaudeCodeEventApi } from '@/shared/channel
 import type { MemoryRendererApi } from '@/shared/channels/memory'
 import type { SuperAgentRendererApi } from '@/shared/channels/superAgent'
 import type { TeamRendererApi, TeamEventApi } from '@/shared/channels/team'
+import type { QueueRendererApi, QueueEventApi } from '@/shared/channels/queue'
 import type { DesignExportRequest, DesignExportResult } from '@/shared/designExport'
 import type { EffortLevel } from '@/shared/effort'
 import type { ImageModelListResult } from '@/shared/imageGenModels'
@@ -136,6 +137,9 @@ export interface ElectronSuperAgentAPI extends SuperAgentRendererApi {}
 
 // team 面从 channel 定义表派生（持久 Teammate 团队域，PA-03）
 export interface ElectronTeamAPI extends TeamRendererApi, TeamEventApi {}
+
+// queue 面从 channel 定义表派生（消息队列持久化投影，#162）
+export interface ElectronQueueAPI extends QueueRendererApi, QueueEventApi {}
 
 // claudeCode 面从 channel 定义表派生（onError 由此变为必选，落实 ADR-0005）
 export interface ElectronClaudeCodeAPI extends ClaudeCodeRendererApi, ClaudeCodeEventApi {}
@@ -584,6 +588,7 @@ export interface ElectronAPI {
   factory: ElectronFactoryAPI
   superAgent: ElectronSuperAgentAPI
   team: ElectronTeamAPI
+  queue: ElectronQueueAPI
 
   changelog: {
     getReleaseNotes: (version: string) => Promise<{ content: string; source: 'local' | 'remote' } | null>

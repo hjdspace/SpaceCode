@@ -115,4 +115,12 @@ export interface PendingMessage {
   todoReferences?: TodoReferenceItem[]
   priority: 'now' | 'later'
   createdAt: number
+  /**
+   * true = 主进程 SQLite 投影条目（#162）：召回 / 删除 / 立即发送必须走
+   * queue 命令，不许改内存队列 —— 真相在主进程，改内存只是掩盖。
+   * 缺省 false = 旧内存条目（队列层不可用时的降级通路）。
+   */
+  persisted?: boolean
+  /** 排第几（主进程按 queued_at 派生，1 起）；仅投影条目携带。 */
+  position?: number | null
 }

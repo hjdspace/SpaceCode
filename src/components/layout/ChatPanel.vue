@@ -264,6 +264,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTurnStore } from '@/stores/turn'
+import { useQueueStore } from '@/stores/queue'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useGoalStore, type GoalState } from '@/stores/goal'
 import { buildInitialGoalPrompt, MAX_GOAL_TURNS } from '@/lib/goalPrompts'
@@ -330,6 +331,7 @@ const SessionContextGitGraphModal = defineAsyncComponent(() => import('../sessio
 const SessionContextPushDialog = defineAsyncComponent(() => import('../session-context/SessionContextPushDialog.vue'))
 
 const turnStore = useTurnStore()
+const queueStore = useQueueStore()
 const sessionStore = useChatSessionStore()
 const goalStore = useGoalStore()
 const settingsStore = useSettingsStore()
@@ -375,6 +377,16 @@ const paneRawMessages = computed(() =>
 const paneIsLoading = computed(() =>
   paneSessionId.value ? turnStore.getIsLoading(paneSessionId.value) : false
 )
+// #162：本 pane 的队列投影。订阅广播 + 按会话拉快照；重载渲染进程后
+// 队列条从主进程投影恢复（验收标准 4）。恢复后的 queued 条目即使没有在飞
+// 回合也按序接棒（验收标准 1 的「按序执行」半边）：启动时没有 loading
+// true→false 跳变可等，直接开一轮 drain。
+void queueStore.loadSnapshot(paneSessionId.value).then(() => {
+  void drainPendingQueue(paneSessionId.value)
+})
+watch(paneSessionId, (sid) => {
+  if (sid) void queueStore.loadSnapshot(sid)
+})
 /** 只读镜像会话（流水线观察）：不向渲染层缓存写上下文用量，用量归主进程流水线管。 */
 const paneIsObserved = computed(() =>
   props.sessionId ? sessionStore.getSession(paneSessionId.value)?.observedSession === true : false
@@ -1073,6 +1085,89 @@ watch(
 /** 插话收口后稍等再发出：被中断回合迟到的 result 不该记到下面刚开的新回合头上 */
 const STEER_FLUSH_DELAY_MS = 600
 
+/**
+ * #162：回合收口 → 主进程队列落终态 + 队首接棒（drainPendingQueue）。
+ *
+ * 状态推进走主进程命令（SQLite 真相源）：本轮 running 的 delivery 落
+ * completed；队首 queued 条目 start → 发送 → running（引擎转录 uuid 由
+ * onQueuedDeliveryDispatched 在派发兑现时回填 —— 崩溃恢复的对账输入）。
+ * 投影条目发完由 queue.finish 自然收口；内存条目（降级通路）维持旧的
+ * 逐条 recall 重放。
+ */
+
+/**
+ * 把暂存 prompt 并入内存队列（queue.enqueue 由 enqueueStashDelivery 同步落主进程）。
+ */
+function enqueueStashDelivery(sid: string): void {
+  if (!sessionStore.hasStash(sid)) return
+  const stash = sessionStore.getStash(sid)
+  if (!stash || (stash.text.trim() === '' && stash.attachments.length === 0 && stash.images.length === 0)) {
+    return
+  }
+  const quoteBlock = serializeQuoteAttachments(stash.quotes ?? [])
+  const content = quoteBlock ? (stash.text ? `${quoteBlock}\n\n${stash.text}` : quoteBlock) : stash.text
+  const stashId = crypto.randomUUID()
+  void queueStore.runCommand({
+    type: 'queue.enqueue',
+    sessionId: sid,
+    id: stashId,
+    idempotencyKey: stashId,
+    payload: {
+      content,
+      attachments: stash.attachments.map(f => ({ ...f })),
+      images: stash.images.map(img => ({
+        id: img.id, name: img.name, type: 'image' as const,
+        mimeType: img.mimeType, previewUrl: '',
+      })),
+      displayLabel: content.slice(0, 80),
+      priority: 'later',
+    },
+  })
+  turnStore.addPendingMessage(sid, {
+    id: stashId,
+    content,
+    attachments: stash.attachments.map(f => ({ ...f })),
+    images: stash.images.map(img => ({ ...img })),
+    displayLabel: content.slice(0, 80),
+    priority: 'later',
+    createdAt: Date.now(),
+  })
+  sessionStore.clearStash(sid)
+}
+
+/**
+ * 队列 drain：逐条取出并发送（start → 发送 → 派发兑现回填 running），
+ * 收口后 queue.finish 落终态。回合收口与启动恢复两个触发点共用。
+ */
+async function drainPendingQueue(sid: string): Promise<void> {
+  if (!sid) return
+
+  // 将暂存的 prompt（Ctrl+S）转为 pending message，由下方逻辑自动发送
+  enqueueStashDelivery(sid)
+
+  // 逐条取出并发送，避免一次性清除队列导致异常时消息丢失
+  while (true) {
+    const pending = turnStore.getPendingMessages(sid)
+    if (pending.length === 0) break
+    const msg = turnStore.recallPendingMessage(sid, pending[0].id)
+    if (!msg) break
+
+    // 投影条目（主进程队列）：start → 发送 → running（turn uuid 由
+    // onQueuedDeliveryDispatched 在派发兑现时回填）。
+    void queueStore.runCommand({ type: 'queue.start', deliveryId: msg.id })
+    await handleSend(msg.content, {
+      files: msg.attachments as Attachment[],
+      images: msg.images as ImageAttachment[],
+    }, {
+      ...(msg.todoReferences ? { todoReferences: msg.todoReferences } : {}),
+      deliveryId: msg.id,
+    })
+  }
+
+  // 本轮全部收口：主进程把 starting/running 的条目落 completed。
+  void queueStore.runCommand({ type: 'queue.finish', sessionId: sid, status: 'completed' })
+}
+
 watch(() => paneIsLoading.value, async (loading, prevLoading) => {
   if (prevLoading && !loading) {
     const sid = paneSessionId.value
@@ -1082,37 +1177,7 @@ watch(() => paneIsLoading.value, async (loading, prevLoading) => {
       await new Promise(resolve => setTimeout(resolve, STEER_FLUSH_DELAY_MS))
     }
 
-    // 将暂存的 prompt（Ctrl+S）转为 pending message，由下方逻辑自动发送
-    if (sessionStore.hasStash(sid)) {
-      const stash = sessionStore.getStash(sid)
-      if (stash && (stash.text.trim() || stash.attachments.length > 0 || stash.images.length > 0)) {
-        const quoteBlock = serializeQuoteAttachments(stash.quotes ?? [])
-        const content = quoteBlock ? (stash.text ? `${quoteBlock}\n\n${stash.text}` : quoteBlock) : stash.text
-        turnStore.addPendingMessage(sid, {
-          id: crypto.randomUUID(),
-          content,
-          attachments: stash.attachments.map(f => ({ ...f })),
-          images: stash.images.map(img => ({ ...img })),
-          displayLabel: content.slice(0, 80),
-          priority: 'later',
-          createdAt: Date.now(),
-        })
-        sessionStore.clearStash(sid)
-      }
-    }
-
-    // 逐条取出并发送，避免一次性清除队列导致异常时消息丢失
-    while (true) {
-      const pending = turnStore.getPendingMessages(sid)
-      if (pending.length === 0) break
-      const msg = turnStore.recallPendingMessage(sid, pending[0].id)
-      if (!msg) break
-
-      await handleSend(msg.content, {
-        files: msg.attachments as Attachment[],
-        images: msg.images as ImageAttachment[],
-      }, msg.todoReferences ? { todoReferences: msg.todoReferences } : undefined)
-    }
+    await drainPendingQueue(sid)
   }
 })
 
@@ -1270,11 +1335,21 @@ async function handleSend(content: string, attachments: AllAttachments, options?
   }
 
   console.log('[ChatPanel] Calling turnStore.sendMessage...')
+  // #162 队列联动：出队重放的 delivery 在派发兑现时回填引擎转录 uuid。
+  const sendMessageOptions = props.sessionId || options?.deliveryId ? {
+    ...(props.sessionId ? { sessionId: paneSessionId.value } : {}),
+    ...(options?.deliveryId ? { deliveryId: options.deliveryId } : {}),
+    ...(options?.deliveryId ? {
+      onQueuedDeliveryDispatched: (deliveryId: string, turnUuid: string) => {
+        void queueStore.runCommand({ type: 'queue.running', deliveryId, turnUuid })
+      },
+    } : {}),
+  } : undefined
   try {
     await turnStore.sendMessage(messageContent, userContent, {
       files: attachments.files,
       images: attachments.images
-    }, props.sessionId ? { sessionId: paneSessionId.value } : undefined)
+    }, sendMessageOptions)
     console.log('[ChatPanel] turnStore.sendMessage done')
   } catch (error) {
     console.error('[ChatPanel] sendMessage failed:', error)

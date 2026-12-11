@@ -39,4 +39,9 @@ export interface SendOptions {
   displayLabel?: string
   /** 输入框里 @ 引用的待办快照；发送时展开成 <referenced_todos> 上下文块 */
   todoReferences?: TodoReferenceItem[]
+  /**
+   * #162 队列联动：本条消息是出队重放的 delivery。宿主经 sendMessageOptions
+   * 转交给 turn store，派发兑现时回填引擎转录 uuid（崩溃恢复的对账输入）。
+   */
+  deliveryId?: string
 }

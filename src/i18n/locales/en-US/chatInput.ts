@@ -75,6 +75,7 @@ export default {
   pendingHint: 'Waiting to send...',
   priorityLater: 'Queue',
   priorityNowPending: 'Steer·pending',
+  queuePosition: 'Queued · #{position}',
   messageSteered: 'Message will be inserted after the current step',
   thinkingAppliesNextTurn: 'Thinking setting applies after this response',
   thinkingApplyFailed: 'The engine did not accept this thinking toggle, so it was reverted',

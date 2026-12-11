@@ -11,6 +11,7 @@ import { voiceNamespace } from '@/shared/channels/voice'
 import { factoryNamespace } from '@/shared/channels/factory'
 import { superAgentNamespace } from '@/shared/channels/superAgent'
 import { teamNamespace, teamWindowNamespace } from '@/shared/channels/team'
+import { queueNamespace } from '@/shared/channels/queue'
 import { todoNamespace } from '@/shared/channels/todo'
 import { createPreloadBridge, createEventBridge } from '@/shared/preloadBridge'
 import type { CronTask } from '@/services/electronAPI'
@@ -77,6 +78,13 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
     } satisfies import('@/shared/channels/team').TeamRendererApi
       & import('@/shared/channels/team').TeamEventApi
       & import('@/shared/channels/team').TeamWindowApi,
+
+    // Queue API — 消息队列持久化投影（#162）：读快照 + 命令 + 快照广播
+    queue: {
+      ...createPreloadBridge(queueNamespace.channels, ipcRenderer, 'queue:'),
+      ...createEventBridge(queueNamespace.events, ipcRenderer, 'queue:'),
+    } satisfies import('@/shared/channels/queue').QueueRendererApi
+      & import('@/shared/channels/queue').QueueEventApi,
 
     // Factory（AI 流水线）API — invoke channels 与事件订阅均表驱动注册
     factory: {
