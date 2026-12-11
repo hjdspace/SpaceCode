@@ -836,6 +836,9 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         // 队友 DM 的能力白名单与 systemPrompt 同口径：只在 spawn 时经 CLI 参数下发。
         skills: session.skills,
         mcpServers: session.mcpServers,
+        // 队友工具面（#160）：只有 teammateDm 会话注入，随 spawn 冻结；
+        // 会话类型变化（理论上不会）也会触发一次重启对齐。
+        teamAgentTeammateId: session.sessionType === 'teammateDm' ? session.dmTeammateId : undefined,
       }
       const restartReasons = [
         engineChanged ? `engine(${currentEngine}→${desiredEngine})` : '',
@@ -953,6 +956,9 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         // undefined（不裁剪）；pi 引擎不消费这两项（见 EngineSessionConfig 注释）。
         // 同上：session 是 Vue 响应式 Proxy，数组本身也不是结构化可克隆对象
         mcpServers: session.mcpServers ? [...session.mcpServers] : undefined,
+        // 队友工具面（#160）：只在 teammateDm 会话注入以该队友身份的团队工具；
+        // 普通编码会话保持 undefined，工具列表里不会出现 send_message / list_agents。
+        teamAgentTeammateId: session.sessionType === 'teammateDm' ? session.dmTeammateId : undefined,
         disallowedTools: session.skills !== undefined && desiredEngine === 'claude-code'
           ? await resolveDisallowedSkillRules(session.skills, cwd)
           : undefined,
@@ -998,6 +1004,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         usesProxy: config.provider !== 'anthropic',
         skills: session.skills,
         mcpServers: session.mcpServers,
+        teamAgentTeammateId: session.sessionType === 'teammateDm' ? session.dmTeammateId : undefined,
       })
       // 无会话时暂存的模型选择在此落地为新会话的默认模型，
       // 后续 init 不再依赖暂存值；跨重启持久化的 lastSelectedModel 同理

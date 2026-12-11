@@ -149,6 +149,40 @@ describe('injected tool table over a real MCP client', () => {
     expect(called.content).toEqual([{ type: 'text', text: 'hi' }])
     expect(dispatched).toEqual([{ context: { sessionId: 'sess-1', projectRoot: '/tmp/ws' }, name: 'echo', args: { text: 'hi' } }])
   })
+
+  it('carries extra query params into the context and the tool-call id from _meta', async () => {
+    const running = launch()
+    await running.start()
+    const entry = running.entry('sess-1', '/tmp/ws', { teammate: 'tm-scout' })
+    expect(entry.url).toBe(`http://127.0.0.1:${running.port}/mcp/sess-1?root=%2Ftmp%2Fws&teammate=tm-scout`)
+    client = new Client({ name: 'probe-client', version: '1.0.0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(entry.url), { requestInit: { headers: entry.headers } }),
+    )
+
+    // Claude Code 把本轮 tool use id 放在 params._meta；外壳必须把它交到 dispatch。
+    const body = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 42,
+      method: 'tools/call',
+      params: {
+        name: 'echo',
+        arguments: { text: 'hi' },
+        _meta: { 'claudecode/toolUseId': 'toolu_01ABC' },
+      },
+    })
+    const response = await raw(running.port, {
+      path: '/mcp/sess-1?root=%2Ftmp%2Fws&teammate=tm-scout',
+      body,
+      headers: { Authorization: `Bearer ${running.token}`, Accept: 'application/json, text/event-stream' },
+    })
+    expect(response.status).toBe(200)
+    expect(dispatched).toEqual([{
+      context: { sessionId: 'sess-1', projectRoot: '/tmp/ws', teammateId: 'tm-scout', toolCallId: 'toolu_01ABC' },
+      name: 'echo',
+      args: { text: 'hi' },
+    }])
+  })
 })
 
 describe('real MCP client against the guards', () => {

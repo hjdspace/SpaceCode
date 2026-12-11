@@ -147,6 +147,17 @@ vi.mock('../../../imagegen/imageGenMcpServer', () => ({
   getImageGenMcpEntry: () => imageGenMcp.entry,
 }))
 
+const teamMcp = vi.hoisted(() => ({
+  entry: null as { type: 'http'; url: string; headers: Record<string, string> } | null,
+  calls: [] as Array<{ sessionId: string | null; projectRoot: string | null; teammateId: string | null }>,
+}))
+vi.mock('../../../team/teamAgentMcpServer', () => ({
+  getTeamAgentMcpEntry: (sessionId: string | null, projectRoot: string | null, teammateId: string | null) => {
+    teamMcp.calls.push({ sessionId, projectRoot, teammateId })
+    return teamMcp.entry
+  },
+}))
+
 // 解析器现在静态 import child_process（不再是函数体里的 require），模块 mock 能拦住它 ——
 // 否则这些用例会真的去 shell out `where pi`，撞上本机装着 pi 的机器就不可复现。
 vi.mock('child_process', () => ({
@@ -486,6 +497,58 @@ describe('projectMcpConfig — builtin image generation entry', () => {
     todoMcp.entry = { type: 'http', url: 'http://127.0.0.1:53123/mcp/pi-config-0001' }
     privates(newProc()).projectMcpConfig()
     expect(Object.keys(projected())).toEqual(['spacecode-todo'])
+  })
+})
+
+/**
+ * #160：队友工具面与 claude-code 侧同口径 —— 只在 teammateDm 会话（渲染层下发
+ * teamAgentTeammateId）投影 spacecode-team，并把协作提示合进同一个
+ * --append-system-prompt（pi 只认最后一个）。
+ */
+describe('pi teammate team tools (#160)', () => {
+  const MCP_JSON = path.join(PI_AGENT_DIR, 'mcp.json')
+  const teamEntry = { type: 'http' as const, url: 'http://127.0.0.1:53125/mcp/pi-config-0001?teammate=tm-scout', headers: { Authorization: 'Bearer t' } }
+
+  beforeEach(() => {
+    todoMcp.entry = null
+    imageGenMcp.entry = null
+    teamMcp.entry = null
+    teamMcp.calls = []
+  })
+
+  function projected(): Record<string, PersistedMcpServer> {
+    const written = H.writes.find(w => w.path === MCP_JSON)
+    expect(written).toBeDefined()
+    return JSON.parse(written!.content).mcpServers
+  }
+
+  it('projects the team server and adds the collaboration hint for a teammate DM', () => {
+    teamMcp.entry = teamEntry
+    const proc = newProc({ teamAgentTeammateId: 'tm-scout', appendSystemPrompt: 'stay concise' })
+    privates(proc).projectMcpConfig()
+    expect(teamMcp.calls).toEqual([{ sessionId: 'pi-config-0001', projectRoot: '/ws', teammateId: 'tm-scout' }])
+    expect(projected()['spacecode-team']?.url).toBe(teamEntry.url)
+
+    const args = privates(proc).buildArgs()
+    expect(args.filter(arg => arg === '--append-system-prompt')).toHaveLength(1)
+    const prompt = args[args.indexOf('--append-system-prompt') + 1]
+    expect(prompt.startsWith('stay concise')).toBe(true)
+    expect(prompt).toContain('mcp__spacecode-team__')
+  })
+
+  it('projects nothing for a normal coding session', () => {
+    teamMcp.entry = teamEntry
+    const proc = newProc()
+    privates(proc).projectMcpConfig()
+    expect(teamMcp.calls).toEqual([])
+    // 没有内置条目时投影可能整份跳过不写；无论如何都不该出现 spacecode-team。
+    expect(H.writes.some(write => write.content.includes('spacecode-team'))).toBe(false)
+    expect(privates(proc).buildArgs().join(' ')).not.toContain('mcp__spacecode-team__')
+  })
+
+  it('stays out while the team server is not listening', () => {
+    const proc = newProc({ teamAgentTeammateId: 'tm-scout' })
+    expect(privates(proc).buildArgs().join(' ')).not.toContain('mcp__spacecode-team__')
   })
 })
 

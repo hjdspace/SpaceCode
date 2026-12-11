@@ -20,11 +20,15 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { api } from '@/services/electronAPI'
 import { createTeammateDmIdleSuspend } from '@/lib/teammateDmIdleSuspend'
+import { readAgentWindowTarget } from '@/lib/agentWindowLaunch'
+import { createTeamDeliveryOrchestrator, resolveDeliveryReply } from '@/lib/teamAgentDelivery'
 import { teammateChannelSessionId, teammateDmSessionId } from '@/utils/teammateDmSessionId'
+import { teamAgentAutoResultMessageId, teamAgentDeliveryMessageId } from '@/shared/teamAgentTools'
 import { useChatSessionStore } from './chatSession'
 import { useTurnStore, type MessageAttachments } from './turn'
 import { useAppStore } from './app'
 import { useSettingsStore } from './settings'
+import { useTeamStore } from './team'
 import { wrapInternalEnginePrompt } from '@/shared/promptEnvelope'
 import { i18n } from '@/i18n'
 import {
@@ -34,13 +38,15 @@ import {
   type TeamDmMessagePage,
   type TeammateSummary,
 } from '@/shared/channels/team'
-import type { Message } from '@/types'
+import type { Message, TeamDeliveryMeta } from '@/types'
 import type { Session } from '@/types'
+import { DEFAULT_TEAM_ID } from '@electron/team/constants'
 
 export const useTeamDmStore = defineStore('teamDm', () => {
   const sessionStore = useChatSessionStore()
   const turnStore = useTurnStore()
   const settingsStore = useSettingsStore()
+  const teamStore = useTeamStore()
 
   /** ensureDmSession 的 per-teammate single-flight：并发发送共享同一次创建。 */
   const ensureInFlight = new Map<string, Promise<Session>>()
@@ -368,8 +374,11 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     if (channelId || dmSessionId) await hydrateDmHistory(teammate.id, channelId, dmSessionId)
     const previousMessageIds = new Set(session.messages.map(message => message.id))
     idleSuspend.touch(session.id)
+    // #160：`expectsReply:false` 的交付不唤醒收件人；它留到收件人下一轮开始时
+    // 一并进入上下文（与用户自己的消息合成同一轮）。队列由 #162 接管。
+    const engineContent = deliveryOrchestrator.withQueuedContext(session.id, content)
     try {
-      await turnStore.sendMessage(content, userMessageContent, attachments, {
+      await turnStore.sendMessage(engineContent, userMessageContent, attachments, {
         sessionId: session.id,
       })
     } finally {
@@ -468,6 +477,177 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     return session
   }
 
+  // ── 队友投递（#160）：投递即唤醒 + 回合收口自动回流 ─────────────────
+  //
+  // 主进程写完 Mailbox 行后广播 `team:delivery`，这里把消息送进收件人的
+  // 规范 DM 会话（不抢主聊天、不建话题）。队列由 #162 提供；在那之前，
+  // 在飞回合期间到达的投递在编排器里按会话暂存，收口后重放。
+  const deliveryOrchestrator = createTeamDeliveryOrchestrator({
+    teammateById: (teammateId) => {
+      const fromStore = teamStore.teammateById(teammateId)
+      if (fromStore) return fromStore
+      // 投影可能还没到：从会话记录补齐最小快照（名字与工作目录够建 DM 了）
+      const known = sessionStore.sessions.find(s => s.sessionType === 'teammateDm' && s.dmTeammateId === teammateId)
+      return known ? teammateSnapshotFromSession(known, teammateId) : null
+    },
+    ensureDmSession: async (teammate) => {
+      const session = await ensureDmSession(teammate)
+      return session
+    },
+    isBusy: (sessionId) => turnStore.getIsLoading(sessionId),
+    hasMessage: (sessionId, messageId) =>
+      !!sessionStore.getSession(sessionId)?.messages.some(message => message.id === messageId),
+    appendMessage: (sessionId, message) => {
+      // 走 turn sink 的 append seam：DM 会话在这里同步 SQLite（历史真相）。
+      turnStore.appendSessionMessage(sessionId, message)
+    },
+    markDelivered: (event) => {
+      const teammateId = event.toTeammateId
+      // 收件人已收到：从「未交付」收件箱里移出，list_agents 的 queuedMessages 才准。
+      // 只有真正送达（或 info-only 已进上下文）才标记，排队/失败仍算未交付。
+      void runTeamCommand({
+        type: 'team.mailbox.markRead',
+        teammateId,
+        messageIds: [event.messageId],
+      })
+    },
+    dispatch: (sessionId, prompt, onAccepted) => turnStore.sendMessage(
+      // 引擎的投递唤醒可能是收件人「下一轮」：把不唤醒的 info-only 交付一并带上。
+      deliveryOrchestrator.withQueuedContext(sessionId, prompt),
+      undefined,
+      undefined,
+      {
+        sessionId,
+        hideUserMessage: true,
+        // 投递唤醒是自主回合：超时按正常结算处理，不额外弹错误
+        isAutonomous: true,
+        onDispatched: (error) => {
+          if (!error) onAccepted?.()
+        },
+      },
+    ),
+  })
+
+  /** 极简快照：投影未到但 DM 会话已存在时，至少能按队友 id 找回名字与目录。 */
+  function teammateSnapshotFromSession(session: Session, teammateId: string): TeammateSummary {
+    return {
+      id: teammateId,
+      teamId: DEFAULT_TEAM_ID,
+      name: session.title || teammateId,
+      title: '',
+      instructions: session.systemPrompt ?? '',
+      provider: session.provider ?? 'anthropic',
+      model: session.model ?? '',
+      reasoningEffort: session.reasoningEffort ?? 'medium',
+      avatarSeed: teammateId,
+      avatarHue: null,
+      avatarColor: null,
+      avatarUrl: null,
+      avatarShape: null,
+      avatarFace: null,
+      directoryBindings: session.workingDirectory ? [session.workingDirectory] : [],
+      skills: [...(session.skills ?? [])],
+      mcpServers: [...(session.mcpServers ?? [])],
+      permissionProfile: session.permissionMode ?? 'default',
+      status: 'idle',
+      archivedAt: null,
+      createdAt: '',
+      updatedAt: '',
+    }
+  }
+
+  /** 标记投递已答：走 sink 的 patch seam，DM 会话在这里同步 SQLite。 */
+  function markDeliveryAnswered(sessionId: string, deliveryMessageId: string, delivery: TeamDeliveryMeta): void {
+    const message = sessionStore.getSession(sessionId)?.messages.find(m => m.id === deliveryMessageId)
+    if (!message) return
+    const metadata = { ...(message.metadata ?? {}), teamDelivery: { ...delivery, answered: true } }
+    turnStore.patchSessionMessage(sessionId, deliveryMessageId, { metadata })
+  }
+  /**
+   * 回合收口：显式 send_message 已经回复过就只标已答；否则把本轮答案按
+   * `expectsReply:false` 自动回传给请求方（#160）。回传成功同样标已答，
+   * 重放时由确定性消息 id 去重。
+   */
+  async function onTurnSettled(sessionId: string): Promise<void> {
+    const session = sessionStore.getSession(sessionId)
+    if (!session || session.sessionType !== 'teammateDm') return
+    const decision = resolveDeliveryReply(session.messages)
+    if (!decision) return
+    const deliveryMessageId = teamAgentDeliveryMessageId(decision.delivery.mailboxMessageId)
+
+    if (decision.kind === 'answered') {
+      markDeliveryAnswered(sessionId, deliveryMessageId, decision.delivery)
+      return
+    }
+
+    const messageId = teamAgentAutoResultMessageId(decision.turnId, decision.delivery.mailboxMessageId)
+    if (!session.dmTeammateId) return
+    const sent = await runTeamCommand({
+      type: 'team.mailbox.send',
+      teamId: decision.delivery.teamId,
+      fromTeammateId: session.dmTeammateId,
+      toTeammateId: decision.recipientTeammateId,
+      body: decision.text,
+      expectsReply: false,
+      replyToMessageId: decision.delivery.mailboxMessageId,
+      messageId,
+      notifyRecipient: true,
+    })
+    if (sent === null) return
+    markDeliveryAnswered(sessionId, deliveryMessageId, decision.delivery)
+  }
+
+  let deliverySubscribed = false
+  let unsubscribeTurnOutcome: (() => void) | null = null
+
+  /** 应用级接线：投递事件与回合收口各订阅一次（幂等）。 */
+  function ensureDeliveryWiring(): void {
+    // 只由主窗口接管投递：引擎会话是全局的，多个窗口同时 sendMessage 会把
+    // 同一条投递派发两遍。独立助手窗口只看自己的对话（其状态随主窗口刷新）。
+    if (readAgentWindowTarget()) return
+    if (!deliverySubscribed) {
+      deliverySubscribed = true
+      // 投影是 teammateById 的来源：投递可能早于任何团队视图挂载。
+      // 桥接不完整（非桌面 / 测试桩）时跳过，不阻断 DM 本身的创建。
+      if (typeof api.team?.onProjection === 'function') void teamStore.ensureLoaded()
+      const subscribe = api.team?.onDelivery
+      subscribe?.((event) => {
+        // 启动竞态：投影（teammateById 的来源）可能还没到，投递先到了。
+        // 等一次投影落地再处理，而不是把这条交付静默丢掉。
+        const known = teamStore.teammateById(event.toTeammateId)
+          || sessionStore.getSession(event.sessionId)?.dmTeammateId === event.toTeammateId
+        if (!known) {
+          void teamStore.ensureLoaded().then(() => deliveryOrchestrator.handle(event)).catch(err => {
+            console.warn('[teamDm] delivery (after projection) failed:', err)
+          })
+          return
+        }
+        void deliveryOrchestrator.handle(event).catch(err => {
+          console.warn('[teamDm] delivery failed:', err)
+        })
+      })
+    }
+    if (!unsubscribeTurnOutcome) {
+      // 非桌面 / 测试桩可能没有订阅点：降级为「没有自动回流」，不阻断 store 创建。
+      const subscribeOutcome = turnStore.onTurnOutcome
+      if (typeof subscribeOutcome === 'function') {
+        unsubscribeTurnOutcome = subscribeOutcome((sessionId, outcome) => {
+          // 先重放暂存投递再判回流：反过来的话 flush 追加的新投递会抢在
+          // resolveDeliveryReply 的快照前面，导致回错或丢掉本轮答案。
+          void deliveryOrchestrator.flushPending(sessionId).then(() => {
+            if (outcome !== 'settled') return
+            return onTurnSettled(sessionId)
+          }).catch(err => {
+            console.warn('[teamDm] turn outcome handling failed:', err)
+          })
+        })
+      }
+    }
+  }
+
+  // 应用级接线在 store 首次实例化时完成：投递事件不依赖某个视图是否挂载。
+  ensureDeliveryWiring()
+
   return {
     dmSessionByTeammate,
     ensureDmSession,
@@ -479,6 +659,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     hydrateDmHistory,
     loadOlderDmHistory,
     dmHistoryHasMore,
+    // #160 队友工具面：投递即唤醒与自动回流的接线入口
+    ensureDeliveryWiring,
     // PA-12 #141 — 未读计数
     unreadCount,
     markTeammateRead,

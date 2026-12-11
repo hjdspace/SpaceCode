@@ -396,11 +396,14 @@ export default {
   requiredHint: 'Name and model are required.',
   saved: 'Saved',
   handoff: {
+    title: 'Teammate handoff',
     messageFrom: 'Message from',
     count: '{count} handed off',
     deliveredTo: 'delivered',
     expand: 'Expand handoff messages',
     collapse: 'Collapse handoff messages',
+    expectsReply: 'Reply expected',
+    infoOnly: 'Info only',
   },
   notify: {
     waitingTitle: '{name} is waiting for you',

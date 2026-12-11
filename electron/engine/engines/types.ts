@@ -44,6 +44,12 @@ export interface EngineSessionConfig {
    */
   mcpServers?: string[]
   /**
+   * 队友工具面（#160）：以该队友身份注入 spacecode-team MCP 服务器。
+   * undefined = 不注入（普通编码会话）。只在 teammateDm 会话下由渲染层下发；
+   * spawn 期冻结，配置变更下一次 spawn 生效。
+   */
+  teamAgentTeammateId?: string
+  /**
    * 权限拒绝规则（引擎 --disallowedTools，spawn 时一次下发）。当前用于队友
    * 技能白名单：渲染层把「可选项中未选中的技能」映射成 `Skill(<name>)` 规则，
    * 引擎 SkillTool.checkPermissions 会拒绝这些技能的调用。仅 claude-code 引擎消费。

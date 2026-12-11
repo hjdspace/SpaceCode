@@ -37,6 +37,8 @@ import { getTodoMcpEntry } from '../todo/todoMcpServer'
 import type { LoopbackMcpEntry } from '../tools/loopbackMcpServer'
 import { getImageGenMcpEntry } from '../imagegen/imageGenMcpServer'
 import { IMAGEGEN_MCP_SERVER_KEY } from '../imagegen/imageGenTools'
+import { getTeamAgentMcpEntry } from '../team/teamAgentMcpServer'
+import { TEAM_AGENT_AVAILABILITY_HINT, TEAM_AGENT_MCP_SERVER_KEY } from '@/shared/teamAgentTools'
 import { TODO_AVAILABILITY_HINT, TODO_MCP_SERVER_KEY } from '@/shared/todoReference'
 import { getOfficeCliInstallDir, syncInstalledOfficeCli } from '../tools/officeCliService'
 import { rtkManager } from '../tools/rtkManager'
@@ -179,6 +181,12 @@ export interface SessionConfig {
    * 生成，不在用户可选项里。
    */
   mcpServers?: string[]
+  /**
+   * 队友工具面（#160）：以该队友身份注入 spacecode-team MCP 服务器。
+   * undefined = 不注入（普通编码会话）；只在 teammateDm 会话下由渲染层下发。
+   * 与 skills / mcpServers 同口径：spawn 期一次性冻结，变更下一次 spawn 生效。
+   */
+  teamAgentTeammateId?: string
   /**
    * 权限拒绝规则（--disallowedTools，spawn 一次下发）。当前用于队友技能白名单：
    * 渲染层把「可选项中未选中的技能」映射成 `Skill(<name>)` 规则，引擎
@@ -1692,6 +1700,12 @@ export class SessionProcess extends EventEmitter {
       if (todoEntry) builtinEntries[TODO_MCP_SERVER_KEY] = todoEntry
       const imageGenEntry = getImageGenMcpEntry(this.sessionId, config.cwd)
       if (imageGenEntry) builtinEntries[IMAGEGEN_MCP_SERVER_KEY] = imageGenEntry
+      // 队友工具面只在 teammateDm 会话注入（渲染层按 sessionType 下发 teammate id），
+      // 普通编码会话永远拿不到 send_message / list_agents。
+      const teamEntry = config.teamAgentTeammateId
+        ? getTeamAgentMcpEntry(this.sessionId, config.cwd, config.teamAgentTeammateId)
+        : null
+      if (teamEntry) builtinEntries[TEAM_AGENT_MCP_SERVER_KEY] = teamEntry
       if (Object.keys(builtinEntries).length > 0) {
         enabledMcpConfig = {
           mcpServers: { ...enabledMcpConfig?.mcpServers, ...builtinEntries },
@@ -1699,6 +1713,13 @@ export class SessionProcess extends EventEmitter {
         }
       }
     }
+    // 队友工具面必须出现在裁剪后的投影里才算真的注入了：上一轮的 allowlist 只作用于
+    // 用户服务器，内置条目在裁剪之后才并进来；这里按最终投影判断，与 --mcp-config 一致。
+    const teamToolsInjected =
+      !config.disableMcp
+      && !!config.teamAgentTeammateId
+      && !!enabledMcpConfig
+      && TEAM_AGENT_MCP_SERVER_KEY in enabledMcpConfig.mcpServers
 
     // 当内置 sc-computer-use MCP 启用时，向 system prompt 追加可用性提示。
     // key 与 src/lib/builtinMcp.ts 的 preset key 对齐。
@@ -1718,6 +1739,8 @@ export class SessionProcess extends EventEmitter {
         ? TODO_AVAILABILITY_HINT
         : ''
 
+    const teamHint = teamToolsInjected ? TEAM_AGENT_AVAILABILITY_HINT : ''
+
     const askUserGuidance = [
       'When you need to ask the user clarifying questions, present choices, or gather preferences, you MUST use the AskUserQuestion tool instead of writing questions as plain text.',
       'If AskUserQuestion is not in your available tool list (it may be deferred behind ToolSearch), first call ToolSearch({query: "select:AskUserQuestion"}) to load its schema, then call it.',
@@ -1728,6 +1751,7 @@ export class SessionProcess extends EventEmitter {
       computerUseHint,
       browserUseHint,
       todoHint,
+      teamHint,
       config.askUserQuestionGuidance === false ? '' : askUserGuidance,
     ].filter(Boolean)
     args.push('--append-system-prompt', appendParts.join('\n\n'))

@@ -14,6 +14,11 @@ export interface DesiredStartupConfig {
    */
   skills?: string[]
   mcpServers?: string[]
+  /**
+   * 队友工具面（#160）：只有 teammateDm 会话有值（该队友 id），普通会话 undefined。
+   * 与能力白名单同口径 —— 注入点只在 spawn 时生效。
+   */
+  teamAgentTeammateId?: string
   /** 代理模式下引擎侧只拿占位 Key，真实 Key 属于本地代理，不在这里对账。 */
   usesProxy: boolean
 }
@@ -47,10 +52,18 @@ export function buildStartupFingerprint(desired: DesiredStartupConfig): SessionS
   }
 }
 
-/** 能力白名单的对账键：两份清单的拼接（顺序敏感，渲染层两侧都来自同一来源）。 */
+/** 能力白名单的对账键：两份清单与队友工具面的拼接（顺序敏感，渲染层两侧都来自同一来源）。 */
 function capabilitiesKey(desired: DesiredStartupConfig): string | undefined {
-  if (desired.skills === undefined && desired.mcpServers === undefined) return undefined
-  return JSON.stringify([desired.skills ?? null, desired.mcpServers ?? null])
+  if (
+    desired.skills === undefined
+    && desired.mcpServers === undefined
+    && desired.teamAgentTeammateId === undefined
+  ) return undefined
+  return JSON.stringify([
+    desired.skills ?? null,
+    desired.mcpServers ?? null,
+    desired.teamAgentTeammateId ?? null,
+  ])
 }
 
 /**

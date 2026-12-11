@@ -1033,6 +1033,40 @@ export interface TeamMailboxSendCommand {
   expectsReply?: boolean
   /** 回复的消息 id；首条消息为 null。 */
   replyToMessageId?: string | null
+  /**
+   * 显式消息 id（工具面幂等键 / 自动回流确定性 id）。同 team 内重放只落一行，
+   * 返回既有消息。缺省随机 UUID。
+   */
+  messageId?: string
+  /**
+   * 写入后是否把消息作为投递事件推给收件人 DM（#160 自动回流用）。
+   * 工具面的 send_message 不经过这条命令，默认 false。
+   */
+  notifyRecipient?: boolean
+}
+
+/**
+ * 团队工具面投递事件（#160）：主进程把一条 Mailbox 投递推给收件人的 DM 会话，
+ * Renderer 据此唤醒对应会话并把消息作为「队友交接」投递送进 turn 管线。
+ *
+ * 事件只带寻址与展示所需的最小字段；Mailbox 行本身仍是唯一真相源。
+ */
+export interface TeamDeliveryEvent {
+  messageId: string
+  teamId: string
+  fromTeammateId: string
+  /** 发件人展示名（主进程按队友行补好，渲染层不必再查投影）。 */
+  fromTeammateName: string
+  toTeammateId: string
+  /** 收件人的 DM 会话 id（与渲染层同一套派生规则，主进程算好后下发）。 */
+  sessionId: string
+  body: string
+  expectsReply: boolean
+  replyToMessageId: string | null
+  relayDepth: number
+  createdAt: string
+  /** 交接附件（主进程已补好展示所需的 name/size/mimeType）。 */
+  attachments?: import('@/types').HandoffAttachment[]
 }
 
 /** 投递结果。 */
@@ -1192,6 +1226,14 @@ export const teamNamespace = defineNamespace({
     onProjection: {
       channel: 'projection',
       args: [] as unknown as [event: TeamProjectionEvent],
+    },
+    /**
+     * 队友投递（#160）：主进程写完 Mailbox 行后推给 Renderer，
+     * 由 teamDm 把消息送进收件人 DM 的 turn 管线（投递即唤醒）。
+     */
+    onDelivery: {
+      channel: 'delivery',
+      args: [] as unknown as [event: TeamDeliveryEvent],
     },
   },
 })

@@ -187,6 +187,11 @@ export interface CreateTeamServiceOptions {
    *（用于纯 CRUD 场景或尚未接入引擎的环境）。
    */
   stepRunner?: WorkflowExecutorHooks['runStep']
+  /**
+   * #160 投递回调：需要唤醒收件人 DM 的命令（自动回流）写入成功后，
+   * 由宿主把它推给渲染层。工具面的 send_message 不经过门面，由 MCP 宿主直接广播。
+   */
+  onMailboxDelivered?: (result: TeamMailboxSendResult, teamId: string) => void
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -247,6 +252,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newWorkflowId = options.newWorkflowId ?? (() => randomUUID())
   const newWorkflowRunId = options.newWorkflowRunId ?? (() => randomUUID())
   const stepRunner = options.stepRunner
+  const deliveryListener = options.onMailboxDelivered
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
 
@@ -695,7 +701,10 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const toTeammateId = record.toTeammateId
     if (!isTeammateId(toTeammateId)) throw teamError('invalidTeammateId')
     const teamId = resolveWriteTeamId(record.teamId, true)
-    return withDatabase(() =>
+    // 工具面用工具调用 id 作幂等键，自动回流用确定性 id：幂等判定在 mailbox 仓储里，
+    // 同一键重放只落一行，也不重复投递。
+    const explicitId = typeof record.messageId === 'string' ? record.messageId : undefined
+    const result = withDatabase(() =>
       sendMailboxMessage(db.connection, {
         teamId,
         fromTeammateId,
@@ -704,10 +713,22 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         attachments: record.attachments as MailboxAttachment[] | undefined,
         expectsReply: record.expectsReply as boolean | undefined,
         replyToMessageId: record.replyToMessageId as string | null | undefined,
+        ...(explicitId !== undefined ? { messageId: explicitId } : {}),
         newMessageId,
         at: now().toISOString(),
       }),
     )
+    // 自动回流（#160）：显式要求通知收件人时，新写入后经同一投递通道唤醒它。
+    // 工具面的 send_message 不走这条命令，由 MCP 宿主自己广播。
+    if (
+      record.notifyRecipient === true
+      && result.created
+      && !result.relayBlocked
+      && toTeammateId !== ROUTER_TEAMMATE_ID
+    ) {
+      deliveryListener?.(result, teamId)
+    }
+    return result
   }
 
   /**

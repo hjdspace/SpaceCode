@@ -108,6 +108,17 @@ vi.mock('../../imagegen/imageGenMcpServer', () => ({
   },
 }))
 
+const teamMcp = vi.hoisted(() => ({
+  entry: null as { type: 'http'; url: string; headers: Record<string, string> } | null,
+  calls: [] as Array<{ sessionId: string | null; projectRoot: string | null; teammateId: string | null }>,
+}))
+vi.mock('../../team/teamAgentMcpServer', () => ({
+  getTeamAgentMcpEntry: (sessionId: string | null, projectRoot: string | null, teammateId: string | null) => {
+    teamMcp.calls.push({ sessionId, projectRoot, teammateId })
+    return teamMcp.entry
+  },
+}))
+
 vi.mock('../../tools/officeCliService', () => ({
   getOfficeCliInstallDir: vi.fn(() => '/office/bin'),
   syncInstalledOfficeCli: vi.fn(() => ({ copied: false, reason: 'up-to-date', bundledVersion: null, installedVersion: null })),
@@ -163,6 +174,8 @@ beforeEach(() => {
   todoMcp.calls = []
   imageGenMcp.entry = null
   imageGenMcp.calls = []
+  teamMcp.entry = null
+  teamMcp.calls = []
 })
 
 afterEach(() => {
@@ -435,6 +448,43 @@ describe('buildArgs — in-app image generation MCP injection', () => {
   it('stays silent while the server is not listening — no unreachable url', () => {
     const args = buildArgs()
     expect(args).not.toContain('--mcp-config')
+  })
+})
+
+describe('buildArgs — teammate team tools (#160)', () => {
+  const entry = { type: 'http' as const, url: 'http://127.0.0.1:53125/mcp/sess-args-0001?teammate=tm-scout', headers: { Authorization: 'Bearer t' } }
+
+  it('injects the spacecode-team server and the collaboration hint for a teammate DM session', () => {
+    teamMcp.entry = entry
+    const args = buildArgs({ teamAgentTeammateId: 'tm-scout' })
+    expect(teamMcp.calls).toEqual([{ sessionId: 'sess-args-0001', projectRoot: '/tmp/ws', teammateId: 'tm-scout' }])
+    const written = fsp.writes.find(w => w.content.includes('mcpServers'))!
+    expect(JSON.parse(written.content).mcpServers['spacecode-team']).toEqual(entry)
+    const append = flag(args, '--append-system-prompt')!
+    expect(append).toContain('mcp__spacecode-team__')
+  })
+
+  it('never injects team tools into a normal coding session', () => {
+    teamMcp.entry = entry
+    const args = buildArgs()
+    expect(teamMcp.calls).toEqual([])
+    expect(args).not.toContain('--mcp-config')
+    expect(flag(args, '--append-system-prompt')).not.toContain('mcp__spacecode-team__')
+  })
+
+  it('stays silent while the team server is not listening', () => {
+    const args = buildArgs({ teamAgentTeammateId: 'tm-scout' })
+    expect(args).not.toContain('--mcp-config')
+    expect(flag(args, '--append-system-prompt')).not.toContain('mcp__spacecode-team__')
+  })
+
+  it('keeps the user MCP allowlist from star-dropping the built-in team server', () => {
+    mcp.config = { mcpServers: { 'browser-use': { command: 'python' } } }
+    teamMcp.entry = entry
+    const args = buildArgs({ teamAgentTeammateId: 'tm-scout', mcpServers: [] })
+    const written = fsp.writes.find(w => w.content.includes('mcpServers'))!
+    expect(Object.keys(JSON.parse(written.content).mcpServers)).toEqual(['spacecode-team'])
+    expect(flag(args, '--append-system-prompt')).toContain('mcp__spacecode-team__')
   })
 })
 

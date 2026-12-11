@@ -58,6 +58,23 @@ describe('HandoffBlock', () => {
     expect(headerText).toContain('2')
   })
 
+  it('labels the block as a teammate handoff (#160)', () => {
+    const wrapper = mountBlock({ entries })
+    expect(wrapper.find('.handoff-head').text()).toContain('队友交接')
+  })
+
+  it('shows the reply expectation badge for deliveries (#160)', async () => {
+    const wrapper = mountBlock({
+      entries: [{ ...entries[0]!, expectsReply: true }],
+    })
+    await wrapper.find('.handoff-head').trigger('click')
+    expect(wrapper.find('.handoff-expectation').text()).toBe('等待回复')
+
+    const infoOnly = mountBlock({ entries: [{ ...entries[0]!, expectsReply: false }] })
+    await infoOnly.find('.handoff-head').trigger('click')
+    expect(infoOnly.find('.handoff-expectation').text()).toBe('仅知会')
+  })
+
   it('expands on click and shows body content', async () => {
     const wrapper = mountBlock({ entries })
     await wrapper.find('.handoff-head').trigger('click')

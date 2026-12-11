@@ -37,6 +37,16 @@ export interface LoopbackMcpToolResult {
 export interface LoopbackMcpContext {
   sessionId: string | null
   projectRoot: string | null
+  /**
+   * 团队工具会话的队友 id（查询串 `teammate`）。待办/生图服务器不用；
+   * 只在 URL 真的带了该参数时出现，保持既有 context 形状不变。
+   */
+  teammateId?: string | null
+  /**
+   * 引擎透传的工具调用 id（Claude Code 放在 `params._meta['claudecode/toolUseId']`）。
+   * 需要幂等键的工具（如队友 send_message）用它去重；pi 不传时为 null。
+   */
+  toolCallId?: string | null
 }
 
 export interface LoopbackMcpServerOptions {
@@ -64,7 +74,7 @@ export interface LoopbackMcpServer {
   readonly port: number
   start(): Promise<number>
   stop(): Promise<void>
-  entry(sessionId: string | null, projectRoot?: string | null): LoopbackMcpEntry
+  entry(sessionId: string | null, projectRoot?: string | null, extraQuery?: Record<string, string>): LoopbackMcpEntry
 }
 
 interface JsonRpcMessage {
@@ -149,8 +159,16 @@ export function createLoopbackMcpServer(options: LoopbackMcpServerOptions): Loop
       case 'tools/call': {
         const name = typeof params.name === 'string' ? params.name : ''
         if (!name) return rpcError(message.id, -32602, 'tools/call requires a tool name')
+        // Claude Code 在 tools/call 的 params._meta 里带本轮的 tool use id；
+        // 只在存在时才放进上下文，既让幂等工具可用，也不改变既有 context 形状。
+        const meta = params._meta
+        const toolCallId = meta && typeof meta === 'object' && !Array.isArray(meta)
+          && typeof (meta as Record<string, unknown>)['claudecode/toolUseId'] === 'string'
+          ? (meta as Record<string, unknown>)['claudecode/toolUseId'] as string
+          : null
+        const callContext: LoopbackMcpContext = toolCallId ? { ...context, toolCallId } : context
         try {
-          return rpcResult(message.id, await options.dispatch(context, name, params.arguments))
+          return rpcResult(message.id, await options.dispatch(callContext, name, params.arguments))
         } catch (err) {
           // 工具层自己会把业务失败包成 isError；走到这里说明是意外异常，
           // 仍然回 isError 让模型看得见原因，而不是整条 JSON-RPC 通道报错。
@@ -214,6 +232,8 @@ export function createLoopbackMcpServer(options: LoopbackMcpServerOptions): Loop
       sessionId: match[1] ?? null,
       projectRoot: url.searchParams.get('root'),
     }
+    const teammateId = url.searchParams.get('teammate')
+    if (teammateId) context.teammateId = teammateId
 
     let rawBody: string
     try {
@@ -290,9 +310,16 @@ export function createLoopbackMcpServer(options: LoopbackMcpServerOptions): Loop
         current.closeAllConnections()
       })
     },
-    entry(sessionId, projectRoot) {
+    entry(sessionId, projectRoot, extraQuery) {
       const suffix = sessionId && /^[A-Za-z0-9_-]{1,128}$/.test(sessionId) ? `/${sessionId}` : ''
-      const query = projectRoot ? `?root=${encodeURIComponent(projectRoot)}` : ''
+      // 既有 root 的编码口径（encodeURIComponent，空格是 %20）保持不变；
+      // 额外参数同样逐个 encode，顺序固定为 root 在前。
+      const pairs: string[] = []
+      if (projectRoot) pairs.push(`root=${encodeURIComponent(projectRoot)}`)
+      for (const [key, value] of Object.entries(extraQuery ?? {})) {
+        if (value) pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+      }
+      const query = pairs.length > 0 ? `?${pairs.join('&')}` : ''
       return {
         type: 'http',
         url: `http://${host}:${port}/mcp${suffix}${query}`,

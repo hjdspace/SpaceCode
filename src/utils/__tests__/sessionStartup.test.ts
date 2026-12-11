@@ -77,4 +77,17 @@ describe('session startup config reconcile', () => {
     const appliedCaps = buildStartupFingerprint({ ...direct, ...caps })
     expect(diffStartupConfig(appliedCaps, direct)).toEqual([])
   })
+
+  // #160：队友工具面与能力白名单同口径 —— 只在 teammateDm 会话声明，
+  // 变更（例如会话类型被改写）必须触发一次重启，普通会话不受影响。
+  it('detects a team-tools change only when the caller declared it', () => {
+    const applied = buildStartupFingerprint({ ...direct, ...caps, teamAgentTeammateId: 'tm-scout' })
+    expect(diffStartupConfig(applied, { ...direct, ...caps, teamAgentTeammateId: 'tm-scout' })).toEqual([])
+    expect(diffStartupConfig(applied, { ...direct, ...caps, teamAgentTeammateId: 'tm-router' }))
+      .toEqual(['capabilities'])
+    // 会话不再是 DM：工具面必须撤下，也要一次重启
+    expect(diffStartupConfig(applied, { ...direct, ...caps })).toEqual(['capabilities'])
+    // 普通编码会话（完全没有能力声明）不参与对账
+    expect(diffStartupConfig(applied, direct)).toEqual([])
+  })
 })

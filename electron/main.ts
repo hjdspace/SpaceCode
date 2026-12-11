@@ -85,6 +85,8 @@ import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize
 import { TeamDatabaseError, formatTeamDatabaseErrorDetail } from './team/database'
 import { createTeamService } from './team/service'
 import { registerTeamIPCHandlers } from './team/teamIpc'
+import { startTeamAgentMcpServer, stopTeamAgentMcpServer, broadcastTeamDelivery, deliveryEventFor } from './team/teamAgentMcpServer'
+import { teammateDmEngineSessionId } from './team/dmSessionId'
 import { registerAgentWindowIPC } from './windows/agentWindow'
 import { registerVoiceShortcut, unregisterVoiceShortcut } from './voice/voiceShortcut'
 
@@ -422,7 +424,31 @@ app.whenReady().then(async () => {
   // PA-03：团队域命令的唯一入口。库已由 PA-01/02 打开并完成导入，
   // 这里只装配门面与 IPC；后续队友/频道/工作流命令都挂到同一门面。
   if (teamStorage) {
-    registerTeamIPCHandlers(createTeamService({ db: teamStorage.db }))
+    const teamDb = teamStorage.db
+    const teamService = createTeamService({
+      db: teamDb,
+      // #160 自动回流：门面写入成功后的投递事件经同一条广播通道推给收件人 DM。
+      onMailboxDelivered: (result, teamId) => {
+        broadcastTeamDelivery(deliveryEventFor(teamDb, result, teamId))
+      },
+    })
+    registerTeamIPCHandlers(teamService)
+    // #160 队友工具面：loopback MCP 服务器与门面共用同一个库连接（主进程单写者）。
+    // 起不来只影响队友 DM 的工具面，普通会话照常。
+    void startTeamAgentMcpServer({
+      db: teamDb,
+      runtimeStatus: (teammateId) => {
+        const sessionId = teammateDmEngineSessionId(teammateId)
+        const status = engineGateway.getSessionStatus(sessionId)
+        // starting（已 spawn、尚未跑完首个回合）也算 working：队友还没空闲。
+        const working = status?.isRunning === true
+          && (status.status === 'starting' || status.status === 'active')
+        const waitingFor = working && engineGateway.getPendingPermissionRequestIds(sessionId).length > 0
+          ? ['approval']
+          : undefined
+        return working ? { working, ...(waitingFor ? { waitingFor } : {}) } : { working: false }
+      },
+    }).catch(() => {})
     info('Startup', 'Team IPC handlers registered')
   }
 
@@ -726,6 +752,7 @@ app.on('before-quit', async () => {
   await runQuitStep('cleanupCuaDriverMcp', cleanupCuaDriverMcp)
   await runQuitStep('cleanupBrowserUseMcp', cleanupBrowserUseMcp)
   await runQuitStep('stopImageGenMcp', stopImageGenMcpServer)
+  await runQuitStep('stopTeamAgentMcp', stopTeamAgentMcpServer)
   await runQuitStep('stopArtifactsWatch', stopArtifactsWatch)
   await runQuitStep('destroyAutoUpdater', destroyAutoUpdater)
   await runQuitStep('unregisterVoiceShortcut', () => unregisterVoiceShortcut())

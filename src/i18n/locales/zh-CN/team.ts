@@ -395,11 +395,14 @@ export default {
   requiredHint: '名字与模型为必填项。',
   saved: '已保存',
   handoff: {
+    title: '队友交接',
     messageFrom: '消息来自',
     count: '交接 {count} 条',
     deliveredTo: '已送达',
     expand: '展开交接消息',
     collapse: '收起交接消息',
+    expectsReply: '等待回复',
+    infoOnly: '仅知会',
   },
   notify: {
     waitingTitle: '{name} 在等你回答',

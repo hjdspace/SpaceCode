@@ -10,7 +10,7 @@ import { useSettingsStore } from '../settings'
 import { useContextUsageStore } from '../contextUsage'
 import { useFileWriteLedgerStore } from '../fileWriteLedger'
 import type { SessionSink } from '../turnSink'
-import { ErrorCategory } from '@/types'
+import { ErrorCategory, type Message } from '@/types'
 import { permissionService, type PermissionRequest, type PermissionUpdate } from '@/services/permissionService'
 import { extensionDialogService, type ExtensionDialog } from '@/services/extensionDialogService'
 import type { ExtensionDialogAnswer, ExtensionDialogClosedEvent, ExtensionDialogRequest } from '@/shared/channels/claudeCode'
@@ -1308,9 +1308,29 @@ export function useTurnStore(injectedApi?: unknown) {
       if (!sessionId) return false
       return loadingSessions.value.get(sessionId) ?? false
     }
+
     function getStreamingContent(sessionId: string | null | undefined): string {
       if (!sessionId) return ''
       return streamingContents.value.get(sessionId) ?? ''
+    }
+
+    /**
+     * 追加一条会话消息并走 sink（#160）：DM 会话的 append seam 会同步落 SQLite，
+     * 所以队友投递的交接消息不能直接 sessionStore.addMessage 绕过它。
+     */
+    function appendSessionMessage(
+      sessionId: string,
+      message: Omit<Message, 'id' | 'timestamp'> & { id?: string },
+    ): Message | null {
+      if (!sink.get(sessionId)) return null
+      return sink.appendMessage(sessionId, message)
+    }
+
+    /** 原位改写一条会话消息并落库（投递的 answered 标记）。 */
+    function patchSessionMessage(sessionId: string, messageId: string, patch: Partial<Message>): void {
+      if (!sink.get(sessionId)) return
+      sink.patchMessage(sessionId, messageId, patch)
+      sink.persist(sessionId)
     }
 
     // ────────────────────────────────────────────────────────────────────
@@ -1699,6 +1719,8 @@ export function useTurnStore(injectedApi?: unknown) {
       answerExtensionDialog,
       getIsLoading,
       getStreamingContent,
+      appendSessionMessage,
+      patchSessionMessage,
       // ── 引擎启动阶段反馈 ──
       isEngineStarting,
       getMcpFailures,

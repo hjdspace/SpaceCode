@@ -74,6 +74,8 @@ export class ClaudeCodeEngine implements IEngine {
       disableMcp: config.disableMcp,
       // 队友 DM 的 per-session MCP 白名单：undefined = 不裁剪；数组 = 只注入清单内的用户服务器
       mcpServers: config.mcpServers,
+      // 队友工具面（#160）：只在 teammateDm 会话注入，spawn 期冻结
+      teamAgentTeammateId: config.teamAgentTeammateId,
       // 权限拒绝规则（队友技能白名单 → Skill(<name>)）→ --disallowedTools
       disallowedTools: config.disallowedTools,
       askUserQuestionGuidance: config.askUserQuestionGuidance,

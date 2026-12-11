@@ -34,7 +34,9 @@ import { getTodoMcpEntry } from '../../todo/todoMcpServer'
 import type { LoopbackMcpEntry } from '../../tools/loopbackMcpServer'
 import { getImageGenMcpEntry } from '../../imagegen/imageGenMcpServer'
 import { IMAGEGEN_MCP_SERVER_KEY } from '../../imagegen/imageGenTools'
+import { getTeamAgentMcpEntry } from '../../team/teamAgentMcpServer'
 import { TODO_AVAILABILITY_HINT, TODO_MCP_SERVER_KEY } from '@/shared/todoReference'
+import { TEAM_AGENT_AVAILABILITY_HINT, TEAM_AGENT_MCP_SERVER_KEY } from '@/shared/teamAgentTools'
 import { mergeRetrySettings } from './piRetrySettings'
 
 /**
@@ -1310,6 +1312,11 @@ export class PiSessionProcess extends EventEmitter {
       if (todoEntry) extras[TODO_MCP_SERVER_KEY] = todoEntry
       const imageGenEntry = getImageGenMcpEntry(this.sessionId, this.config.cwd)
       if (imageGenEntry) extras[IMAGEGEN_MCP_SERVER_KEY] = imageGenEntry
+      // 队友工具面（#160）：与 claude-code 侧同口径，只在 teammateDm 会话注入
+      const teamEntry = this.config.teamAgentTeammateId
+        ? getTeamAgentMcpEntry(this.sessionId, this.config.cwd, this.config.teamAgentTeammateId)
+        : null
+      if (teamEntry) extras[TEAM_AGENT_MCP_SERVER_KEY] = teamEntry
       const result = syncPiMcpConfigFromStore(
         undefined,
         Object.keys(extras).length > 0 ? extras : undefined,
@@ -1377,7 +1384,13 @@ export class PiSessionProcess extends EventEmitter {
     // --append-system-prompt，分成两个会把用户的提示词顶掉。
     const todoHint =
       !this.config.disableMcp && getTodoMcpEntry(this.sessionId, this.config.cwd) ? TODO_AVAILABILITY_HINT : ''
-    const appendPrompt = [this.config.appendSystemPrompt, todoHint].filter(Boolean).join('\n\n')
+    const teamHint =
+      !this.config.disableMcp && this.config.teamAgentTeammateId
+        ? getTeamAgentMcpEntry(this.sessionId, this.config.cwd, this.config.teamAgentTeammateId)
+          ? TEAM_AGENT_AVAILABILITY_HINT
+          : ''
+        : ''
+    const appendPrompt = [this.config.appendSystemPrompt, todoHint, teamHint].filter(Boolean).join('\n\n')
     if (appendPrompt) args.push('--append-system-prompt', appendPrompt)
 
     // plan 的只读语义全靠这个扩展（来路与口径见 piPlanModeExtension）：起进程时不带它，

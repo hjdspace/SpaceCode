@@ -186,6 +186,21 @@ function rowToSummary(row: MailboxRow): MailboxMessageSummary {
 
 // ── 公开 API ───────────────────────────────────────────────────────────
 
+/** 按 id 读一条 Mailbox 消息；不存在返回 null（工具面的幂等键命中查询用）。 */
+export function findMailboxMessage(
+  db: DatabaseType,
+  options: { teamId: string; messageId: string },
+): { message: MailboxMessageSummary; relayBlocked: boolean } | null {
+  const row = db
+    .prepare('SELECT * FROM mailbox_messages WHERE team_id = ? AND id = ?')
+    .get(options.teamId, options.messageId) as MailboxRow | undefined
+  if (!row) return null
+  return {
+    message: rowToSummary(row),
+    relayBlocked: row.relay_depth >= TEAM_MAILBOX_RELAY_LIMIT,
+  }
+}
+
 export interface SendMailboxOptions {
   teamId: string
   fromTeammateId: string
@@ -194,6 +209,11 @@ export interface SendMailboxOptions {
   attachments?: MailboxAttachment[]
   expectsReply?: boolean
   replyToMessageId?: string | null
+  /**
+   * 显式消息 id：工具面的幂等键（同一工具调用重放只落一行），
+   * 以及自动回流结果的确定性 id。缺省随机 UUID。
+   */
+  messageId?: string
   /** 测试注入稳定 ID。 */
   newMessageId?: () => string
   at: string
@@ -202,7 +222,7 @@ export interface SendMailboxOptions {
 export function sendMailboxMessage(
   db: DatabaseType,
   options: SendMailboxOptions,
-): TeamMailboxSendResult {
+): TeamMailboxSendResult & { created: boolean } {
   const {
     teamId,
     fromTeammateId,
@@ -219,9 +239,14 @@ export function sendMailboxMessage(
   const expectsReply = normalizeExpectsReply(options.expectsReply)
   const replyToMessageId = normalizeReplyTo(options.replyToMessageId)
   const messageId = normalizeMessageId(
-    undefined,
+    options.messageId,
     options.newMessageId?.() ?? randomUUID(),
   )
+
+  // 幂等：显式 id 已落库时直接回放既有行，本次不产生新写入。
+  // 工具调用重放与自动回流重试都靠这一条，调用方不必各自查一遍。
+  const existing = findMailboxMessage(db, { teamId, messageId })
+  if (existing) return { ...existing, created: false }
 
   // 接力深度：回复链的深度 = 原消息 depth + 1
   // 首条消息（replyToMessageId === null）depth = 0
@@ -290,6 +315,7 @@ export function sendMailboxMessage(
   return {
     message: rowToSummary(row),
     relayBlocked,
+    created: true,
   }
 }
 

@@ -11,6 +11,7 @@
     >
       <Mail :size="14" class="handoff-icon" aria-hidden="true" />
       <span class="handoff-label">
+        <span class="handoff-kind">{{ t('team.handoff.title') }}</span>
         {{ t('team.handoff.messageFrom') }}
         <strong
           class="handoff-source-name"
@@ -34,6 +35,13 @@
             <span class="handoff-dot" :style="dotStyle(entry)" aria-hidden="true" />
             <span class="handoff-route">
               {{ entry.sourceName }} → {{ t('team.handoff.deliveredTo') }}
+            </span>
+            <span
+              v-if="entry.expectsReply !== undefined"
+              class="handoff-expectation"
+              :class="{ waiting: entry.expectsReply }"
+            >
+              {{ entry.expectsReply ? t('team.handoff.expectsReply') : t('team.handoff.infoOnly') }}
             </span>
             <time class="handoff-time" :datetime="timeIso(entry.timestamp)">
               {{ formatTime(entry.timestamp) }}
@@ -206,6 +214,17 @@ function downloadAttachment(att: HandoffAttachment) {
   font-weight: 600;
 }
 
+.handoff-kind {
+  font-weight: 600;
+  color: var(--text-secondary);
+
+  &::after {
+    content: ' · ';
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+}
+
 .handoff-count {
   flex: 0 0 auto;
   color: var(--text-muted);
@@ -258,6 +277,20 @@ function downloadAttachment(att: HandoffAttachment) {
 
 .handoff-time {
   white-space: nowrap;
+}
+
+.handoff-expectation {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-full, 999px);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+
+  &.waiting {
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  }
 }
 
 .handoff-text {

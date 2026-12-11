@@ -243,6 +243,11 @@ export interface MessageMetadata {
   genUiSubmission?: GenuiCardSubmissionMeta
   /** 跨队友交接消息列表（PA-11）：折叠块渲染来自其他队友的 Mailbox 投递。 */
   handoffMessages?: HandoffEntry[]
+  /**
+   * 队友交接的寻址信息（#160）：自动回流与显式回复要靠它找到原消息与发件人。
+   * HandoffEntry 只承载展示，这里承载协议字段。
+   */
+  teamDelivery?: TeamDeliveryMeta
   /** 频道消息作者 ID（PA-19 #148）：频道消息携带的作者标识。 */
   authorId?: string
   authorName?: string
@@ -297,6 +302,23 @@ export interface HandoffEntry {
   quote?: string
   /** 附件列表 */
   attachments?: HandoffAttachment[]
+  /** 是否在等这条消息的回复（#160）；undefined = 旧数据未标记。 */
+  expectsReply?: boolean
+}
+
+/**
+ * 一条队友投递的协议字段（#160）：展示走 handoffMessages，回复协议走这里。
+ * 回合结束时的自动回流要按这些字段找到原消息、发件人与是否需要回复。
+ */
+export interface TeamDeliveryMeta {
+  mailboxMessageId: string
+  teamId: string
+  fromTeammateId: string
+  fromTeammateName: string
+  expectsReply: boolean
+  replyToMessageId: string | null
+  /** 已经通过显式 send_message 或自动回流答过：不再重复回流。 */
+  answered?: boolean
 }
 
 export interface TeamContext {

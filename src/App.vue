@@ -110,6 +110,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { useFontStore } from '@/stores/font'
 import { usePetStore } from '@/stores/pet'
+import { useTeamDmStore } from '@/stores/teamDm'
 import { applyAccentColor, applyDensity, resolveEffectiveTheme } from '@/lib/appearanceSync'
 import TitleBar from './components/layout/TitleBar.vue'
 import Sidebar from './components/layout/Sidebar.vue'
@@ -189,6 +190,11 @@ const sessionStore = useChatSessionStore()
 const settingsStore = useSettingsStore()
 const onboarding = useOnboardingStore()
 const petStore = usePetStore()
+// #160：队友投递的订阅与应用级自动回流在 teamDm store 实例化时接线；
+// 主窗口（非独立助手窗口）必须尽早建立，否则收件人不在 DM 页面时投递会丢。
+if (!agentWindowTeammateId) {
+  useTeamDmStore()
+}
 const { t } = useI18n()
 
 // H5 模式标记
