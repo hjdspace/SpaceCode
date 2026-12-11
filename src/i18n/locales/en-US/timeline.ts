@@ -11,6 +11,16 @@ export default {
   model: 'Model',
   tokens: 'Tokens',
   truncated: '\n... (truncated)',
+  compaction: {
+    title: 'Compacting context',
+    running: 'Compacting context...',
+    done: 'Context compacted',
+    aborted: 'Context compaction aborted',
+    failed: 'Context compaction failed',
+    tokensRange: '~{before} → ~{after} tokens',
+    tokensAfter: '~{tokens} tokens after compaction',
+    tokensBefore: '~{tokens} tokens before compaction',
+  },
   tools: {
     bash: 'Run command',
     read: 'Read file',

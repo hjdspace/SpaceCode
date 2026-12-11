@@ -538,7 +538,20 @@ export function buildSnapshotFromEngineData(
   }
 }
 
-function getLastApiUsageFromMessages(messages: Message[]): ContextApiUsage | null {
+/**
+ * 单次 API 调用的上下文占用不可能超过「窗口 + 该次输出上限」：prompt 本身受窗口
+ * 约束，多出来的只有本次生成的 output。超过这个上限的样本是坏的 —— 兼容网关会把
+ * 「累计 prompt 数」塞进 input_tokens（实测 1.08M–1.58M vs 1M 窗口），采信它会让
+ * 芯片卡在 100% 并弹出 blocking 红条。这类样本跳过，继续往前找可信的一条。
+ */
+function isPlausibleUsageSample(usage: ContextApiUsage, maxPlausibleFill: number): boolean {
+  return getContextFillFromApiUsage(usage) <= maxPlausibleFill
+}
+
+function getLastApiUsageFromMessages(
+  messages: Message[],
+  maxPlausibleFill: number,
+): ContextApiUsage | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     // Prefer `apiCallUsage` (last per-API-call usage) for context-fill
@@ -547,20 +560,23 @@ function getLastApiUsageFromMessages(messages: Message[]): ContextApiUsage | nul
     // reads across iterations and reports an inflated context fill.
     const callUsage = m?.metadata?.apiCallUsage
     if (callUsage) {
-      return {
+      const usage = {
         input_tokens: callUsage.input_tokens ?? 0,
         output_tokens: callUsage.output_tokens ?? 0,
         cache_read_input_tokens: callUsage.cache_read_input_tokens ?? 0,
         cache_creation_input_tokens: callUsage.cache_creation_input_tokens ?? 0,
       }
+      if (isPlausibleUsageSample(usage, maxPlausibleFill)) return usage
+      continue
     }
     if (m?.metadata?.inputTokens != null) {
-      return {
+      const usage = {
         input_tokens: m.metadata.inputTokens,
         output_tokens: m.metadata.outputTokens ?? 0,
         cache_read_input_tokens: m.metadata.cacheReadInputTokens ?? 0,
         cache_creation_input_tokens: m.metadata.cacheCreationInputTokens ?? 0,
       }
+      if (isPlausibleUsageSample(usage, maxPlausibleFill)) return usage
     }
   }
   return null
@@ -570,9 +586,18 @@ export function buildFallbackSnapshot(
   messages: Message[],
   model: string,
   userOverride?: number,
+  /**
+   * 引擎回报的压缩后上下文 token 数。压缩刚结束时最后一条 API usage 还是压缩前的值，
+   * 用它顶替 totalTokens，芯片才立刻显示压缩后的占用；下一次真实 API usage 到达后
+   * 由调用方撤掉这个覆盖。
+   */
+  forcedTotalTokens?: number,
 ): ContextUsageSnapshot {
   const ctxSize = getContextWindowForModel(model, userOverride)
-  const lastUsage = getLastApiUsageFromMessages(messages)
+  const lastUsage = getLastApiUsageFromMessages(
+    messages,
+    ctxSize + getMaxOutputTokensForModel(model),
+  )
 
   const sessionTotals = sumSessionTokensFromMessages(messages)
   let estimatedTotal = 0
@@ -584,7 +609,15 @@ export function buildFallbackSnapshot(
     estimatedTotal += Math.ceil(len / 4)
   }
 
-  const totalTokens = lastUsage ? getContextFillFromApiUsage(lastUsage) : estimatedTotal
+  // 上下文占用不可能超过窗口（超限本身由引擎在请求前拦截）。历史消息里残留的
+  // 坏样本（兼容网关的累计 prompt 数）会让总量超过窗口，把百分比与告警钉在
+  // 100% / blocking 上再也降不下来 —— 这里按窗口封顶。
+  const rawTotal = forcedTotalTokens != null
+    ? forcedTotalTokens
+    : lastUsage
+      ? getContextFillFromApiUsage(lastUsage)
+      : estimatedTotal
+  const totalTokens = Math.min(rawTotal, ctxSize)
 
   const percentage = Math.min(100, Math.round((totalTokens / ctxSize) * 100))
   const { used, remaining } = calculateContextPercentages(lastUsage, ctxSize)
@@ -606,12 +639,14 @@ export function buildFallbackSnapshot(
     apiUsage: lastUsage,
   }
 
-  const enriched = enrichContextDataFromClient(data, messages)
+  // 压缩后用总量覆盖时不能再用历史消息做分类估算：那些消息引擎侧已经摘要掉了，
+  // 逐条估算会得出比总量还大的「对话内容」。
+  const enriched = enrichContextDataFromClient(data, forcedTotalTokens != null ? [] : messages)
 
   return {
     data: enriched,
-    usedPercentage: used ?? percentage,
-    remainingPercentage: remaining,
+    usedPercentage: forcedTotalTokens != null ? percentage : (used ?? percentage),
+    remainingPercentage: forcedTotalTokens != null ? 100 - percentage : remaining,
     warningLevel,
     percentUntilAutocompact: percentLeft,
     warningMessage,

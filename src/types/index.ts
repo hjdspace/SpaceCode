@@ -90,11 +90,23 @@ export interface Message {
 
 export interface MessageTimelineEvent {
   id: string
-  type: 'reasoning' | 'text' | 'tool_call' | 'metadata'
+  type: 'reasoning' | 'text' | 'tool_call' | 'metadata' | 'compaction'
   timestamp: number
   status: 'pending' | 'running' | 'completed' | 'error'
   content?: string
   toolCallId?: string
+  /**
+   * 上下文压缩标记（type === 'compaction'）：引擎在压缩前后发的状态帧落成的
+   * 时间线事件。运行中显示动效，结束后置灰，后续输出接在它下方。
+   */
+  compaction?: {
+    /** manual / auto（claude-code trigger）或 manual / threshold / overflow（pi reason） */
+    trigger?: string
+    preTokens?: number
+    postTokens?: number
+    aborted?: boolean
+    errorMessage?: string
+  }
 }
 
 export interface ReasoningBlock {

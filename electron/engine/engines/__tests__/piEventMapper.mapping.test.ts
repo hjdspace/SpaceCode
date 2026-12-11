@@ -332,6 +332,32 @@ describe('mapPiEvent — 系统与终止事件', () => {
     expect(mapPiEvent(SID, { type: 'compaction_end', reason: 'manual', aborted: true })?.data).toEqual({
       subtype: 'compaction_end', reason: 'manual', aborted: true,
     })
+    // 成功压缩：只透传前后 token 与失败原因，summary 正文不进事件流
+    expect(mapPiEvent(SID, {
+      type: 'compaction_end',
+      reason: 'threshold',
+      aborted: false,
+      result: {
+        summary: '很长的摘要正文',
+        firstKeptEntryId: 'abc',
+        tokensBefore: 150_000,
+        estimatedTokensAfter: 32_000,
+      },
+    })?.data).toEqual({
+      subtype: 'compaction_end',
+      reason: 'threshold',
+      aborted: false,
+      tokensBefore: 150_000,
+      estimatedTokensAfter: 32_000,
+    })
+    expect(mapPiEvent(SID, {
+      type: 'compaction_end',
+      reason: 'manual',
+      aborted: false,
+      errorMessage: 'summary failed',
+    })?.data).toEqual({
+      subtype: 'compaction_end', reason: 'manual', aborted: false, errorMessage: 'summary failed',
+    })
     expect(mapPiEvent(SID, { type: 'thinking_level_changed', level: 'high' })?.data).toEqual({
       subtype: 'thinking_level_changed', level: 'high',
     })

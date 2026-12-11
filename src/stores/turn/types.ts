@@ -34,6 +34,23 @@ export interface TurnState {
    * 好让待发送队列里的「立即发送」消息接棒成为新回合。
    */
   steerRequested?: boolean
+  /**
+   * 本轮 API 的真实 usage 是否已经通过流式帧（message_start / message_delta）到达。
+   * claude-code 与 OpenAI 适配层在 message_delta 上报最终值，assistant 帧里的 usage
+   * 是 message_start 的占位值（output_tokens 常为 0，兼容网关甚至会塞累计 prompt 数），
+   * 据此拒绝在 assistant 帧上落账；pi 没有 message_* 流式帧，仍由 message_end 帧落账。
+   */
+  streamUsageSeen?: boolean
+  /** 流式期间累积的 usage。message_start 只作缺字段兜底，message_delta 才触发落账。 */
+  pendingApiUsage?: NormalizedApiUsage
+}
+
+/** usage 归一后的 Anthropic 四字段形态（pi 的驼峰字段由 helpers 折算）。 */
+export interface NormalizedApiUsage {
+  input_tokens: number
+  output_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
 }
 
 /**

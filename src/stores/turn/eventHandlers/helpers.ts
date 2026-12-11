@@ -3,9 +3,64 @@
 // 原先与 createEventHandlers 同文件，拆分后独立成模块。
 
 import { FILE_TOOLS, COMMAND_TOOLS, MAX_INMEMORY_TOOL_OUTPUT } from '../types'
+import type { NormalizedApiUsage } from '../types'
 import { isAutoPreviewPath } from '@/utils/artifactFormat'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
-import type { EngineAssistantPayload, EnginePartialToolResult, RemoteUserMessagePayload } from './types'
+import type { Message } from '@/types'
+import type { EngineAssistantPayload, EnginePartialToolResult, EngineUsage, RemoteUserMessagePayload } from './types'
+
+// ── API usage 归一 / 合并 ─────────────────────────────────────────────
+
+/** 把引擎 usage（Anthropic 四字段或 pi 驼峰）归一成 Anthropic 形态；没有任何 token 字段时返回 null。 */
+export function normalizeEngineUsage(usage: EngineUsage | null | undefined): NormalizedApiUsage | null {
+  if (!usage) return null
+  const pick = (snake?: number, camel?: number): number | undefined =>
+    typeof snake === 'number' ? snake : typeof camel === 'number' ? camel : undefined
+  const input = pick(usage.input_tokens, usage.input)
+  const output = pick(usage.output_tokens, usage.output)
+  const cacheRead = pick(usage.cache_read_input_tokens, usage.cacheRead)
+  const cacheCreation = pick(usage.cache_creation_input_tokens, usage.cacheWrite)
+  if (input === undefined && output === undefined && cacheRead === undefined && cacheCreation === undefined) {
+    return null
+  }
+  return {
+    input_tokens: input ?? 0,
+    output_tokens: output ?? 0,
+    cache_read_input_tokens: cacheRead ?? 0,
+    cache_creation_input_tokens: cacheCreation ?? 0,
+  }
+}
+
+/**
+ * 合并同一 API 调用的两次 usage 帧，字段口径与引擎 updateUsage 一致：
+ * input / cache 只在新值 > 0 时覆盖（message_delta 会对它们发显式 0），
+ * output 同理取新出现的正数。这样 message_start 的输入侧与 message_delta 的
+ * 最终输出能拼成一份完整 usage，而不会被中间帧的 0 清零。
+ */
+export function mergeEngineUsage(
+  current: NormalizedApiUsage | undefined,
+  next: NormalizedApiUsage,
+): NormalizedApiUsage {
+  const keepPositive = (n: number, prev?: number): number => (n > 0 ? n : prev ?? 0)
+  return {
+    input_tokens: keepPositive(next.input_tokens, current?.input_tokens),
+    output_tokens: keepPositive(next.output_tokens, current?.output_tokens),
+    cache_read_input_tokens: keepPositive(next.cache_read_input_tokens, current?.cache_read_input_tokens),
+    cache_creation_input_tokens: keepPositive(next.cache_creation_input_tokens, current?.cache_creation_input_tokens),
+  }
+}
+
+/** 把一次 API 调用的最终 usage 落到消息 metadata（apiCallUsage 是上下文占用的权威来源）。 */
+export function writeAssistantApiUsage(msg: Message, usage: NormalizedApiUsage): void {
+  msg.metadata = {
+    ...msg.metadata,
+    inputTokens: usage.input_tokens,
+    outputTokens: usage.output_tokens,
+    cacheReadInputTokens: usage.cache_read_input_tokens,
+    cacheCreationInputTokens: usage.cache_creation_input_tokens,
+    apiCallUsage: { ...usage },
+  }
+}
 
 /** Synthetic assistant records emitted by the engine for retryable API errors. */
 export function isSyntheticApiErrorAssistant(assistant: EngineAssistantPayload): boolean {

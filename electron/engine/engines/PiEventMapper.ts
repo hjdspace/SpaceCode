@@ -189,12 +189,27 @@ export function mapPiEvent(sessionId: string, event: PiAgentEvent): UnifiedEngin
         data: { subtype: 'compaction_start', reason: event.reason },
       }
 
-    case 'compaction_end':
+    case 'compaction_end': {
+      // result 带 tokensBefore / estimatedTokensAfter：渲染层靠它把上下文用量从
+      // 压缩前的值改成压缩后的值。只透传这两个数字，summary 正文不进事件流。
+      const result = typeof event.result === 'object' && event.result
+        ? event.result as { tokensBefore?: unknown; estimatedTokensAfter?: unknown }
+        : undefined
       return {
         sessionId,
         type: 'system',
-        data: { subtype: 'compaction_end', reason: event.reason, aborted: event.aborted },
+        data: {
+          subtype: 'compaction_end',
+          reason: event.reason,
+          aborted: event.aborted,
+          ...(typeof event.errorMessage === 'string' ? { errorMessage: event.errorMessage } : {}),
+          ...(typeof result?.tokensBefore === 'number' ? { tokensBefore: result.tokensBefore } : {}),
+          ...(typeof result?.estimatedTokensAfter === 'number'
+            ? { estimatedTokensAfter: result.estimatedTokensAfter }
+            : {}),
+        },
       }
+    }
 
     case 'thinking_level_changed':
       return {

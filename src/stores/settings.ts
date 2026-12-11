@@ -58,8 +58,6 @@ export interface AppearanceSettings {
   accentColor: string
   /** Show context % chip in chat header (default: on). */
   showContextUsage?: boolean
-  /** Show warning bar above input when context is low (default: on). */
-  showContextWarningBar?: boolean
   /** Play a notification sound when a chat task completes (default: off). */
   soundOnTaskComplete?: boolean
   /** Show a desktop system notification when a chat task completes (default: on). */

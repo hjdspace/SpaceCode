@@ -11,6 +11,16 @@ export default {
   model: '模型',
   tokens: 'Tokens',
   truncated: '\n... (已截断)',
+  compaction: {
+    title: '压缩上下文',
+    running: '正在压缩上下文...',
+    done: '上下文已压缩',
+    aborted: '上下文压缩已中止',
+    failed: '上下文压缩失败',
+    tokensRange: '~{before} → ~{after} tokens',
+    tokensAfter: '压缩后 ~{tokens} tokens',
+    tokensBefore: '压缩前 ~{tokens} tokens',
+  },
   tools: {
     bash: '运行命令',
     read: '读取文件',

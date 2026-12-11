@@ -7,7 +7,7 @@
 
 import type { Component } from 'vue'
 import { markRaw } from 'vue'
-import type { ClassifiedError, Message, MessageMetadata } from '@/types'
+import type { ClassifiedError, Message, MessageMetadata, MessageTimelineEvent } from '@/types'
 import type { ExtensionDialog } from '@/services/extensionDialogService'
 import { stripDesignTags } from '@/utils/chat/buildBlocks'
 import { stripSuperAgentRouterProtocol } from '@/utils/chat/stripRouterProtocol'
@@ -21,6 +21,7 @@ import {
   Globe,
   Info,
   MessageCircle,
+  Minimize2,
   Search,
   Terminal,
   Wand2,
@@ -28,7 +29,7 @@ import {
 
 export interface TimelineEvent {
   id: string
-  type: 'reasoning' | 'text' | 'tool_call' | 'metadata' | 'error' | 'extension_dialog'
+  type: 'reasoning' | 'text' | 'tool_call' | 'metadata' | 'error' | 'extension_dialog' | 'compaction'
   status: 'running' | 'completed' | 'error' | 'pending'
   icon: Component
   label: string
@@ -43,6 +44,8 @@ export interface TimelineEvent {
   classifiedError?: ClassifiedError
   /** type 为 extension_dialog 时的那条 pi 扩展对话框；它不属于任何 message，只属于会话 */
   dialog?: ExtensionDialog
+  /** type 为 compaction 时的压缩信息（触发方式 / 前后 token / 中止原因） */
+  compaction?: MessageTimelineEvent['compaction']
 }
 
 const EmptyIcon = () => null
@@ -254,6 +257,11 @@ export function createTimelineEventsBuilder(
           if (e.type === 'text' || e.type === 'reasoning') {
             return `${e.id}:${e.status}:${(e.content || '').length}`
           }
+          if (e.type === 'compaction') {
+            // 压缩标记的状态/前后 token 会原地变（running → completed），必须进缓存键
+            const c = e.compaction
+            return `${e.id}:compact:${e.status}:${c?.preTokens ?? ''}:${c?.postTokens ?? ''}:${c?.aborted ? 1 : 0}`
+          }
           return `${e.id}:${e.type}`
         })
         .join('|')
@@ -342,6 +350,23 @@ export function createTimelineEventsBuilder(
               icon: markRaw(MessageCircle),
               label: ctx.translate('timeline.response'),
               content: event.content || '',
+            })
+            continue
+          }
+          if (event.type === 'compaction') {
+            // 压缩提示条：只保留运行状态与数字，正文文案由组件按 i18n 渲染。
+            // im 展示面（Router 气泡流）没有过程区，由 visibleTimelineEvents 过滤掉。
+            events.push({
+              id: event.id,
+              type: 'compaction',
+              status: event.status,
+              icon: markRaw(Minimize2),
+              // 时间线头部显示当前阶段；提示条自身的文案由组件按 i18n 渲染
+              label: ctx.translate(
+                event.status === 'running' ? 'timeline.compaction.running' : 'timeline.compaction.title',
+              ),
+              content: '',
+              compaction: event.compaction,
             })
             continue
           }

@@ -3,7 +3,7 @@
 
 import type { TurnState } from '../types'
 import { createUuid } from '@/utils/uuid'
-import { partialToolResultText, truncateLiveToolOutput } from './helpers'
+import { mergeEngineUsage, normalizeEngineUsage, partialToolResultText, truncateLiveToolOutput, writeAssistantApiUsage } from './helpers'
 import type { EngineStreamEventPayload, EventHandlerContext } from './types'
 
 export function createStreamHandlers(ctx: EventHandlerContext) {
@@ -12,6 +12,7 @@ export function createStreamHandlers(ctx: EventHandlerContext) {
     timeline,
     streamingContents,
     logger,
+    contextUsage,
     flushContentPatch,
     scheduleContentPatch,
     scheduleEarlyInputPatch,
@@ -47,6 +48,46 @@ export function createStreamHandlers(ctx: EventHandlerContext) {
 
     if (ev.type === 'message_start' && typeof ev.message?.model === 'string' && ev.message.model.trim()) {
       ts.model = ev.message.model
+    }
+
+    // ── API usage 落账 ──
+    // 一轮里可能多次调用 API（工具循环），每次调用有独立的 message_start /
+    // message_delta。message_start 的 usage 只是输入侧快照（output_tokens 尚未生成；
+    // 兼容网关甚至会把累计 prompt 数塞进 input_tokens），不能直接落账；
+    // message_delta 才是该次调用的最终 usage。assistant 帧上的 usage 同样来自
+    // message_start（引擎在 content_block_stop 就 yield 了消息），所以先置标记，
+    // 让 assistant 域不再拿占位值覆盖芯片（见 assistant.ts）。
+    if (ev.type === 'message_start') {
+      ts.streamUsageSeen = true
+      // 每次调用独立计：工具循环里上一次调用的 usage 不能混进这一次
+      ts.pendingApiUsage = normalizeEngineUsage(ev.message?.usage) ?? undefined
+    }
+
+    if (ev.type === 'message_delta' && ev.usage) {
+      const delta = normalizeEngineUsage(ev.usage)
+      if (delta) {
+        const merged = ts.pendingApiUsage ? mergeEngineUsage(ts.pendingApiUsage, delta) : delta
+        const fill =
+          merged.input_tokens +
+          merged.cache_read_input_tokens +
+          merged.cache_creation_input_tokens +
+          merged.output_tokens
+        // 全零帧（上游没给 usage）不落账：写一条空 usage 会把芯片打回 0%
+        if (fill > 0) {
+          ts.pendingApiUsage = merged
+          const msg = sink.get(sessionId)?.messages.find(m => m.id === ts.assistantMessageId)
+          if (msg) {
+            writeAssistantApiUsage(msg, merged)
+            try {
+              // 真实 API usage 已到：撤掉压缩结束时的占位总量
+              contextUsage.clearCompactionResult?.(sessionId)
+              contextUsage.applyFallback(sessionId)
+            } catch {
+              // Non-fatal
+            }
+          }
+        }
+      }
     }
 
     if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {

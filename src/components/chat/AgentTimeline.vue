@@ -235,8 +235,16 @@
 
           <!-- Event content -->
           <div class="event-body">
+            <!-- 上下文压缩：横线 + 居中提示，运行中动效、结束后置灰 -->
+            <template v-if="item.event!.type === 'compaction'">
+              <CompactionDivider
+                :status="item.event!.status"
+                :compaction="item.event!.compaction"
+              />
+            </template>
+
             <!-- Reasoning event: 使用 ReasoningCard 复刻 soc-verify 的思考块 UI -->
-            <template v-if="item.event!.type === 'reasoning'">
+            <template v-else-if="item.event!.type === 'reasoning'">
               <ReasoningCard
                 :reasoning="reasoningForEvent(item.event!)"
                 :is-thinking="item.event!.status === 'running'"
@@ -414,6 +422,7 @@ import ErrorCard from '../common/ErrorCard.vue'
 import TurnSummaryBar from './TurnSummaryBar.vue'
 import AgentTimelineHeader from './AgentTimelineHeader.vue'
 import EngineRetryNotice from './EngineRetryNotice.vue'
+import CompactionDivider from './CompactionDivider.vue'
 import LoadingState from './LoadingState.vue'
 import { useActivityLabels } from '@/composables/useTurnActivity'
 import ReasoningCard from './ReasoningCard.vue'
@@ -670,9 +679,10 @@ const visibleTimelineEvents = computed<TimelineEvent[]>(() => {
     )
   }
   // im-rich（队友 DM）：保留工具与权限卡，但推理过程与模型 / token / 用时汇总不进气泡流。
+  // 压缩提示条同理 —— 它是过程提示，不属于问答正文。
   if (props.presentation === 'im-rich') {
     return timelineEvents.value.filter(
-      (event) => event.type !== 'metadata' && event.type !== 'reasoning',
+      (event) => event.type !== 'metadata' && event.type !== 'reasoning' && event.type !== 'compaction',
     )
   }
   return timelineEvents.value.filter((event) => {
@@ -966,6 +976,8 @@ const showActivityIndicator = computed(() => {
   if (!props.loading) return false
   // 重试卡本身就是当前状态（倒计时归零后仍在重试），不要退回通用轮询行
   if (engineRetryState.value) return false
+  // 压缩中：压缩提示条自己带转圈动效，再叠一条「回复中」是同一状态说两遍
+  if (timelineEvents.value.some(e => e.type === 'compaction' && e.status === 'running')) return false
   // 无任何可见内容时属于「等待首个 token」，由 MessageList 的占位行负责
   if (!hasVisibleContent.value) return false
   // 卡在用户裁决上时不能说「进行中」—— 权限卡 / 扩展对话框才是此刻的承重 UI
@@ -977,7 +989,9 @@ const hasVisibleContent = computed(() =>
   props.messages.some(m =>
     (m.content?.trim() ?? '') !== '' ||
     (m.reasoning?.content?.trim() ?? '') !== '' ||
-    (m.toolCalls?.length ?? 0) > 0,
+    (m.toolCalls?.length ?? 0) > 0 ||
+    // 压缩提示条也算内容：压缩期间时间线只显示它，活动指示行不必再补一条
+    (m.timelineEvents?.some(e => e.type === 'compaction') ?? false),
   ),
 )
 

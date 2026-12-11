@@ -462,6 +462,78 @@ describe('buildFallbackSnapshot', () => {
     expect(snap.data?.totalTokens).toBe(0)
     expect(snap.warningLevel).toBe('ok')
   })
+
+  it('压缩结束后用引擎回报的压缩后总量顶替压缩前的 api usage', () => {
+    const snap = buildFallbackSnapshot(
+      [
+        makeMessage({
+          id: 'a',
+          metadata: {
+            apiCallUsage: {
+              input_tokens: 150_000,
+              output_tokens: 2_000,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+            },
+          } as never,
+        }),
+      ],
+      MODEL,
+      200_000,
+      32_000,
+    )
+    expect(snap.data?.totalTokens).toBe(32_000)
+    // 百分比与告警等级也按压缩后的值重算，而不是沿用压缩前 api usage 的 76%
+    expect(snap.data?.percentage).toBe(16)
+    expect(snap.usedPercentage).toBe(16)
+    expect(snap.remainingPercentage).toBe(84)
+    expect(snap.warningLevel).toBe('ok')
+  })
+
+  it('跳过超过窗口 + 输出上限的坏样本，改用更早一条可信 usage', () => {
+    // 兼容网关把累计 prompt 数塞进 input_tokens（实测 1.58M vs 1M 窗口）；
+    // 采信它会让芯片卡在 100% 并弹 blocking 红条，即使实际占用只有 ~28%。
+    const snap = buildFallbackSnapshot(
+      [
+        makeMessage({
+          id: 'good',
+          metadata: {
+            apiCallUsage: {
+              input_tokens: 5_000,
+              output_tokens: 8_400,
+              cache_read_input_tokens: 270_000,
+              cache_creation_input_tokens: 0,
+            },
+          } as never,
+        }),
+        makeMessage({
+          id: 'bogus',
+          metadata: {
+            apiCallUsage: {
+              input_tokens: 1_578_277,
+              output_tokens: 0,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+            },
+          } as never,
+        }),
+      ],
+      'claude-sonnet-4-6[1m]',
+    )
+    // 5_000 + 270_000 + 8_400 = 283_400 ≈ 28%，不是 1.58M / 100%
+    expect(snap.data?.totalTokens).toBe(283_400)
+    expect(snap.usedPercentage).toBe(28)
+    expect(snap.warningLevel).toBe('ok')
+  })
+
+  it('总量按窗口封顶，历史坏样本不会把百分比钉死在 100%', () => {
+    const snap = buildFallbackSnapshot(
+      [makeMessage({ content: 'x'.repeat(8_800_000) })],
+      MODEL,
+    )
+    expect(snap.data?.totalTokens).toBe(200_000)
+    expect(snap.data?.percentage).toBe(100)
+  })
 })
 
 describe('categoryColorToCss', () => {

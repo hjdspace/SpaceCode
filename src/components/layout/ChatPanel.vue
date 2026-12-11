@@ -120,11 +120,6 @@
             @view-teammate="sessionStore.viewTeammateTranscript"
           />
 
-          <ContextUsageWarningBar
-            v-if="!compact && !showNoProjectWelcome"
-            @open="showContextModal = true"
-          />
-
           <ChatInput
             v-if="!readonly"
             @send="handleSend"
@@ -295,7 +290,6 @@ interface AllAttachments {
 import NoProjectHome from './NoProjectHome.vue'
 import ToastNotification from '../common/ToastNotification.vue'
 import { ClipboardList } from 'lucide-vue-next'
-import ContextUsageWarningBar from '../chat/ContextUsageWarningBar.vue'
 import { useContextUsageStore } from '@/stores/contextUsage'
 import { useSessionContext } from '@/stores/sessionContext'
 import { useSessionFileChangesStore } from '@/stores/sessionFileChanges'

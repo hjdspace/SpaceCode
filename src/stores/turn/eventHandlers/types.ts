@@ -10,6 +10,7 @@ import type { TimelineAssembler } from '../timelineAssembler'
 import type { UseAutoRetryReturn } from '@/composables/useAutoRetry'
 import type { ErrorCategory, ToolCall, Message, ArtifactSummaryEntry, SessionType } from '@/types'
 import type { errorHandler as defaultErrorHandler } from '@/services/errorHandler'
+import type { CompactionHandlers } from './compaction'
 
 export interface Logger {
   debug: (scope: string, message: string, data?: unknown) => void
@@ -39,12 +40,17 @@ export interface TraceEventFn {
 // claude-code / pi 引擎适配层把 SDK 帧透传到渲染层（见 electron/engine/engines/PiEventMapper）。
 // 这些类型只描述渲染层实际消费的字段；引擎多带的字段运行时原样存在、类型上省略。
 
-/** token 用量统计（claude API 的 usage 形态）。 */
+/** token 用量统计。claude-code 用 Anthropic 的 usage 形态；pi 的 Usage 是 input/output/cacheRead/cacheWrite。 */
 export interface EngineUsage {
   input_tokens?: number
   output_tokens?: number
   cache_read_input_tokens?: number
   cache_creation_input_tokens?: number
+  /** pi：与 input_tokens 等价的驼峰字段（pi-ai Usage） */
+  input?: number
+  output?: number
+  cacheRead?: number
+  cacheWrite?: number
 }
 
 export interface EngineTextBlock {
@@ -86,7 +92,7 @@ export interface EnginePartialToolResult {
 
 /** stream_event 帧的内嵌事件（RawMessageStreamEvent 口径 + pi 的 tool_execution_delta）。 */
 export type EngineStreamEvent =
-  | { type: 'message_start'; message?: { model?: string } }
+  | { type: 'message_start'; message?: { model?: string; usage?: EngineUsage } }
   | {
       type: 'content_block_start'
       content_block?: { type: 'text' } | { type: 'thinking' } | { type: 'tool_use'; id?: string; name?: string }
@@ -100,7 +106,8 @@ export type EngineStreamEvent =
         | { type: 'tool_execution_delta'; toolCallId?: string; partialResult?: EnginePartialToolResult }
     }
   | { type: 'content_block_stop' }
-  | { type: 'message_delta' }
+  /** 真实收尾 usage 只在 message_delta 上（assistant 帧的 usage 是 message_start 的占位值）。 */
+  | { type: 'message_delta'; usage?: EngineUsage }
   | { type: 'message_stop' }
 
 /**
@@ -168,6 +175,25 @@ export interface EngineSystemPayload {
   max_retries?: number
   retryInMs?: number
   retry_delay_ms?: number
+  /** subtype === 'status'：引擎状态帧（'compacting' 表示压缩中，压缩结束后清空/置空） */
+  status?: string | null
+  /** subtype === 'status'：与 status 同帧广播的权限模式。没有运行中的压缩时它只是模式变更通知 */
+  permissionMode?: string
+  /** subtype === 'compact_boundary'（claude-code）：压缩完成边界，带触发方式与压缩前后 token */
+  compact_metadata?: {
+    trigger?: 'manual' | 'auto'
+    pre_tokens?: number
+    /** SDK schema 里有；本仓引擎的 mappers 目前只发 pre_tokens，缺省时靠 /compact 回显文本补 */
+    post_tokens?: number
+  }
+  /** subtype === 'compaction_start' / 'compaction_end'（pi）：manual / threshold / overflow */
+  reason?: string
+  aborted?: boolean
+  errorMessage?: string
+  /** pi compaction_end.result.tokensBefore */
+  tokensBefore?: number
+  /** pi compaction_end.result.estimatedTokensAfter */
+  estimatedTokensAfter?: number
 }
 
 /** h5 / 流水线推送的远端用户消息 payload（__h5RemoteUserMessage 标记在分发层消费）。 */
@@ -225,6 +251,10 @@ export interface EventReducerOptions {
   contextUsage: {
     applyFallback: (sessionId: string) => void
     refresh: (sessionId: string) => void
+    /** 压缩结束：引擎回报的压缩后上下文 token 数；下一次真实 API usage 到达前由它接管快照。 */
+    applyCompactionResult?: (sessionId: string, totalTokens: number) => void
+    /** 新的真实 API usage 已落账：撤掉压缩后的占位值。 */
+    clearCompactionResult?: (sessionId: string) => void
   }
   errorHandler: typeof defaultErrorHandler
   getClaudeCode: () => ClaudeCodeApi | null
@@ -286,6 +316,8 @@ export interface EventReducer {
   handleResult: (sessionId: string, ts: TurnState, result: EngineResultPayload) => void
   handleError: (sessionId: string, ts: TurnState, error: unknown) => void
   handleExit: (sessionId: string, ts: TurnState, data: number | null | { code?: number | null; signal?: string | null; stderr?: string }) => void
+  /** 上下文压缩帧（system / /compact 回显文本）的消费入口。 */
+  compaction: CompactionHandlers
 }
 
 /** 正文/时间线写入的公共工具，由 content 域创建后注入各 handler。 */

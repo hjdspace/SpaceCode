@@ -9,6 +9,7 @@ import { createAssistantHandlers } from './assistant'
 import { createToolHandlers } from './tool'
 import { createUserHandlers } from './user'
 import { createTurnEndHandlers } from './turnEnd'
+import { createCompactionHandlers } from './compaction'
 import { extractAutoPreviewTarget } from './helpers'
 import type { EventHandlerContext, EventReducer, EventReducerOptions } from './types'
 
@@ -22,6 +23,7 @@ export type {
   EventReducerOptions,
   EventReducer,
 } from './types'
+export type { CompactionHandlers } from './compaction'
 
 export function createEventHandlers(opts: EventReducerOptions): EventReducer {
   const { sink, stateMachine, timeline, streamingContents, fileWriteLedger, getProjectRoot, openArtifactPreview } = opts
@@ -83,6 +85,7 @@ export function createEventHandlers(opts: EventReducerOptions): EventReducer {
   const { handleToolUse, handleToolResult } = createToolHandlers(ctx)
   const { handleRemoteUserMessage, handleUser } = createUserHandlers(ctx)
   const { handleResult, handleError, handleExit } = createTurnEndHandlers(ctx)
+  const compaction = createCompactionHandlers(ctx)
 
   return {
     handleRemoteUserMessage,
@@ -94,5 +97,6 @@ export function createEventHandlers(opts: EventReducerOptions): EventReducer {
     handleResult,
     handleError,
     handleExit,
+    compaction,
   }
 }

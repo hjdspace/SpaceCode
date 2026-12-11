@@ -108,7 +108,6 @@ vi.mock('@/components/chat/CodeRewindConfirmDialog.vue', () => ({ default: compo
 vi.mock('@/components/chat/MessageSelector.vue', () => ({ default: componentStub }))
 vi.mock('@/components/explorer/HistorySessionList.vue', () => ({ default: componentStub }))
 vi.mock('@/components/chat/ContextUsageChip.vue', () => ({ default: componentStub }))
-vi.mock('@/components/chat/ContextUsageWarningBar.vue', () => ({ default: componentStub }))
 vi.mock('@/components/chat/ContextUsageModal.vue', () => ({ default: componentStub }))
 vi.mock('@/components/chat/DiffExplorer.vue', () => ({ default: componentStub }))
 vi.mock('@/components/session-context/SessionContextEnvPanel.vue', () => ({ default: componentStub }))

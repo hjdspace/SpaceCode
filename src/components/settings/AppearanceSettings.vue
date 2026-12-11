@@ -153,14 +153,6 @@
 
           <label class="s-toggle-item">
             <div class="s-toggle-info">
-              <span class="s-toggle-label">{{ t('contextUsage.showWarningBar') }}</span>
-              <span class="s-toggle-description">{{ t('contextUsage.showWarningBarDesc') }}</span>
-            </div>
-            <input type="checkbox" v-model="config.showContextWarningBar" class="s-toggle-switch" />
-          </label>
-
-          <label class="s-toggle-item">
-            <div class="s-toggle-info">
               <span class="s-toggle-label">{{ t('appearanceSettings.soundOnTaskComplete') }}</span>
               <span class="s-toggle-description">{{ t('appearanceSettings.soundOnTaskCompleteDesc') }}</span>
             </div>
@@ -279,7 +271,6 @@ const defaultConfig: AppearanceConfig = {
   smoothScrolling: true,
   accentColor: 'blue',
   showContextUsage: true,
-  showContextWarningBar: true,
   soundOnTaskComplete: false,
   desktopNotifyOnTaskComplete: true,
   desktopNotifyOnWaiting: true,

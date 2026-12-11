@@ -10,6 +10,13 @@ export const useContextUsageStore = defineStore('contextUsage', () => {
   const snapshot = ref<ContextUsageSnapshot | null>(null)
   const isCompacting = ref(false)
 
+  /**
+   * 压缩结束后的上下文总量（引擎回报的压缩后 token 数）。
+   * 压缩刚结束时，最后一条 API usage 仍是压缩前的值；下一次真实 API usage 到达后
+   * 由 assistant 域撤掉覆盖。按会话存，切走再切回也还是压缩后的数。
+   */
+  const compactionTotals = new Map<string, number>()
+
   const hasData = computed(() => snapshot.value != null)
 
   /**
@@ -67,11 +74,27 @@ export const useContextUsageStore = defineStore('contextUsage', () => {
       settingsStore.config.model ||
       'claude-sonnet-4-6'
     const userCtxOverride = settingsStore.getContextWindowOverride(model)
-    return buildFallbackSnapshot(session?.messages ?? [], model, userCtxOverride)
+    const forcedTotal = compactionTotals.get(sid)
+    return buildFallbackSnapshot(session?.messages ?? [], model, userCtxOverride, forcedTotal)
   }
 
   function clear() {
     snapshot.value = null
+  }
+
+  /**
+   * 压缩完成：用引擎回报的压缩后 token 数刷新快照，让芯片立即显示压缩后的占用。
+   * 只更新当前显示的会话 —— 后台会话压缩不要抢全局芯片。
+   */
+  function applyCompactionResult(sessionId: string, totalTokens: number) {
+    if (!sessionId || !Number.isFinite(totalTokens) || totalTokens <= 0) return
+    compactionTotals.set(sessionId, Math.round(totalTokens))
+    applyFallback(sessionId)
+  }
+
+  /** 新的真实 API usage 已落账：撤掉压缩后的占位值，回到按 usage 计算。 */
+  function clearCompactionResult(sessionId: string) {
+    compactionTotals.delete(sessionId)
   }
 
   /**
@@ -94,6 +117,8 @@ export const useContextUsageStore = defineStore('contextUsage', () => {
     isCompacting,
     refresh,
     applyFallback,
+    applyCompactionResult,
+    clearCompactionResult,
     clear,
     startCompact,
   }

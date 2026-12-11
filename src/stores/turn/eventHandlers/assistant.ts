@@ -4,7 +4,7 @@
 import type { TurnState } from '../types'
 import { createUuid } from '@/utils/uuid'
 import { recordAgentToolCall } from '@/services/teamTranscriptService'
-import { isSyntheticApiErrorAssistant } from './helpers'
+import { isSyntheticApiErrorAssistant, normalizeEngineUsage, writeAssistantApiUsage } from './helpers'
 import type { EngineAssistantPayload, EngineTextBlock, EngineThinkingBlock, EngineToolUseBlock, EventHandlerContext } from './types'
 
 export function createAssistantHandlers(ctx: EventHandlerContext) {
@@ -43,34 +43,21 @@ export function createAssistantHandlers(ctx: EventHandlerContext) {
     }
 
     const apiUsage = assistant.message?.usage
-    if (apiUsage) {
+    // claude-code / OpenAI 适配层的 assistant 帧在 content_block_stop 就 yield 了消息，
+    // 上面的 usage 是 message_start 的占位值（output_tokens=0、cache 为 0；兼容网关
+    // 还会塞累计 prompt 数，远超窗口）。这类引擎的最终 usage 已在 stream 域从
+    // message_delta 落账，assistant 帧只允许在流式帧缺位时兜底（如 pi 的 message_end）。
+    if (apiUsage && !ts.streamUsageSeen) {
+      const normalized = normalizeEngineUsage(apiUsage)
       const s = sink.get(sessionId)
       const msg = s?.messages.find(m => m.id === ts.assistantMessageId)
-      if (msg) {
-        const cacheRead = typeof apiUsage.cache_read_input_tokens === 'number'
-          ? apiUsage.cache_read_input_tokens
-          : 0
-        const cacheCreate = typeof apiUsage.cache_creation_input_tokens === 'number'
-          ? apiUsage.cache_creation_input_tokens
-          : 0
-        msg.metadata = {
-          ...msg.metadata,
-          inputTokens: apiUsage.input_tokens,
-          outputTokens: apiUsage.output_tokens,
-          ...(typeof apiUsage.cache_read_input_tokens === 'number'
-            ? { cacheReadInputTokens: apiUsage.cache_read_input_tokens }
-            : {}),
-          ...(typeof apiUsage.cache_creation_input_tokens === 'number'
-            ? { cacheCreationInputTokens: apiUsage.cache_creation_input_tokens }
-            : {}),
-          apiCallUsage: {
-            input_tokens: apiUsage.input_tokens ?? 0,
-            output_tokens: apiUsage.output_tokens ?? 0,
-            cache_read_input_tokens: cacheRead,
-            cache_creation_input_tokens: cacheCreate,
-          },
-        }
+      // 仍要求本次调用已有输出 token：pi 的 message_start 帧先带一份全零 usage，
+      // 那一刻落账会把芯片打回 0。
+      if (msg && normalized && normalized.output_tokens > 0) {
+        writeAssistantApiUsage(msg, normalized)
         try {
+          // 真实 API usage 已到：撤掉压缩结束时的占位总量，快照回到按 usage 计算
+          contextUsage.clearCompactionResult?.(sessionId)
           contextUsage.applyFallback(sessionId)
         } catch {
           // Non-fatal

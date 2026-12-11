@@ -932,6 +932,8 @@ export function useTurnStore(injectedApi?: unknown) {
           // （事件状态 + msg.reasoning.endTime），否则思考卡片永远转圈，
           // 且下面 persist 出去的存档也带着 running 状态。
           timelineAssembler.completeCurrentReasoningEvent(sid, ts)
+          // 压缩中被打断时 status 结束帧可能不会来，标记必须在这里收口
+          timelineAssembler.completeRunningCompaction(sid, ts, { aborted: true })
           endTurn(sid, ts)
           const s = sink.get(sid)
           if (s) {
@@ -1464,12 +1466,29 @@ export function useTurnStore(injectedApi?: unknown) {
           sessionStore.recordSubagentMessage(data, event.sessionId)
           return
         }
+        // /compact 回显（<local-command-stdout>Compacted … Context: ~x → ~y tokens）
+        // 带着压缩后的 token 数：渲染层据此校正上下文用量，不能当普通 user 帧丢掉。
+        // 上面两道守卫是类型谓词，会把 data 收窄成 never，这里按 user 帧口径重读。
+        const userContent = (data as EngineUserMessagePayload | null)?.message?.content
+        if (typeof userContent === 'string') {
+          handlers.compaction.handleUserOutput(event.sessionId, userContent)
+        }
         const ts = turnStates.get(event.sessionId)
         if (!ts || ts.settled) return
         handleUser(event.sessionId, ts, data)
       })
       claudeCodeApi.onSystem?.((event) => {
         const data = event.data as EngineSystemPayload
+        // 压缩状态帧与权限模式广播共用 system/status：交由压缩域判断是否存在运行中的标记。
+        if (
+          data?.subtype === 'status' ||
+          data?.subtype === 'compact_boundary' ||
+          data?.subtype === 'compaction_start' ||
+          data?.subtype === 'compaction_end'
+        ) {
+          handlers.compaction.handleSystem(event.sessionId, data)
+          return
+        }
         if (data?.subtype === 'init') {
           // system/init = 引擎就绪的真信号（spawn 成功 ≠ MCP 握手完成）。
           // ① 解析 mcp_servers 的连接结果，失败的名单交给 UI 展示；
@@ -1523,7 +1542,11 @@ export function useTurnStore(injectedApi?: unknown) {
           return
         }
         if (data?.subtype === 'task_notification') {
-          sessionStore.handleTaskNotification(data, event.sessionId)
+          // status 字段与压缩状态帧共用（string | null）；任务通知只认字符串
+          sessionStore.handleTaskNotification(
+            { ...data, status: typeof data.status === 'string' ? data.status : undefined },
+            event.sessionId,
+          )
         }
       })
       claudeCodeApi.onResult((event) => {

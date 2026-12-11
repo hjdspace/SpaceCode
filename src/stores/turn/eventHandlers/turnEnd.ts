@@ -50,6 +50,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
     ensureTextTimelineEvent,
     completeCurrentTextEvent,
     completeCurrentReasoningEvent,
+    completeRunningCompaction,
     updateTimelineEvent,
   } = timeline
 
@@ -100,6 +101,10 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
     const resultText = typeof result?.result === 'string' ? result.result : ''
     const looksLikeApiError = /^API Error:/i.test(resultText)
 
+    // 回合收口时兜底关闭压缩标记：正常链路 boundary 先到已经收口，这里只处理
+    // 「压缩帧没走完、回合就结束了」的边角，避免标记永远转圈。
+    completeRunningCompaction(sessionId, ts)
+
     // Engine 内部 retry 可能在旧 turn 已 settled 后才发出成功 result。
     // 清理必须先于 settled guard，避免晚到事件被丢弃后重试状态残留。
     if (!isError && !looksLikeApiError && autoRetry.retryStates.value.has(sessionId)) {
@@ -126,7 +131,10 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
       ts.accumulatedContent.trim() ||
       assistantMessageForEmptyCheck?.content?.trim() ||
       assistantMessageForEmptyCheck?.toolCalls?.length ||
-      assistantMessageForEmptyCheck?.reasoning,
+      assistantMessageForEmptyCheck?.reasoning ||
+      // 手动 /compact 这一轮没有模型正文：引擎产出就是那条压缩标记。
+      // 不认它，压缩完的结果帧会被当成「上游失败后的空响应」报错。
+      assistantMessageForEmptyCheck?.timelineEvents?.some(e => e.type === 'compaction'),
     )
     if (!isError && !looksLikeApiError && typeof result?.result === 'string' && !hasVisibleOutput) {
       // 引擎"空转"result：is_error=false、无输出且 num_turns=0 —— 本轮连 API 都没调。
@@ -478,6 +486,8 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
     // 收口未结束的 thinking：否则 timeline 事件停在 running、
     // msg.reasoning.endTime 永远为空，思考卡片一直转"思考中"。
     completeCurrentReasoningEvent(sessionId, ts)
+    // 压缩中被打断 / 报错时 status 结束帧可能永不到来，兜底关闭标记（用户中止记为 aborted）
+    completeRunningCompaction(sessionId, ts, userAbortedSessions.has(sessionId) ? { aborted: true } : undefined)
     const elapsed = Date.now() - ts.sendStartTime
     logger.error('ChatStore', `[${sessionId.slice(0, 8)}] error in message flow | elapsed=${elapsed}ms`, { error: String(error) })
 

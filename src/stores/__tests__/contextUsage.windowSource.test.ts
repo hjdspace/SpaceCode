@@ -193,4 +193,40 @@ describe('contextUsage store — 窗口与用量来源', () => {
 
     expect(store.snapshot?.data?.model).toBe('claude-sonnet-4-6')
   })
+
+  it('压缩结束后芯片显示压缩后的值，直到新的 API usage 落账才撤掉覆盖', async () => {
+    const settings = await setupSessionOnOpus()
+    settings.modelCapabilities = { 'claude-opus-4-6': { contextWindow: 200_000 } }
+    const { useChatSessionStore } = await import('../chatSession')
+    const sessions = useChatSessionStore()
+    sessions.currentSessionId = 'ctx-window'
+
+    const { useContextUsageStore } = await import('../contextUsage')
+    const store = useContextUsageStore()
+    store.refresh('ctx-window')
+    expect(store.snapshot?.data?.totalTokens).toBe(50_000)
+
+    store.applyCompactionResult('ctx-window', 12_000)
+    expect(store.snapshot?.data?.totalTokens).toBe(12_000)
+    expect(store.snapshot?.usedPercentage).toBe(6)
+
+    // 新回合的 API usage 到达：覆盖撤掉，回到按最后一条 usage 计算
+    store.clearCompactionResult('ctx-window')
+    store.applyFallback('ctx-window')
+    expect(store.snapshot?.data?.totalTokens).toBe(50_000)
+  })
+
+  it('压缩结果只作用于当前显示的会话', async () => {
+    await setupSessionOnOpus()
+    const { useChatSessionStore } = await import('../chatSession')
+    const sessions = useChatSessionStore()
+    sessions.currentSessionId = 'ctx-window'
+
+    const { useContextUsageStore } = await import('../contextUsage')
+    const store = useContextUsageStore()
+    store.refresh('ctx-window')
+
+    store.applyCompactionResult('some-background-session', 12_000)
+    expect(store.snapshot?.data?.totalTokens).toBe(50_000)
+  })
 })

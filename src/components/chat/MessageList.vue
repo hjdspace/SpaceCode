@@ -406,7 +406,9 @@ const hasVisibleAssistantContent = computed(() => {
         m => (m.content?.trim() ?? '') !== '' ||
           (m.reasoning?.content?.trim() ?? '') !== '' ||
           (m.toolCalls?.length ?? 0) > 0 ||
-          !!m.metadata?.retryState,
+          !!m.metadata?.retryState ||
+          // 压缩标记本身就是要展示的状态（且自带转圈动效），占位行到此让位
+          (m.timelineEvents?.some(e => e.type === 'compaction') ?? false),
       )
     }
     // 遇到 user group 说明前面没有 assistant group
