@@ -86,6 +86,10 @@ import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize
 import { TeamDatabaseError, formatTeamDatabaseErrorDetail } from './team/database'
 import { createTeamService } from './team/service'
 import { registerTeamIPCHandlers } from './team/teamIpc'
+import { registerQueueIPCHandlers } from './team/queueIpc'
+import { createQueueService } from './team/queueService'
+import { judgeUnresolvedDeliveries } from './team/queueRecovery'
+import { rememberSessionCwd, discoverSessionCwd } from './session/sessionCwdRegistry'
 import { createTeammateStatusTracker } from './team/teammateStatusTracker'
 import { startTeamAgentMcpServer, stopTeamAgentMcpServer, broadcastTeamDelivery, deliveryEventFor } from './team/teamAgentMcpServer'
 import { teammateDmEngineSessionId } from './team/dmSessionId'
@@ -316,6 +320,24 @@ app.whenReady().then(async () => {
     return
   }
 
+  // #162 队列启动恢复：上一次进程崩溃时 starting/running 的 delivery，读引擎
+  // 转录对账（跑完 → completed；没跑完 → 普通消息 requeue、插话 interrupted）。
+  // cwd 定位两层：本进程见过的（内存表，刚启动为空）→ 引擎转录首行反查；
+  // 都 miss 按 interrupted 收敛，绝不静默重放。
+  try {
+    const queueRecovery = judgeUnresolvedDeliveries(teamStorage.db, {
+      resolveWorkingDirectory: (sessionId) => discoverSessionCwd(sessionId),
+    })
+    if (queueRecovery.verdicts.length > 0) {
+      const queueService = createQueueService(teamStorage.db)
+      const reconciled = queueService.execute({ type: 'queue.reconcile', verdicts: queueRecovery.verdicts }) as { reconciled: number }
+      info('Startup', `Queue boot recovery | unresolved=${queueRecovery.verdicts.length} | reconciled=${reconciled.reconciled} | unreconcilable=${queueRecovery.unreconcilable}`)
+    }
+  } catch (err) {
+    // 恢复失败不阻断启动：条目按原状态留在库里，下次启动再对账。
+    warn('Startup', `Queue boot recovery failed | ${err instanceof Error ? err.message : String(err)}`)
+  }
+
   // Splash + main window
   createSplashScreen()
   const { createMenu } = await import('./windows/menu')
@@ -445,6 +467,8 @@ app.whenReady().then(async () => {
       },
     })
     onEngineSessionStart((sessionId, config) => {
+      // #162 恢复定位：cwd 是引擎转录目录的钥匙（启动恢复读转录对账）。
+      rememberSessionCwd(sessionId, config.cwd)
       if (config.teamAgentTeammateId) {
         teammateStatusTracker.registerSession(sessionId, config.teamAgentTeammateId)
       }
@@ -469,6 +493,11 @@ app.whenReady().then(async () => {
       },
     }).catch(() => {})
     info('Startup', 'Team IPC handlers registered')
+
+    // #162 消息队列持久化：deliveries 表在同一个 team.sqlite3 里（ADR 0022），
+    // 单写者仍是主进程。启动恢复先于窗口创建已经跑过（上方 Queue boot recovery 段）。
+    registerQueueIPCHandlers(teamDb)
+    info('Startup', 'Queue IPC handlers registered')
   }
 
   if (registerVoiceShortcut(() => getMainWindow())) {

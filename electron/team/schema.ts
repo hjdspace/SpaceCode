@@ -8,6 +8,7 @@
  *  - v3（PA-04）：持久 Teammate 实体；模板导入只复制字段，不保留引用；
  *  - v6（PA-07）：Assignment 归属队友 + 交接审计台账。
  *  - v9（PA-17）：Channel 领域：频道、成员、消息、已读位。
+ *  - v17（#162）：消息队列持久化 deliveries（delivery 状态机）。
  *
  * 迁移 SQL 一律 `IF NOT EXISTS`，重复执行安全；真正的「只迁移一次」由
  * schema_version 水位保证。
@@ -519,6 +520,45 @@ CREATE TABLE IF NOT EXISTS conversation_reads (
 );
 `
 
+/**
+ * v17：消息队列持久化与崩溃恢复（#162）。
+ *
+ * `deliveries` 是一条用户消息从「按下发送」到「回合结束」的持久化投递：
+ * SQLite 是唯一真相源（ADR 0022），渲染层的 pendingMessages 只是投影。
+ * - 状态机 queued → starting → running → completed | failed | interrupted，以及
+ *   queued → cancelled（用户取消）与 running/interrupted → queued（重入队），
+ *   转换守卫在 deliveryState.ts，非法转换抛稳定错误而不是静默改状态。
+ * - payload_json 携带发送所需的完整载荷（content / attachments / displayLabel /
+ *   todoReferences），按 sessionId FIFO 排队（lane 字段为主聊天/侧任务/频道
+ *   预留，本票只启用 'main'）。
+ * - idempotency_key 把「按了发送但 IPC 没送达」的重放挡在门外：同一 key 只落一行。
+ * - turn_uuid 是引擎转录里那条 user 消息的 uuid（发送成功后由宿主回填），
+ *   启动恢复据此读转录判断 starting/running 的 delivery 到底完成没有。
+ */
+const MIGRATION_V17 = `
+CREATE TABLE IF NOT EXISTS deliveries (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  lane TEXT NOT NULL DEFAULT 'main',
+  status TEXT NOT NULL CHECK(status IN ('queued','starting','running','completed','failed','interrupted','cancelled')),
+  payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+  position INTEGER,
+  priority TEXT NOT NULL DEFAULT 'later' CHECK(priority IN ('now','later')),
+  idempotency_key TEXT,
+  turn_uuid TEXT,
+  error TEXT,
+  queued_at TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_session ON deliveries(session_id, queued_at);
+CREATE INDEX IF NOT EXISTS idx_deliveries_open ON deliveries(status, session_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_idempotency
+  ON deliveries(idempotency_key) WHERE idempotency_key IS NOT NULL;
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -583,6 +623,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 16,
     up: (db) => db.exec(MIGRATION_V16),
+  },
+  {
+    version: 17,
+    up: (db) => db.exec(MIGRATION_V17),
   },
 ]
 

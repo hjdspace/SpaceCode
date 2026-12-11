@@ -8,7 +8,7 @@
     >
       <Clock :size="14" class="pending-icon" />
       <span class="pending-text">{{ msg.displayLabel || msg.content }}</span>
-      <span class="pending-priority-tag">{{ msg.priority === 'later' ? t('chatInput.priorityLater') : t('chatInput.priorityNowPending') }}</span>
+      <span class="pending-priority-tag">{{ priorityTag(msg) }}</span>
       <button class="pending-action-btn" @click="emit('send-now', msg.id)" :title="t('chatInput.sendPendingNow')">
         <ArrowUp :size="14" />
       </button>
@@ -28,6 +28,9 @@
  *
  * 只做展示与三个动作事件 —— 队列的归属会话、召回后如何写回编辑器都由宿主决定，
  * 因为分屏与侧边任务会同时存在多个输入框，寻址规则属于宿主而不是这条列表。
+ *
+ * #162：队列数据源是主进程投影（usePendingMessages 已合并投影与内存通路），
+ * 这层补上持久化条目的状态展示（排第几），插话条目照旧显示「插队·待插入」。
  */
 import { ArrowDown, ArrowUp, Clock, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
@@ -42,6 +45,15 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+function priorityTag(msg: PendingMessage): string {
+  if (msg.priority !== 'later') return t('chatInput.priorityNowPending')
+  // 投影条目带 position（主进程按 queued_at 派生）：排第几比「排队」二字更有用
+  if (msg.persisted && typeof msg.position === 'number') {
+    return t('chatInput.queuePosition', { position: msg.position })
+  }
+  return t('chatInput.priorityLater')
+}
 </script>
 
 <style lang="scss" scoped>

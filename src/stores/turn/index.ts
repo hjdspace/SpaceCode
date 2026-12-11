@@ -607,6 +607,14 @@ export function useTurnStore(injectedApi?: unknown) {
        * 这一步就解除在飞状态并把摘要与只读标记落库。
        */
       onDispatched?: (error?: unknown) => void
+      /**
+       * #162 队列联动：本条消息属于某条持久化 delivery 时，把它的 id 与
+       * 引擎转录里的 user 消息 uuid（clientMessageId）回传给宿主 —— 派发
+       * 兑现时回填 turn_uuid，崩溃恢复的对账输入由此产生。
+       */
+      onQueuedDeliveryDispatched?: (deliveryId: string, turnUuid: string) => void
+      /** #162 队列联动：delivery id（出队重放时由宿主传入）。 */
+      deliveryId?: string
     }
 
     async function sendMessage(content: string, userMessageContent?: string, attachments?: MessageAttachments, options?: SendMessageOptions): Promise<void> {
@@ -765,7 +773,13 @@ export function useTurnStore(injectedApi?: unknown) {
           displayContent: userMessageContent ?? content,
         }).then(
           // 派发成功：话已经进引擎。提交中的卡片到此可以落只读状态，不必等整轮回复收口。
-          () => options?.onDispatched?.(),
+          () => {
+            options?.onDispatched?.()
+            // #162：delivery 的 turn_uuid 回填（引擎转录里这条 user 消息的 uuid）。
+            if (options?.deliveryId && options?.onQueuedDeliveryDispatched) {
+              options.onQueuedDeliveryDispatched(options.deliveryId, userMessage.id)
+            }
+          },
           (error: unknown) => {
             // 先通知调用方（卡片据此保持可编辑并给出可重试错误），再走常规错误气泡
             options?.onDispatched?.(error)

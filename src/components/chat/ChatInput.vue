@@ -347,6 +347,7 @@ import AttachmentMenu from './AttachmentMenu.vue'
 import { useAppStore, type InputInjectPayload } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useTurnStore } from '@/stores/turn'
+import { useQueueStore } from '@/stores/queue'
 import { useTodoStore } from '@/stores/todo'
 import { api } from '@/services/electronAPI'
 import { useI18n } from 'vue-i18n'
@@ -469,6 +470,7 @@ const settingsStore = useSettingsStore()
 const appStore = useAppStore()
 const sessionStore = useChatSessionStore()
 const turnStore = useTurnStore()
+const queueStore = useQueueStore()
 const todoStore = useTodoStore()
 const { t } = useI18n()
 const { openProjectFromPicker } = useOpenProjectWorkflow()
@@ -904,7 +906,6 @@ const hasContent = computed(() => editorHasContent(attachedFiles.value, attached
 // 排队消息按本输入框绑定的会话寻址，逻辑见 usePendingMessages。
 const {
   currentPendingMessages,
-  applyPendingSnapshot,
   recallPendingMsg,
   removePendingMsg,
   sendPendingNow,
@@ -1276,12 +1277,11 @@ function handleEditorKeydown(event: KeyboardEvent) {
 
   // ArrowUp: recall pending message when empty
   if (event.key === 'ArrowUp' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
-    const sid = editorSessionId.value
-    const pending = sid ? turnStore.getPendingMessages(sid) : []
-    if (sid && pending.length > 0 && !getEditorPlainText().trim()) {
+    // #162：优先投影（主进程队列），内存队列兜底 —— 两条通路都摊回编辑器
+    const queued = currentPendingMessages.value
+    if (editorSessionId.value && queued.length > 0 && !getEditorPlainText().trim()) {
       event.preventDefault()
-      const recalled = turnStore.recallPendingMessage(sid, pending[pending.length - 1].id)
-      if (recalled) applyPendingSnapshot(recalled)
+      void recallPendingMsg(queued[queued.length - 1].id)
     }
   }
 
@@ -1603,11 +1603,38 @@ function handleSend(steerMode = false) {
       const sid = editorSessionId.value
       if (!sid) return
       const msgId = crypto.randomUUID()
+      // #162：先落主进程队列（SQLite 持久化，崩溃 / 重启后仍按序续跑）。
+      // 图片字节在入队前先落 chat-images（与 sendMessage 同一通路），投影里只带 id。
+      const imagesForPayload = decision.attachments.images.map(img => ({ ...img }))
+      for (const img of imagesForPayload) {
+        if (img.id && img.data) api.image?.save(img.id, img.data).catch(() => {})
+      }
+      const payloadImages = imagesForPayload.map(img => ({
+        id: img.id,
+        name: img.name,
+        type: 'image' as const,
+        mimeType: img.mimeType,
+        previewUrl: '',
+      }))
+      void queueStore.runCommand({
+        type: 'queue.enqueue',
+        sessionId: sid,
+        id: msgId,
+        idempotencyKey: msgId,
+        payload: {
+          content: decision.content,
+          attachments: decision.attachments.files.map(f => ({ ...f })),
+          images: payloadImages,
+          ...(decision.displayLabel ? { displayLabel: decision.displayLabel } : {}),
+          ...(todoReferences.length > 0 ? { todoReferences } : {}),
+          priority: decision.priority,
+        },
+      })
       turnStore.addPendingMessage(sid, {
         id: msgId,
         content: decision.content,
         attachments: decision.attachments.files.map(f => ({ ...f })),
-        images: decision.attachments.images.map(img => ({ ...img })),
+        images: imagesForPayload,
         displayLabel: decision.displayLabel,
         todoReferences: todoReferences.length > 0 ? todoReferences : undefined,
         priority: decision.priority,
@@ -1619,6 +1646,7 @@ function handleSend(steerMode = false) {
           flashSteerHint()
         } else {
           turnStore.removePendingMessage(sid, msgId)
+          void queueStore.runCommand({ type: 'queue.recall', deliveryId: msgId })
           const options: SendOptions | undefined = todoReferences.length > 0 ? { todoReferences } : undefined
           if (options) emit('send', decision.content, decision.attachments, options)
           else emit('send', decision.content, decision.attachments)

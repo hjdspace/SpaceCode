@@ -75,6 +75,7 @@ export default {
   pendingHint: '等待发送中...',
   priorityLater: '排队',
   priorityNowPending: '插队·待插入',
+  queuePosition: '排队 · 第 {position} 位',
   messageSteered: '消息将在当前步骤结束后插入',
   thinkingAppliesNextTurn: '思考开关将在本轮回复结束后生效',
   thinkingApplyFailed: '引擎没有接受这次思考开关切换，已恢复原状态',
