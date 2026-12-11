@@ -1,3 +1,21 @@
+## [0.9.7](https://github.com/hjdspace/SpaceCode/compare/v0.9.6...v0.9.7) (2026-12-11)
+
+### Bug Fixes
+
+- **chat:** 压缩提示改到时间线，上下文用量只认最终 API usage
+- **bot:** 工具卡应答按会话寻址，修复 Bot 提问卡提交/跳过无反应
+
+### Performance
+
+- **chat:** 引擎会话落盘降为转录瘦身，消除主线程全量序列化卡顿
+
+### Style
+
+- **i18n:** 统一侧边栏 Bot 入口命名为“Bot 工作台”
+- **chat:** 收窄主聊天用户消息气泡宽度
+- **ui:** Bot 右面板并入白色卡片，统一设置与任务面板表面
+- **ui:** 右面板并入主聊天卡片，用竖线分隔
+
 ## [0.9.6](https://github.com/hjdspace/SpaceCode/compare/v0.9.5...v0.9.6) (2026-12-08)
 
 ### Features
