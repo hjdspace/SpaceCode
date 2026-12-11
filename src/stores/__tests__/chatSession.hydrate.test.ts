@@ -259,11 +259,12 @@ describe('chatSession hydrate race protection', () => {
 })
 
 
-describe('hydrate in-place merge (object identity preserved)', () => {
-  // Replacing session.messages wholesale remounts the whole component tree
-  // (391-message session measured at a 1.7s long task); the in-place merge
-  // reuses object identity for unchanged messages keyed by role+content.
-  it('reuses old object identity for unchanged messages; new messages are new objects', async () => {
+
+describe('hydrate 就地合并（对象身份保留）', () => {
+  // 整体替换 session.messages 会让组件树全量重挂（391 条消息实测 1.7s 长任务），
+  // 就地合并按 role+content 复用未变消息的对象身份。这里断言：hydrate 后
+  // 数组里的旧对象引用仍在（组件可保持挂载），新增消息是新对象。
+  it('复用未变消息的旧对象身份，新消息为新对象', async () => {
     seedSession('merge-1')
     mocks.getFullSession.mockResolvedValue({ messages: [] })
 
@@ -273,7 +274,7 @@ describe('hydrate in-place merge (object identity preserved)', () => {
     const store = useChatSessionStore()
     await store.selectSession('merge-1')
 
-    // Seed two old messages (as restored from localStorage)
+    // 先塞两条旧消息（模拟 localStorage 恢复后的既有内容）
     const s = store.sessions.find((x: { id: string }) => x.id === 'merge-1')
     if (!s) throw new Error('session not found')
     s.messages = [
@@ -283,7 +284,7 @@ describe('hydrate in-place merge (object identity preserved)', () => {
     const oldUser = s.messages[0]!
     const oldAssistant = s.messages[1]!
 
-    // Rebuilt history: two messages matching the old ones + one new
+    // hydrate 重建出：2 条与旧一致（内容级）、1 条新增
     const historyMessages = [
       { type: 'user', message: { role: 'user', content: 'hello' }, timestamp: '1970-01-01T00:00:00.100Z' },
       { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'world' }] }, timestamp: '1970-01-01T00:00:00.200Z' },
@@ -291,14 +292,14 @@ describe('hydrate in-place merge (object identity preserved)', () => {
     ]
     mocks.getFullSession.mockResolvedValue({ messages: historyMessages })
 
-    // refreshSessionHistory clears the hydrated flag then re-hydrates
+    // refreshSessionHistory 撤销水合标记后重新水合（selectSession 会跳过已水合）
     await store.refreshSessionHistory('merge-1')
 
     expect(s.messages).toHaveLength(3)
-    // Unchanged messages: old object identity kept (components stay mounted)
+    // 未变消息：旧对象身份保留（组件不重挂）
     expect(s.messages[0]).toBe(oldUser)
     expect(s.messages[1]).toBe(oldAssistant)
-    // New message: new object with correct content
+    // 新消息：新对象，内容正确
     expect(s.messages[2]!.content).toBe('second question')
     expect(s.messages[2]).not.toBe(oldUser)
   })
