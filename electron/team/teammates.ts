@@ -429,3 +429,30 @@ export function updateTeammateRow(
 export function archiveTeammateRow(db: DatabaseType, id: string, at: string): void {
   db.prepare('UPDATE teammates SET archived_at = ?, updated_at = ? WHERE id = ?').run(at, at, id)
 }
+
+/**
+ * 主进程写队友运行状态（#161）。归档行不接收写入；状态未变化时返回 false，
+ * 调用方据此决定是否广播。
+ */
+export function updateTeammateStatusRow(
+  db: DatabaseType,
+  options: { id: string; status: TeammateStatus },
+): boolean {
+  // 只写运行状态列：updated_at 继续表达「资料最后编辑」，不被每轮 turn 刷新。
+  const result = db.prepare(
+    `UPDATE teammates SET status = ?
+     WHERE id = ? AND archived_at IS NULL AND status <> ?`,
+  ).run(options.status, options.id, options.status)
+  return result.changes > 0
+}
+
+/**
+ * 启动时清理上次进程遗留的在飞状态：working / waiting / asleep / responded
+ * 都是运行事实，进程重启后不再成立；failed 保留给用户处理。
+ */
+export function resetTransientTeammateStatuses(db: DatabaseType): number {
+  return db.prepare(
+    `UPDATE teammates SET status = 'idle'
+     WHERE archived_at IS NULL AND status IN ('working', 'waiting', 'asleep', 'responded')`,
+  ).run().changes
+}

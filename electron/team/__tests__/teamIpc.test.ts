@@ -97,6 +97,7 @@ describe('registerTeamIPCHandlers', () => {
         teams: [],
         teammates: [],
         layout: { revision: 0, groups: [], memberAssignments: {}, memberOrder: [] },
+        dmUnread: {},
       },
     })
     if (!health.ok) throw new Error(`unexpected health error: ${health.error.code}`)

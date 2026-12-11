@@ -27,6 +27,8 @@ import {
 
 export const useTeamStore = defineStore('team', () => {
   const teammates = ref<TeammateSummary[]>([])
+  /** DM 未读数（#161）：主进程从读位推导，键为 teammateId；多窗口共享。 */
+  const dmUnread = ref<Record<string, number>>({})
   const layout = ref<TeamSidebarLayout>(defaultTeamSidebarLayout())
   const loaded = ref(false)
   /** 已应用的领域水位；初始 -1 表示尚未见过任何投影。 */
@@ -42,10 +44,15 @@ export const useTeamStore = defineStore('team', () => {
     layout.value = next
   }
 
-  function applyTeammates(seq: number, next: TeammateSummary[]): void {
+  function applyTeammates(
+    seq: number,
+    next: TeammateSummary[],
+    nextUnread?: Record<string, number>,
+  ): void {
     if (seq < appliedSeq) return
     appliedSeq = seq
     teammates.value = next
+    dmUnread.value = nextUnread ?? {}
     loaded.value = true
   }
 
@@ -56,7 +63,7 @@ export const useTeamStore = defineStore('team', () => {
       subscribed = true
       // 先订阅再拉快照：事件迟到也不丢，seq 守卫会把乱序的旧投影挡掉
       api.team.onProjection((event) => {
-        applyTeammates(event.seq, event.teammates)
+        applyTeammates(event.seq, event.teammates, event.dmUnread)
         applyLayout(event.layout)
       })
     }
@@ -64,7 +71,7 @@ export const useTeamStore = defineStore('team', () => {
       try {
         const result = await api.team.state()
         if (result.ok) {
-          applyTeammates(result.value.seq, result.value.teammates)
+          applyTeammates(result.value.seq, result.value.teammates, result.value.dmUnread)
           applyLayout(result.value.layout)
         } else loaded.value = true
       } catch (err) {
@@ -211,6 +218,7 @@ export const useTeamStore = defineStore('team', () => {
 
   return {
     teammates,
+    dmUnread,
     layout,
     loaded,
     ensureLoaded,

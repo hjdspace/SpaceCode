@@ -227,6 +227,11 @@ export interface TeamState {
   teams: TeamSummary[]
   teammates: TeammateSummary[]
   layout: TeamSidebarLayout
+  /**
+   * DM 未读数（#161）：由 `conversations` + `conversation_reads` 推导，
+   * 键为 teammateId；缺失表示 0。多窗口共享同一份读数。
+   */
+  dmUnread: Record<string, number>
 }
 
 export type TeamProjectionReason = 'snapshot' | 'changed'
@@ -997,6 +1002,23 @@ export interface TeamDmLoadMessagesCommand {
   limit?: number
 }
 
+/**
+ * 标记队友 DM 已读（#161）：把该队友名下所有会话的读位推进到最新一条消息。
+ * 未读由主进程读位推导，Renderer 只触发、不持有计数。
+ */
+export interface TeamDmMarkReadCommand {
+  type: 'team.dm.markRead'
+  teamId?: string
+  teammateId: string
+}
+
+/** 标记队友 DM 未读（#161）：把最近一条 assistant 消息之前的读位回退一格。 */
+export interface TeamDmMarkUnreadCommand {
+  type: 'team.dm.markUnread'
+  teamId?: string
+  teammateId: string
+}
+
 // ── Mailbox 命令（PA-10 #139） ────────────────────────────────────────────
 
 /** Mailbox 消息附件：文件引用字符串（路径或 URI），不携带二进制。 */
@@ -1123,6 +1145,8 @@ export type TeamCommand =
   | TeamLayoutMoveMemberCommand
   | TeamDmAppendMessagesCommand
   | TeamDmLoadMessagesCommand
+  | TeamDmMarkReadCommand
+  | TeamDmMarkUnreadCommand
   | TeamMailboxSendCommand
   | TeamMailboxLoadCommand
   | TeamMailboxMarkReadCommand

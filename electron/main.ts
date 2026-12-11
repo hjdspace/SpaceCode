@@ -28,7 +28,8 @@ import { registerArtifactsIPCHandlers, stopArtifactsWatch } from './skills/artif
 import { registerCronIPCHandlers } from './cron/cronService'
 import { registerTodoIPCHandlers } from './todo/todoService'
 import { startImageGenMcpServer, stopImageGenMcpServer } from './imagegen/imageGenMcpServer'
-import { engineGateway } from './engine/engineGateway'
+import { engineGateway, onEngineSessionAbort, onEngineSessionStart } from './engine/engineGateway'
+import { EngineFactory } from './engine/engines/EngineFactory'
 import { registerOfficeCliIPCHandlers, cleanupOfficeCli, ensureOfficeCliInstalled } from './tools/officeCliService'
 import { registerCuaDriverIPCHandlers, cleanupCuaDriverMcp } from './tools/cuaDriverService'
 import { registerBrowserUseIPCHandlers, cleanupBrowserUseMcp } from './tools/browserUseService'
@@ -85,6 +86,7 @@ import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize
 import { TeamDatabaseError, formatTeamDatabaseErrorDetail } from './team/database'
 import { createTeamService } from './team/service'
 import { registerTeamIPCHandlers } from './team/teamIpc'
+import { createTeammateStatusTracker } from './team/teammateStatusTracker'
 import { startTeamAgentMcpServer, stopTeamAgentMcpServer, broadcastTeamDelivery, deliveryEventFor } from './team/teamAgentMcpServer'
 import { teammateDmEngineSessionId } from './team/dmSessionId'
 import { registerAgentWindowIPC } from './windows/agentWindow'
@@ -433,6 +435,23 @@ app.whenReady().then(async () => {
       },
     })
     registerTeamIPCHandlers(teamService)
+    // #161 队友状态唯一写者：主进程消费所有引擎路由此刻的 turn 事件（含 H5/IM 适配器），
+    // 聚合后写 teammates.status 并广播；renderer 不再自行 patch 状态。
+    const teammateStatusTracker = createTeammateStatusTracker({
+      subscribe: (listener) => EngineFactory.onRouteEvent(listener),
+      resolveTeammateId: (sessionId) => teamService.resolveDmTeammate(sessionId),
+      applyStatus: (signal) => {
+        teamService.observeTeammateStatus(signal)
+      },
+    })
+    onEngineSessionStart((sessionId, config) => {
+      if (config.teamAgentTeammateId) {
+        teammateStatusTracker.registerSession(sessionId, config.teamAgentTeammateId)
+      }
+    })
+    onEngineSessionAbort((sessionId) => {
+      teammateStatusTracker.noteAbort(sessionId)
+    })
     // #160 队友工具面：loopback MCP 服务器与门面共用同一个库连接（主进程单写者）。
     // 起不来只影响队友 DM 的工具面，普通会话照常。
     void startTeamAgentMcpServer({

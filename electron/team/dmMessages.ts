@@ -157,6 +157,94 @@ export function appendDmMessageRows(
   return { sessionId, count: messages.length }
 }
 
+/**
+ * 未读数（#161）：从读位推导，不落冗余计数。
+ *
+ * 只统计 `through_seq` 之后的 assistant 消息；upsert 用
+ * UNIQUE(conversation_id, message_id) 保持一行，流式收尾不会重复计数。
+ */
+export function countUnreadDmMessagesByTeammate(
+  db: DatabaseType,
+): Record<string, number> {
+  const rows = db.prepare(
+    `SELECT c.teammate_id AS teammateId, COUNT(*) AS unread
+     FROM messages m
+     JOIN conversations c ON c.id = m.conversation_id
+     LEFT JOIN conversation_reads r ON r.conversation_id = m.conversation_id
+     WHERE m.role = 'assistant' AND m.seq > COALESCE(r.through_seq, 0)
+     GROUP BY c.teammate_id`,
+  ).all() as Array<{ teammateId: string; unread: number }>
+  const counts: Record<string, number> = {}
+  for (const row of rows) {
+    if (row.unread > 0) counts[row.teammateId] = row.unread
+  }
+  return counts
+}
+
+/** 单个队友的未读数（append 路径判断是否要广播）。 */
+export function countUnreadDmMessages(
+  db: DatabaseType,
+  options: { teamId: string; teammateId: string },
+): number {
+  const row = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM messages m
+     JOIN conversations c ON c.id = m.conversation_id
+     LEFT JOIN conversation_reads r ON r.conversation_id = m.conversation_id
+     WHERE c.team_id = ? AND c.teammate_id = ?
+       AND m.role = 'assistant' AND m.seq > COALESCE(r.through_seq, 0)`,
+  ).get(options.teamId, options.teammateId) as { count: number } | undefined
+  return row?.count ?? 0
+}
+
+/** 把队友名下所有有消息的会话推进到最新 seq（标记已读）。 */
+export function markDmConversationsRead(
+  db: DatabaseType,
+  options: { teamId: string; teammateId: string; at: string },
+): number {
+  const result = db.prepare(
+    `INSERT INTO conversation_reads(conversation_id, through_seq, updated_at)
+     SELECT c.id, MAX(m.seq), ?
+     FROM conversations c
+     JOIN messages m ON m.conversation_id = c.id
+     WHERE c.team_id = ? AND c.teammate_id = ?
+     GROUP BY c.id
+     ON CONFLICT(conversation_id) DO UPDATE SET
+       through_seq = excluded.through_seq,
+       updated_at = excluded.updated_at
+     WHERE excluded.through_seq > conversation_reads.through_seq`,
+  ).run(options.at, options.teamId, options.teammateId)
+  return result.changes
+}
+
+/** 把最近一条 assistant 消息之前的读位回退一格（标记未读）。 */
+export function markDmLastAssistantUnread(
+  db: DatabaseType,
+  options: { teamId: string; teammateId: string; at: string },
+): number {
+  // 已有未读时不再回退：那会把 N 条未读压成 1 条（反而「减少」未读）。
+  if (countUnreadDmMessages(db, options) > 0) return 0
+  const latest = db.prepare(
+    `SELECT c.id AS conversationId, MAX(m.seq) AS lastSeq
+     FROM conversations c
+     JOIN messages m ON m.conversation_id = c.id AND m.role = 'assistant'
+     WHERE c.team_id = ? AND c.teammate_id = ?
+     GROUP BY c.id
+     ORDER BY c.updated_at DESC
+     LIMIT 1`,
+  ).get(options.teamId, options.teammateId) as { conversationId: string; lastSeq: number } | undefined
+  if (!latest) return 0
+  const result = db.prepare(
+    `INSERT INTO conversation_reads(conversation_id, through_seq, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(conversation_id) DO UPDATE SET
+       through_seq = excluded.through_seq,
+       updated_at = excluded.updated_at
+     WHERE excluded.through_seq < conversation_reads.through_seq`,
+  ).run(latest.conversationId, Math.max(0, latest.lastSeq - 1), options.at)
+  return result.changes > 0 ? 1 : 0
+}
+
 /** 分页读取：seq 降序取 limit+1 判定 hasMore，再反转成升序页。 */
 export function loadDmMessageRows(
   db: DatabaseType,

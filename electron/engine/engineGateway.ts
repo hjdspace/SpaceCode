@@ -107,10 +107,61 @@ function requireAction<T extends AnyFn>(engine: IEngine, methodName: string): T 
   return fn.bind(engine) as T
 }
 
+export type EngineSessionStartListener = (sessionId: string, config: EngineSessionConfig) => void
+
+const sessionStartListeners = new Set<EngineSessionStartListener>()
+
+/**
+ * 订阅引擎会话启动（#161）。三个 adapter 都经 `startSession` 起会话，
+ * 主进程据此在首个 turn 事件之前拿到 session → teammate 的绑定。
+ */
+export function onEngineSessionStart(listener: EngineSessionStartListener): () => void {
+  sessionStartListeners.add(listener)
+  return () => {
+    sessionStartListeners.delete(listener)
+  }
+}
+
+function notifySessionStart(sessionId: string, config: EngineSessionConfig): void {
+  for (const listener of sessionStartListeners) {
+    try {
+      listener(sessionId, config)
+    } catch (err) {
+      // 状态观测者故障不能阻断会话启动本身。
+      warn(TAG, `session start listener failed | sid=${sessionId.slice(0, 8)}`, {
+        error: String(err),
+      })
+    }
+  }
+}
+
+const sessionAbortListeners = new Set<(sessionId: string) => void>()
+
+/** 订阅用户主动中止（#161）：中止后的 result/exit 不应被记成失败。 */
+export function onEngineSessionAbort(listener: (sessionId: string) => void): () => void {
+  sessionAbortListeners.add(listener)
+  return () => {
+    sessionAbortListeners.delete(listener)
+  }
+}
+
+function notifySessionAbort(sessionId: string): void {
+  for (const listener of sessionAbortListeners) {
+    try {
+      listener(sessionId)
+    } catch (err) {
+      warn(TAG, `session abort listener failed | sid=${sessionId.slice(0, 8)}`, {
+        error: String(err),
+      })
+    }
+  }
+}
+
 export const engineGateway = {
   findEngineForSession,
 
   startSession: withLogging('startSession', async (sessionId: string, config: EngineSessionConfig): Promise<EngineSessionStatus | null> => {
+    notifySessionStart(sessionId, config)
     const engineType = config.engineType || 'claude-code'
     if (engineType !== 'claude-code') {
       const availability = await EngineFactory.getEngineAvailability(engineType)
@@ -140,12 +191,14 @@ export const engineGateway = {
 
   abort: withLogging('abort', async (sessionId: string): Promise<void> => {
     cancelImageGenWork(sessionId, 'user')
+    notifySessionAbort(sessionId)
     const engine = findEngineForSession(sessionId)
     await engine.abort(sessionId)
   }),
 
   stop: withLogging('stop', async (sessionId: string): Promise<void> => {
     cancelImageGenWork(sessionId, 'user')
+    notifySessionAbort(sessionId)
     for (const engine of EngineFactory.getAllEngines()) {
       if (engine.getSessionStatus(sessionId)) {
         try {

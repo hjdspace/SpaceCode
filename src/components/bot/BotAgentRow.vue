@@ -23,17 +23,15 @@
     </span>
     <span class="row-main">
       <span class="row-name" dir="auto">{{ teammate.name }}</span>
-      <span v-if="teammate.title" class="row-role" dir="auto">{{ teammate.title }}</span>
+      <span v-if="rowSecondary" class="row-role" :class="{ 'row-role-waiting': sidebarState.kind === 'waiting' }" dir="auto">{{ rowSecondary }}</span>
     </span>
-    <span v-if="unread > 0" class="unread-badge">{{ unread }}</span>
+    <span v-if="sidebarState.kind === 'unread'" class="unread-badge">{{ sidebarState.count }}</span>
   </button>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useTeamDmStore } from '@/stores/teamDm'
-import { useTurnStore } from '@/stores/turn'
-import { projectTeammateSidebarState } from '@/lib/teammateStatusProjection'
+import { useTeammateSidebarState } from '@/composables/useTeammateSidebarState'
 import type { TeammateSummary } from '@/shared/channels/team'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
 
@@ -48,23 +46,15 @@ defineEmits<{
   menu: [event: MouseEvent]
 }>()
 
-const teamDm = useTeamDmStore()
-const turnStore = useTurnStore()
+const { stateOf } = useTeammateSidebarState()
+const sidebarState = computed(() => stateOf(props.teammate))
 
-const dmSession = computed(() => teamDm.dmSessionByTeammate(props.teammate.id))
-const isStreaming = computed(() =>
-  dmSession.value ? turnStore.getIsLoading(dmSession.value.id) : false,
-)
-const unread = computed(() => teamDm.unreadCount(props.teammate.id))
-
-const sidebarState = computed(() =>
-  projectTeammateSidebarState({
-    teammateId: props.teammate.id,
-    status: props.teammate.status,
-    unreadCount: unread.value,
-    isStreaming: isStreaming.value,
-  }),
-)
+/** 副标题：等待时优先显示具体原因（命令 / 问题），其余保持队友角色。 */
+const rowSecondary = computed(() => {
+  const state = sidebarState.value
+  if (state.kind === 'waiting' && state.detail?.trim()) return state.detail.trim()
+  return props.teammate.title
+})
 </script>
 
 <style scoped lang="scss">
@@ -148,6 +138,10 @@ const sidebarState = computed(() =>
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+
+  &.row-role-waiting {
+    color: var(--warning);
+  }
 }
 
 .unread-badge {

@@ -67,7 +67,8 @@ import { useTeamStore } from '@/stores/team'
 import { useChannelStore } from '@/stores/channel'
 import { useAppStore } from '@/stores/app'
 import { readDraggedTeammateId } from '@/utils/teamSidebarDnd'
-import { sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
+import { sortTeammatesBySidebarStatePriority } from '@/lib/teammateStatusOrder'
+import { useTeammateSidebarState } from '@/composables/useTeammateSidebarState'
 import type { TeammateSummary } from '@/shared/channels/team'
 import TeamGroupNameEditor from './TeamGroupNameEditor.vue'
 import TeamGroupNode from './TeamGroupNode.vue'
@@ -81,6 +82,7 @@ const { t } = useI18n()
 const teamStore = useTeamStore()
 const channelStore = useChannelStore()
 const appStore = useAppStore()
+const { stateOf } = useTeammateSidebarState()
 
 const mode = ref<'idle' | 'create'>('idle')
 const rootDropHover = ref(false)
@@ -99,13 +101,14 @@ const rootGroups = computed(() =>
   teamStore.layout.groups.filter((group) => group.parentId === null),
 )
 
-/** 未分组队友，按全局成员顺序渲染。 */
+/** 未分组队友：按投影状态优先级渲染，同优先级保持全局成员顺序。 */
 const ungroupedTeammates = computed<TeammateSummary[]>(() =>
-  sortTeammatesByLayoutOrder(
+  sortTeammatesBySidebarStatePriority(
     activeTeammates.value.filter(
       (teammate) => !groupedMemberIds.value.has(teammate.id),
     ),
     teamStore.layout.memberOrder,
+    stateOf,
   ),
 )
 

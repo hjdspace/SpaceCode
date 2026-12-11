@@ -19,8 +19,12 @@ import {
 } from './errors'
 import {
   appendDmMessageRows,
+  countUnreadDmMessages,
+  countUnreadDmMessagesByTeammate,
   isDmSessionId,
   loadDmMessageRows,
+  markDmConversationsRead,
+  markDmLastAssistantUnread,
   normalizeDmMessageBatch,
 } from './dmMessages'
 import { DEFAULT_TEAM_ID, DEFAULT_TEAM_NAME } from './constants'
@@ -42,8 +46,13 @@ import {
   normalizeTemplateSource,
   rowToTeammate,
   updateTeammateRow,
+  updateTeammateStatusRow,
   type TeammateRow,
 } from './teammates'
+import {
+  decideTeammateStatus,
+  type TeammateStatusSignal,
+} from './teammateStatus'
 import { readTeammateOpenWork, transferTeammateAssignments } from './teammateArchive'
 import {
   loadMailboxInbox,
@@ -133,7 +142,9 @@ import {
   ROUTER_TEAMMATE_ID,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
+  TEAMMATE_STATUSES,
   type TeamCommandValue,
+  type TeammateStatus,
   type TeamDmAppendResult,
   type TeamDmMessagePage,
   type TeamHealthReport,
@@ -209,6 +220,13 @@ export interface TeamService {
   subscribe(listener: TeamProjectionListener): () => void
   /** 本轮命令落地后推进水位并广播；后续 ticket 的写命令在提交成功后调用。 */
   publish(reason?: TeamProjectionReason): TeamProjectionEvent
+  /**
+   * 主进程 turn 观测写状态（#161）。renderer 没有对应命令 —— 状态只能来自
+   * 真实运行事实；非法转换记日志后返回 false。
+   */
+  observeTeammateStatus(signal: TeammateStatusSignal): boolean
+  /** 会话 → DM 属主队友（#161）；非 DM 会话或未登记返回 null。 */
+  resolveDmTeammate(sessionId: string): string | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -285,12 +303,22 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   }
 
   function buildState(teamId?: string): TeamState {
+    const teammates = readTeammates(teamId)
+    const unreadByTeammate = withDatabase(() =>
+      countUnreadDmMessagesByTeammate(db.connection),
+    )
+    const dmUnread: Record<string, number> = {}
+    for (const teammate of teammates) {
+      const count = unreadByTeammate[teammate.id]
+      if (count) dmUnread[teammate.id] = count
+    }
     return {
       seq,
       asOf: now().getTime(),
       teams: readTeams(teamId),
-      teammates: readTeammates(teamId),
+      teammates,
       layout: readLayout(teamId ?? DEFAULT_TEAM_ID),
+      dmUnread,
     }
   }
 
@@ -661,15 +689,107 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
     const messages = normalizeDmMessageBatch(record.messages)
     const teamId = resolveWriteTeamId(record.teamId, true)
-    return withDatabase(() =>
-      appendDmMessageRows(db.connection, {
+    const at = now().toISOString()
+    // 未读只由 assistant 消息贡献：user 批次（含历史迁移灌入）不需要读位表。
+    const affectsUnread = messages.some(entry => entry.role === 'assistant')
+    const { result, unreadChanged } = withDatabase(() => {
+      const before = affectsUnread
+        ? countUnreadDmMessages(db.connection, { teamId, teammateId })
+        : 0
+      const appended = appendDmMessageRows(db.connection, {
         sessionId,
         teamId,
         teammateId,
         messages,
+        at,
+      })
+      const after = affectsUnread
+        ? countUnreadDmMessages(db.connection, { teamId, teammateId })
+        : 0
+      return { result: appended, unreadChanged: before !== after }
+    })
+    // 只有未读数真的变化才广播：流式 upsert 与 user 消息不触发无意义的全量投影。
+    if (unreadChanged) publish('changed')
+    return result
+  }
+
+  /** 标记队友 DM 已读（#161）：读位推进到最新消息，多窗口共享同一读数。 */
+  function markDmRead(record: Record<string, unknown>): { marked: number } {
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const marked = withDatabase(() =>
+      markDmConversationsRead(db.connection, {
+        teamId,
+        teammateId,
         at: now().toISOString(),
       }),
     )
+    if (marked > 0) publish('changed')
+    return { marked }
+  }
+
+  /** 标记队友 DM 未读（#161）：最近一条 assistant 消息之前的读位回退一格。 */
+  function markDmUnread(record: Record<string, unknown>): { marked: number } {
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const marked = withDatabase(() =>
+      markDmLastAssistantUnread(db.connection, {
+        teamId,
+        teammateId,
+        at: now().toISOString(),
+      }),
+    )
+    if (marked > 0) publish('changed')
+    return { marked }
+  }
+
+  /**
+   * 主进程写队友状态（#161）：waiting 只能由 attention 进入、failed 只能由
+   * error 进入，其余非法转换只记日志不写库；归档队友不接收运行事实。
+   */
+  function observeTeammateStatus(signal: TeammateStatusSignal): boolean {
+    if (!signal || !isTeammateId(signal.teammateId)) return false
+    const row = withDatabase(() =>
+      db.connection
+        .prepare('SELECT status, archived_at AS archivedAt FROM teammates WHERE id = ?')
+        .get(signal.teammateId),
+    ) as { status: string; archivedAt: string | null } | undefined
+    if (!row || row.archivedAt !== null) return false
+    const current = (TEAMMATE_STATUSES as readonly string[]).includes(row.status)
+      ? (row.status as TeammateStatus)
+      : 'idle'
+    const decision = decideTeammateStatus(current, signal)
+    if (decision.kind === 'illegal') {
+      console.warn(
+        `[team] illegal teammate status transition | teammate=${signal.teammateId}`
+        + ` | from=${current} | cause=${signal.cause}`,
+      )
+      return false
+    }
+    if (decision.kind === 'same') return false
+    const changed = withDatabase(() =>
+      updateTeammateStatusRow(db.connection, {
+        id: signal.teammateId,
+        status: decision.status,
+      }),
+    )
+    if (changed) publish('changed')
+    return changed
+  }
+
+  /** DM 会话归属解析（#161）：conversations 行是会话与队友的绑定台账。 */
+  function resolveDmTeammate(sessionId: string): string | null {
+    if (!isDmSessionId(sessionId)) return null
+    const row = withDatabase(() =>
+      db.connection
+        .prepare('SELECT teammate_id AS teammateId FROM conversations WHERE id = ?')
+        .get(sessionId),
+    ) as { teammateId: string } | undefined
+    return typeof row?.teammateId === 'string' && row.teammateId.length > 0
+      ? row.teammateId
+      : null
   }
 
   /**
@@ -1628,6 +1748,10 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return appendDmMessages(record)
       case 'team.dm.loadMessages':
         return loadDmMessages(record)
+      case 'team.dm.markRead':
+        return markDmRead(record)
+      case 'team.dm.markUnread':
+        return markDmUnread(record)
       case 'team.mailbox.send':
         return sendMailbox(record)
       case 'team.mailbox.load':
@@ -1754,6 +1878,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     executeAsync,
     subscribe,
     publish,
+    observeTeammateStatus,
+    resolveDmTeammate,
   }
 }
 

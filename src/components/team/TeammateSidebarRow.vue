@@ -158,11 +158,10 @@ import PopoverPanel from '@/components/common/PopoverPanel.vue'
 import { useTeamStore } from '@/stores/team'
 import { useAppStore } from '@/stores/app'
 import { useTeamDmStore } from '@/stores/teamDm'
-import { useTurnStore } from '@/stores/turn'
 import { formatRelativeTime } from '@/utils/chat-list-utils'
 import { readDraggedTeammateId, teamMemberDndPayload } from '@/utils/teamSidebarDnd'
 import { flattenTeamGroups } from '@/utils/teamSidebarOrder'
-import { projectTeammateSidebarState } from '@/lib/teammateStatusProjection'
+import { useTeammateSidebarState } from '@/composables/useTeammateSidebarState'
 import { decideTeammateNotification } from '@/lib/teammateNotifyDecision'
 import { api } from '@/services/electronAPI'
 import type { TeammateStatus, TeammateSummary } from '@/shared/channels/team'
@@ -182,7 +181,7 @@ const { t } = useI18n()
 const teamStore = useTeamStore()
 const appStore = useAppStore()
 const teamDm = useTeamDmStore()
-const turnStore = useTurnStore()
+const { stateOf } = useTeammateSidebarState()
 
 const menuOpen = ref(false)
 const menuAnchor = ref<HTMLElement | null>(null)
@@ -204,22 +203,10 @@ function tabIdOf(teammate: TeammateSummary): string {
   return `teammate-${teammate.id}`
 }
 
-// ── PA-12 #141：状态投影 ──
-// 从多信号（持久状态、未读数、流式、Attention）计算互斥的侧边栏状态。
+// ── PA-12 #141 / #161：状态投影 ──
+// 持久状态、未读、流式与 Attention 统一由 composable 收集，组件只渲染结果。
 const dmSession = computed(() => teamDm.dmSessionByTeammate(props.teammate.id))
-const isStreaming = computed(() =>
-  dmSession.value ? turnStore.getIsLoading(dmSession.value.id) : false,
-)
-const unreadCount = computed(() => teamDm.unreadCount(props.teammate.id))
-
-const sidebarState = computed(() =>
-  projectTeammateSidebarState({
-    teammateId: props.teammate.id,
-    status: props.teammate.status,
-    unreadCount: unreadCount.value,
-    isStreaming: isStreaming.value,
-  }),
-)
+const sidebarState = computed(() => stateOf(props.teammate))
 
 /** 投影状态的 i18n 标签（用于 title 属性）。 */
 const stateLabel = computed(() => {
@@ -241,22 +228,14 @@ const statePreview = computed(() => {
   const state = sidebarState.value
   switch (state.kind) {
     case 'waiting':
-      return t('team.status.waiting')
+      // OpenBot 对齐：等待时预览显示具体原因（命令 / 问题），缺省回退等待文案。
+      return state.detail?.trim() || t('team.status.waiting')
     case 'working':
       return t('team.status.working')
     case 'unread':
       return t('team.unreadPreview', { count: state.count })
     default:
       return t('team.sidebarSummaryEmpty')
-  }
-})
-
-// ── 未读计数增量：DM 不在前台时，助手回复完成触发 +1 ──
-// 监控流式状态从 true→false 的下降沿：一轮回复刚结束，如果 DM 不在前台，
-// 未读 +1。在前景时由 watch(activeCenterTab) 自动清零，不在此处诚零。
-watch(isStreaming, (now, was) => {
-  if (was && !now && !teamDm.isDmActive(props.teammate.id)) {
-    teamDm._incrementUnread(props.teammate.id)
   }
 })
 

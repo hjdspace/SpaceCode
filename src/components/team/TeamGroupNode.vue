@@ -152,7 +152,9 @@ import {
   Trash2,
 } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
-import { flattenTeamGroups, sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
+import { flattenTeamGroups } from '@/utils/teamSidebarOrder'
+import { sortTeammatesBySidebarStatePriority } from '@/lib/teammateStatusOrder'
+import { useTeammateSidebarState } from '@/composables/useTeammateSidebarState'
 import {
   TEAM_GROUP_MAX_DEPTH,
   type TeamGroup,
@@ -171,6 +173,7 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
+const { stateOf } = useTeammateSidebarState()
 
 const mode = ref<'idle' | 'create' | 'rename'>('idle')
 const menuOpen = ref(false)
@@ -192,11 +195,12 @@ const members = computed<TeammateSummary[]>(() => {
       .filter(([, groupId]) => groupId === props.group.id)
       .map(([memberId]) => memberId),
   )
-  return sortTeammatesByLayoutOrder(
+  return sortTeammatesBySidebarStatePriority(
     teamStore.teammates.filter(
       (teammate) => teammate.archivedAt === null && assigned.has(teammate.id),
     ),
     teamStore.layout.memberOrder,
+    stateOf,
   )
 })
 

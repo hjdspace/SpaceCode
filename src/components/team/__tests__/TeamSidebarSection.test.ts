@@ -81,12 +81,12 @@ vi.mock('@/stores/app', () => ({
 
 const teamDmProbe = vi.hoisted(() => ({
   store: {
-    dmSessionByTeammate: vi.fn(() => null),
+    dmSessionByTeammate: vi.fn(() => null as { id: string } | null),
+    dmSessionsOfTeammate: vi.fn((): Array<{ id: string }> => []),
     unreadCount: vi.fn(() => 0),
     isDmActive: vi.fn(() => false),
-    _incrementUnread: vi.fn(),
     markTeammateRead: vi.fn(),
-  } as unknown,
+  },
 }))
 
 vi.mock('@/stores/teamDm', () => ({
@@ -95,8 +95,10 @@ vi.mock('@/stores/teamDm', () => ({
 
 const turnProbe = vi.hoisted(() => ({
   store: {
-    getIsLoading: vi.fn(() => false),
-  } as unknown,
+    getIsLoading: vi.fn((_sessionId: string | null | undefined) => false),
+    pendingPermissions: new Map<string, Map<string, Record<string, unknown>>>(),
+    getExtensionDialogs: vi.fn((_sessionId?: string): unknown[] => []),
+  },
 }))
 
 vi.mock('@/stores/turn', () => ({
@@ -164,6 +166,10 @@ beforeEach(() => {
   H.previewTickets = 0
   H.previewAssignments = 0
   channelProbe.store.channels = []
+  teamDmProbe.store.dmSessionsOfTeammate.mockReturnValue([])
+  teamDmProbe.store.unreadCount.mockReturnValue(0)
+  turnProbe.store.pendingPermissions = new Map()
+  turnProbe.store.getExtensionDialogs.mockReturnValue([])
   localStorage.clear()
   // reactive：点击改 activeCenterTab 后选中态要即时反映
   appProbe.store = reactive({
@@ -209,6 +215,106 @@ describe('TeamSidebarSection', () => {
 
     expect(appProbe.store.openTeammateTab).toHaveBeenCalledWith('tm-1', 'Scout')
     expect(rowOf(wrapper, 'tm-1').classes()).toContain('active')
+  })
+
+  it('renders attention (权限审批) as waiting with the reason preview', async () => {
+    H.teammates = [teammate('tm-1', { name: 'Scout' })]
+    teamDmProbe.store.dmSessionsOfTeammate.mockReturnValue([{ id: 'dm-session-1' }])
+    turnProbe.store.pendingPermissions = new Map([
+      [
+        'dm-session-1',
+        new Map([
+          [
+            'tool-1',
+            {
+              sessionId: 'dm-session-1',
+              requestId: 'req-1',
+              toolName: 'Bash',
+              toolUseId: 'tool-1',
+              input: { command: 'rm -rf /tmp/demo' },
+              description: 'Run command',
+            },
+          ],
+        ]),
+      ],
+    ])
+
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    const row = rowOf(wrapper, 'tm-1')
+    expect(row.find('.status-dot.status-waiting').exists()).toBe(true)
+    expect(row.text()).toContain('Run command')
+  })
+
+  it('renders AskUserQuestion attention with the question preview', async () => {
+    H.teammates = [teammate('tm-1', { name: 'Scout' })]
+    teamDmProbe.store.dmSessionsOfTeammate.mockReturnValue([{ id: 'dm-session-1' }])
+    turnProbe.store.pendingPermissions = new Map([
+      [
+        'dm-session-1',
+        new Map([
+          [
+            'tool-q',
+            {
+              sessionId: 'dm-session-1',
+              requestId: 'req-q',
+              toolName: 'AskUserQuestion',
+              toolUseId: 'tool-q',
+              input: { questions: [{ question: 'Which database should I use?' }] },
+            },
+          ],
+        ]),
+      ],
+    ])
+
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    const row = rowOf(wrapper, 'tm-1')
+    expect(row.find('.status-dot.status-waiting').exists()).toBe(true)
+    expect(row.text()).toContain('Which database should I use?')
+  })
+
+  it('renders pending extension dialogs as waiting with the dialog message', async () => {
+    H.teammates = [teammate('tm-1', { name: 'Scout' })]
+    teamDmProbe.store.dmSessionsOfTeammate.mockReturnValue([{ id: 'dm-session-1' }])
+    turnProbe.store.getExtensionDialogs.mockReturnValue([
+      {
+        id: 'dlg-1',
+        sessionId: 'dm-session-1',
+        state: 'pending',
+        title: 'Pick a target',
+        message: 'Choose an option to continue',
+      },
+    ])
+
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    const row = rowOf(wrapper, 'tm-1')
+    expect(row.find('.status-dot.status-waiting').exists()).toBe(true)
+    expect(row.text()).toContain('Choose an option to continue')
+  })
+
+  it('sorts teammates by projected state priority', async () => {
+    H.teammates = [
+      teammate('tm-idle', { name: 'Idle', status: 'idle' }),
+      teammate('tm-working', { name: 'Working', status: 'working' }),
+    ]
+    H.layout = {
+      revision: 0,
+      groups: [],
+      memberAssignments: {},
+      memberOrder: ['tm-idle', 'tm-working'],
+    }
+
+    const wrapper = mount(TeamSidebarSection)
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-testid^="teammate-row-"]')
+    expect(rows[0].attributes('data-testid')).toBe('teammate-row-tm-working')
+    expect(rows[1].attributes('data-testid')).toBe('teammate-row-tm-idle')
   })
 
   it('updates the roster in place when a projection event arrives', async () => {

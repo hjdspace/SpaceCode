@@ -506,6 +506,19 @@ CREATE INDEX IF NOT EXISTS idx_conversations_team_teammate
   ON conversations(team_id, teammate_id);
 `
 
+/**
+ * v16：DM 已读位（#161）。未读不再是渲染层 Map，而是由
+ * `messages.seq > through_seq` 的 assistant 消息数推导；一个会话一行读位，
+ * 多窗口共享同一读数。
+ */
+const MIGRATION_V16 = `
+CREATE TABLE IF NOT EXISTS conversation_reads (
+  conversation_id TEXT PRIMARY KEY,
+  through_seq INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -566,6 +579,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 15,
     up: (db) => db.exec(MIGRATION_V15),
+  },
+  {
+    version: 16,
+    up: (db) => db.exec(MIGRATION_V16),
   },
 ]
 

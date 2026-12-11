@@ -10,7 +10,8 @@
  * - 队友指令 / 档位在每次 ensure 时刷新到会话记录（session.systemPrompt），
  *   变更经 startupFingerprint 漂移检测在下一次 spawn 生效（spawn 期冻结）；
  * - 空闲挂起走 idle sweeper（常量阈值），切换队友由视图调 suspendDm 立即挂起；
- * - DM 全程不产生 Ticket：不经 superAgent 通路，也不发 team 写命令。
+ * - DM 全程不产生 Ticket：不经 superAgent 通路；唯一的 team 写命令是
+ *   `team.dm.markRead` / `team.dm.markUnread`（#161 读位，由主进程持有计数）。
  *
  * 模型与权限是创建期快照 + 指令刷新：模型一旦建立以 DM 输入框为准（与普通
  * 会话同一口径），权限档位创建时从队友 permissionProfile 落到会话记录，
@@ -51,29 +52,37 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   /** ensureDmSession 的 per-teammate single-flight：并发发送共享同一次创建。 */
   const ensureInFlight = new Map<string, Promise<Session>>()
 
-  // ── 未读计数（PA-12 #141）──
-  // 每个队友的未读消息数。当队友 DM 不在前台（activeCenterTab !==
-  // `teammate-${id}`）时，助手回复消息触发计数 +1；打开该 DM tab 时清零。
-  const unreadCounts = ref(new Map<string, number>())
+  // ── 未读（PA-12 #141 → #161 持久化）──
+  // 计数不再由渲染层持有：主进程按 `conversation_reads` 推导后随投影下发，
+  // 同一队友的多窗口共享同一读数。这里只负责「何时触发标记已读/未读」。
   const appStore = useAppStore()
+  const readInFlight = new Set<string>()
+  const readPending = new Set<string>()
 
-  /** 某队友的未读数；无记录返回 0。 */
+  /** 某队友的未读数（来自团队投影）；缺失表示 0。 */
   function unreadCount(teammateId: string): number {
-    return unreadCounts.value.get(teammateId) ?? 0
+    return teamStore.dmUnread[teammateId] ?? 0
   }
 
-  /** 标记某队友的全部消息已读（打开 DM tab 时调用）。 */
+  /** 标记某队友的全部消息已读（打开 DM tab / 前台收到新回复时调用）。 */
   function markTeammateRead(teammateId: string): void {
-    if (unreadCounts.value.has(teammateId)) {
-      unreadCounts.value.delete(teammateId)
+    if (unreadCount(teammateId) === 0) return
+    if (readInFlight.has(teammateId)) {
+      // 在飞的 markRead 期间又来了新回复：排队，等本次落地后再推一次读位。
+      readPending.add(teammateId)
+      return
     }
+    readInFlight.add(teammateId)
+    void runTeamCommand({ type: 'team.dm.markRead', teammateId }).finally(() => {
+      readInFlight.delete(teammateId)
+      if (readPending.delete(teammateId)) markTeammateRead(teammateId)
+    })
   }
 
-  /** 手动标为未读：至少显示一条未读，打开 DM 时照常清零。 */
+  /** 手动标为未读：主进程把最近一条回复之前的读位回退一格。 */
   function markTeammateUnread(teammateId: string): void {
-    if (unreadCount(teammateId) === 0) {
-      unreadCounts.value.set(teammateId, 1)
-    }
+    if (unreadCount(teammateId) > 0) return
+    void runTeamCommand({ type: 'team.dm.markUnread', teammateId })
   }
 
   const TOPIC_TAB_PREFIX = 'teammate-topic-'
@@ -88,7 +97,15 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     return false
   }
 
-  // ── 自动清零：当 DM tab（含话题 tab）被激活时，该队友的未读计数归零 ──
+  /** 该队友的全部 DM 会话（规范 / 话题 / 频道作用域），用于状态与 attention 投影。 */
+  function dmSessionsOfTeammate(teammateId: string): Session[] {
+    return sessionStore.sessions.filter(
+      session =>
+        session.sessionType === 'teammateDm' && session.dmTeammateId === teammateId,
+    )
+  }
+
+  // ── 自动清零：当 DM tab（含话题 tab）被激活时，把读位推进到最新 ──
   watch(
     () => appStore.activeCenterTab,
     (tabId) => {
@@ -100,6 +117,17 @@ export const useTeamDmStore = defineStore('teamDm', () => {
       }
       const match = /^teammate-(.+)$/.exec(tabId)
       if (match) markTeammateRead(match[1])
+    },
+  )
+
+  // ── 前台收到新回复：投影带来的未读一旦落在这个队友身上，立即推进读位 ──
+  // 放在投影侧而不是流式侧：最终消息落库可能晚于回合收口，晚到的未读也能清掉。
+  watch(
+    () => teamStore.dmUnread,
+    (counts) => {
+      for (const [teammateId, count] of Object.entries(counts ?? {})) {
+        if (count > 0 && isDmActive(teammateId)) markTeammateRead(teammateId)
+      }
     },
   )
 
@@ -661,15 +689,11 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     dmHistoryHasMore,
     // #160 队友工具面：投递即唤醒与自动回流的接线入口
     ensureDeliveryWiring,
-    // PA-12 #141 — 未读计数
+    dmSessionsOfTeammate,
+    // PA-12 #141 → #161 — 未读读位（主进程持久化）
     unreadCount,
     markTeammateRead,
     markTeammateUnread,
     isDmActive,
-    /** 内部：队友回复完成时由 TeammateSidebarRow 的 watch 增量调用。 */
-    _incrementUnread: (teammateId: string) => {
-      const current = unreadCounts.value.get(teammateId) ?? 0
-      unreadCounts.value.set(teammateId, current + 1)
-    },
   }
 })

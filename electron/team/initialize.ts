@@ -10,6 +10,7 @@ import {
   importLegacySuperAgentData,
   type LegacyImportResult,
 } from './legacyImport'
+import { resetTransientTeammateStatuses } from './teammates'
 
 export interface InitializeTeamStorageOptions {
   userDataDir: string
@@ -32,6 +33,9 @@ export function initializeTeamStorage(
       userDataDir: options.userDataDir,
       now: options.now,
     })
+    // #161：working / waiting / asleep / responded 是上次进程的在飞事实，
+    // 重启后不再成立；failed 保留给用户处理。
+    resetTransientTeammateStatuses(db.connection)
     return {
       db,
       legacyImport,

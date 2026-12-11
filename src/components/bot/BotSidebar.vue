@@ -379,7 +379,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowLeft,
@@ -415,8 +415,13 @@ import { useChatSessionStore } from '@/stores/chatSession'
 import { useSuperAgentStore } from '@/stores/superAgent'
 import { api } from '@/services/electronAPI'
 import { flattenTeamGroups, sortTeammatesByLayoutOrder } from '@/utils/teamSidebarOrder'
+import { sortTeammatesBySidebarStatePriority } from '@/lib/teammateStatusOrder'
+import { decideTeammateNotification } from '@/lib/teammateNotifyDecision'
+import { teammateDmSessionId } from '@/utils/teammateDmSessionId'
+import { useTeammateSidebarState } from '@/composables/useTeammateSidebarState'
 import type {
   ChannelSidebarItem,
+  TeammateStatus,
   TeammateSummary,
 } from '@/shared/channels/team'
 import type { SuperAgentTicketCard } from '@/shared/channels/superAgent'
@@ -438,6 +443,7 @@ const teamDm = useTeamDmStore()
 const prefs = useTeamSidebarPrefsStore()
 const sessionStore = useChatSessionStore()
 const superAgentStore = useSuperAgentStore()
+const { stateOf } = useTeammateSidebarState()
 
 const searchQuery = ref('')
 const TEAMMATE_TOPIC_TAB_PREFIX = 'teammate-topic-'
@@ -521,10 +527,73 @@ const routerState = computed<'idle' | 'working' | 'waiting'>(() => {
   return 'idle'
 })
 
+// ── #161：状态通知收敛 —— 只有转入 waiting / failed 才发系统通知 ──
+// 普通回复只留下未读徽标；DM 在前台时由决策函数抑制。去重窗口与
+// waitNotification.ts 一致（同一队友同一类别 5 秒内只通知一次）。
+const TEAMMATE_NOTIFY_DEDUPE_MS = 5_000
+const teammateNotifiedKeys = new Map<string, number>()
+let previousStatuses = new Map<string, TeammateStatus>()
+let statusesInitialized = false
+
+watch(
+  () => teamStore.teammates,
+  (teammates) => {
+    const next = new Map(teammates.map((tm) => [tm.id, tm.status] as const))
+    // 初次挂载只建立基线，不把既有 waiting/failed 当成新事件补发。
+    if (!statusesInitialized) {
+      statusesInitialized = true
+      previousStatuses = next
+      return
+    }
+    const now = Date.now()
+    for (const [key, at] of teammateNotifiedKeys) {
+      if (now - at > TEAMMATE_NOTIFY_DEDUPE_MS) teammateNotifiedKeys.delete(key)
+    }
+    for (const teammate of teammates) {
+      const prevState = previousStatuses.get(teammate.id)
+      if (prevState === undefined) continue
+      const decision = decideTeammateNotification({
+        teammateId: teammate.id,
+        sessionId: '',
+        prevState,
+        currentState: teammate.status,
+        isDmActive: teamDm.isDmActive(teammate.id),
+        notifiedKinds: new Set(teammateNotifiedKeys.keys()),
+        archivedAt: teammate.archivedAt,
+      })
+      if (decision.action !== 'notify') continue
+      teammateNotifiedKeys.set(decision.dedupKey, now)
+      void notifyTeammateStatusChange(teammate, decision.kind)
+    }
+    previousStatuses = next
+  },
+  { immediate: true },
+)
+
+async function notifyTeammateStatusChange(
+  teammate: TeammateSummary,
+  kind: 'waiting' | 'failed',
+): Promise<void> {
+  const sessionId = teamDm.dmSessionByTeammate(teammate.id)?.id
+    ?? await teammateDmSessionId(teammate.id)
+  const title = kind === 'waiting'
+    ? String(t('team.notify.waitingTitle', { name: teammate.name }))
+    : String(t('team.notify.failedTitle', { name: teammate.name }))
+  const message = kind === 'waiting'
+    ? String(t('team.notify.waitingBody'))
+    : String(t('team.notify.failedBody'))
+  api.showNotification({ title, message, sessionId })
+}
+
 // ── 名单投影 ──
 const activeTeammates = computed<TeammateSummary[]>(() =>
   teamStore.teammates.filter((tm) => tm.archivedAt === null),
 )
+
+/** #161：按投影状态排序（等待 > 工作中 > 未读 > 空闲），同优先级保持布局顺序。 */
+function sortAgentsByState(items: TeammateSummary[]): TeammateSummary[] {
+  return sortTeammatesBySidebarStatePriority(items, teamStore.layout.memberOrder, stateOf)
+}
 
 /** 置顶集合：助手与频道共用同一顺序数组。 */
 const pinnedKeys = computed(() => new Set(
@@ -567,9 +636,8 @@ const groupedMemberIds = computed(
 )
 
 const ungroupedAgents = computed<TeammateSummary[]>(() =>
-  sortTeammatesByLayoutOrder(
+  sortAgentsByState(
     visibleAgents.value.filter((tm) => !groupedMemberIds.value.has(tm.id)),
-    teamStore.layout.memberOrder,
   ),
 )
 
@@ -601,7 +669,7 @@ const agentGroups = computed<AgentGroupView[]>(() => {
   return flatGroups.value
     .map((group) => ({
       ...group,
-      agents: sortTeammatesByLayoutOrder(byGroup.get(group.id) ?? [], teamStore.layout.memberOrder),
+      agents: sortAgentsByState(byGroup.get(group.id) ?? []),
     }))
     .filter((group) => group.agents.length > 0)
 })
