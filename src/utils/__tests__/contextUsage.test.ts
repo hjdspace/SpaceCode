@@ -342,6 +342,53 @@ describe('getContextFillFromApiUsage / calculateContextPercentages', () => {
     expect(calculateContextPercentages(usage, 40_000)).toEqual({ used: 100, remaining: 0 })
     expect(calculateContextPercentages(null, 200_000)).toEqual({ used: null, remaining: null })
   })
+
+  it('嵌套口径（兼容网关 in 已含 cr）不重复计缓存读', () => {
+    // 实测 GLM 兼容网关样本：in=474,944 已是完整 prompt，cr=468,992 是其中缓存
+    // 命中的子集。相加会得 950,630（1M 窗口的 95%，真实约 48%）——
+    // 「压缩刚结束就突然突破 90%」的直接来源。
+    const nested: ContextApiUsage = {
+      input_tokens: 474_944,
+      output_tokens: 6_694,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 468_992,
+    }
+    expect(getContextFillFromApiUsage(nested)).toBe(481_638)
+    expect(calculateContextPercentages(nested, 1_000_000).used).toBe(48)
+  })
+
+  it('原生缓存创建期（in+cr+cc 不相交）不受嵌套判据影响', () => {
+    // 原生口径缓存创建样本也可能出现 in ≥ cr（首块缓存写 cc>0），
+    // 判据要求 cc=0 才走嵌套分支，这里必须仍按四项相加。
+    const creating: ContextApiUsage = {
+      input_tokens: 30_000,
+      output_tokens: 10_000,
+      cache_creation_input_tokens: 5_000,
+      cache_read_input_tokens: 5_000,
+    }
+    expect(getContextFillFromApiUsage(creating)).toBe(50_000)
+  })
+
+  it('原生口径（in 与 cr 不相交）仍四项相加', () => {
+    // Anthropic 原生：in 是未缓存片段（远小于 cr），cr/cc 是独立部分。
+    const disjoint: ContextApiUsage = {
+      input_tokens: 5_000,
+      output_tokens: 8_400,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 270_000,
+    }
+    expect(getContextFillFromApiUsage(disjoint)).toBe(283_400)
+  })
+
+  it('cr=0 的嵌套网关样本（首轮无缓存）不受影响', () => {
+    const noCache: ContextApiUsage = {
+      input_tokens: 30_000,
+      output_tokens: 9_537,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+    }
+    expect(getContextFillFromApiUsage(noCache)).toBe(39_537)
+  })
 })
 
 describe('calculateTokenWarningState（默认 200k 模型：阈值 167k / 告警 147k / 阻塞 177k）', () => {
@@ -385,6 +432,63 @@ describe('sumSessionTokensFromMessages', () => {
       cacheReadInputTokens: 10,
       cacheCreationInputTokens: 0,
     })
+  })
+
+  it('嵌套口径的消息按 in−cr 计入输入累计，不把缓存读重复计入', () => {
+    // GLM 网关：in=474,944 已含 cr=468,992。面板「输入 tokens」与缓存命中率
+    // 都从 sessionTotals 取数，重复计入会把输入翻倍、命中率压到 ~50% 以下。
+    const totals = sumSessionTokensFromMessages([
+      makeMessage({
+        metadata: {
+          inputTokens: 474_944,
+          outputTokens: 6_694,
+          cacheReadInputTokens: 468_992,
+          cacheCreationInputTokens: 0,
+        } as never,
+      }),
+      makeMessage({
+        metadata: {
+          inputTokens: 477_664,
+          outputTokens: 2_857,
+          cacheReadInputTokens: 475_136,
+          cacheCreationInputTokens: 0,
+        } as never,
+      }),
+    ])
+    expect(totals.inputTokens).toBe((474_944 - 468_992) + (477_664 - 475_136))
+    expect(totals.cacheReadInputTokens).toBe(468_992 + 475_136)
+    expect(totals.outputTokens).toBe(6_694 + 2_857)
+  })
+
+  it('带 cacheCreation 的原生口径消息不被误判为嵌套', () => {
+    const totals = sumSessionTokensFromMessages([
+      makeMessage({
+        metadata: {
+          inputTokens: 30_000,
+          outputTokens: 10_000,
+          cacheReadInputTokens: 5_000,
+          cacheCreationInputTokens: 5_000,
+        } as never,
+      }),
+    ])
+    // in=30k ≥ cr=5k，但 cc>0 → 原生口径，input 全额计入
+    expect(totals.inputTokens).toBe(30_000)
+    expect(totals.cacheReadInputTokens).toBe(5_000)
+  })
+
+  it('原生口径消息的累计不受嵌套归一影响', () => {
+    const totals = sumSessionTokensFromMessages([
+      makeMessage({
+        metadata: {
+          inputTokens: 5_000,
+          outputTokens: 8_400,
+          cacheReadInputTokens: 270_000,
+          cacheCreationInputTokens: 0,
+        } as never,
+      }),
+    ])
+    expect(totals.inputTokens).toBe(5_000)
+    expect(totals.cacheReadInputTokens).toBe(270_000)
   })
 })
 
@@ -446,6 +550,31 @@ describe('buildFallbackSnapshot', () => {
     // sessionTotals 累计所有消息的顶层 metadata.inputTokens（1000 + 9999）
     expect(snap.sessionTotals.inputTokens).toBe(10_999)
     expect(snap.usedPercentage).toBe(0) // 850/200000 四舍五入为 0
+  })
+
+  it('嵌套口径的 apiCallUsage（压缩后突然 95% 的实测形态）按 in+out 计算', () => {
+    // GLM 网关 1M 窗口实测：压缩后第一次工具循环里模型重读 601KB 图片，
+    // 网关回报 in=474,944（完整 prompt）/ cr=468,992（缓存子集）。
+    // 旧公式显示 950,630 ≈ 95%；真实占用 in+out = 481,638 ≈ 48%。
+    const snap = buildFallbackSnapshot(
+      [
+        makeMessage({
+          id: 'after-compact',
+          metadata: {
+            apiCallUsage: {
+              input_tokens: 474_944,
+              output_tokens: 6_694,
+              cache_read_input_tokens: 468_992,
+              cache_creation_input_tokens: 0,
+            },
+          } as never,
+        }),
+      ],
+      'glm-5.3[1m]',
+    )
+    expect(snap.data?.totalTokens).toBe(481_638)
+    expect(snap.usedPercentage).toBe(48)
+    expect(snap.warningLevel).toBe('ok')
   })
 
   it('没有任何 usage 元数据时按内容长度 chars/4 估算', () => {

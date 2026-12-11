@@ -69,9 +69,11 @@ function startTurn(fake: FakeApi, sessionId: string) {
       message: {
         model: 'test-model',
         usage: {
-          input_tokens: 1_000,
+          // in=500 < cr=2,000：原生口径样本（in 是未缓存片段），
+          // 落账后按 in+cr+out 计算，不触发嵌套口径分支。
+          input_tokens: 500,
           output_tokens: 0,
-          cache_read_input_tokens: 500,
+          cache_read_input_tokens: 2_000,
           cache_creation_input_tokens: 0,
         },
       },
@@ -100,13 +102,13 @@ describe('上下文用量的 API usage 落账时机', () => {
 
     const usage = assistantOf('sess-delta')?.metadata?.apiCallUsage
     expect(usage).toEqual({
-      input_tokens: 1_000,
+      input_tokens: 500,
       output_tokens: 200,
-      cache_read_input_tokens: 500,
+      cache_read_input_tokens: 2_000,
       cache_creation_input_tokens: 0,
     })
-    // 芯片读数 = 1_000 + 500 + 200
-    expect(useContextUsageStore().snapshot?.data?.totalTokens).toBe(1_700)
+    // 芯片读数（原生口径）= 500 + 2_000 + 200
+    expect(useContextUsageStore().snapshot?.data?.totalTokens).toBe(2_700)
   })
 
   it('已有流式 usage 后，assistant 帧的占位值不再覆盖（兼容网关的累计 prompt 数）', async () => {
@@ -130,9 +132,9 @@ describe('上下文用量的 API usage 落账时机', () => {
     })
 
     expect(assistantOf('sess-placeholder')?.metadata?.apiCallUsage).toEqual({
-      input_tokens: 1_000,
+      input_tokens: 500,
       output_tokens: 200,
-      cache_read_input_tokens: 500,
+      cache_read_input_tokens: 2_000,
       cache_creation_input_tokens: 0,
     })
   })

@@ -405,15 +405,25 @@ export function calculateCacheHitRate(totals: {
  * input + cache_creation + cache_read + output. Output must be included —
  * it becomes part of the next request's context, so omitting it makes the
  * usage dip right after the model finishes responding, then jump back up.
+ *
+ * 兼容网关的嵌套口径：部分网关（GLM 等直连 Anthropic 协议的兼容网关、以及本地代理
+ * 映射的 OpenAI prompt_tokens/cached_tokens）回报的 input_tokens 已是完整 prompt
+ * 大小，cache_read 是其中命中缓存的**子集**（in ≥ cr 恒成立）。Anthropic 原生口径
+ * 三者不相交（prompt = in + cr + cc）。嵌套口径下再三项相加会把缓存 token 全额
+ * 重复计入 —— 实测样本 in=474,944 / cr=468,992 / out=6,694 被算成 950,630，
+ * 1M 窗口下芯片显示 95%（真实约 48%），压缩刚结束就"突然突破 90%"。
+ * 判据（cr > 0 && cc=0 && in ≥ cr）在原生口径下几乎不成立：缓存一旦建立，未缓存
+ * 片段远小于缓存读，且原生稳态样本要么带 cc>0（缓存创建期）要么 in << cr。
+ * 嵌套网关则恒为 in ≥ cr、cc=0。据此识别嵌套口径：fill = input + output。
  */
 export function getContextFillFromApiUsage(usage: ContextApiUsage | null | undefined): number {
   if (!usage) return 0
-  return (
-    usage.input_tokens +
-    (usage.cache_creation_input_tokens ?? 0) +
-    (usage.cache_read_input_tokens ?? 0) +
-    (usage.output_tokens ?? 0)
-  )
+  const cacheRead = usage.cache_read_input_tokens ?? 0
+  const cacheCreation = usage.cache_creation_input_tokens ?? 0
+  if (cacheRead > 0 && cacheCreation === 0 && usage.input_tokens >= cacheRead) {
+    return usage.input_tokens + (usage.output_tokens ?? 0)
+  }
+  return usage.input_tokens + cacheCreation + cacheRead + (usage.output_tokens ?? 0)
 }
 
 export function calculateContextPercentages(
@@ -479,14 +489,17 @@ export function sumSessionTokensFromMessages(messages: Message[]): {
   let cacheReadInputTokens = 0
   let cacheCreationInputTokens = 0
   for (const msg of messages) {
-    if (msg.metadata?.inputTokens) inputTokens += msg.metadata.inputTokens
+    const inTok = msg.metadata?.inputTokens ?? 0
+    const crTok = msg.metadata?.cacheReadInputTokens ?? 0
+    const ccTok = msg.metadata?.cacheCreationInputTokens ?? 0
+    // 嵌套口径归一（判据与 getContextFillFromApiUsage 一致）：网关把完整 prompt
+    // 塞进 input_tokens 时，cr 是 in 的子集，直接累计会把缓存读全额重复计入
+    // 「输入 tokens」并压低缓存命中率。同一会话只连一个网关，逐条按同一规则判。
+    const nested = crTok > 0 && ccTok === 0 && inTok >= crTok
+    if (inTok) inputTokens += nested ? inTok - crTok : inTok
     if (msg.metadata?.outputTokens) outputTokens += msg.metadata.outputTokens
-    if (msg.metadata?.cacheReadInputTokens) {
-      cacheReadInputTokens += msg.metadata.cacheReadInputTokens
-    }
-    if (msg.metadata?.cacheCreationInputTokens) {
-      cacheCreationInputTokens += msg.metadata.cacheCreationInputTokens
-    }
+    if (crTok) cacheReadInputTokens += crTok
+    if (ccTok) cacheCreationInputTokens += ccTok
   }
   return {
     inputTokens,

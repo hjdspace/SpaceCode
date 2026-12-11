@@ -47,6 +47,10 @@ describe('resolveContextWindowOverrides', () => {
 describe('buildSnapshotFromEngineData', () => {
   it('uses the configured context window when the engine reports its default window', () => {
     const snapshot = buildSnapshotFromEngineData(
+      // 引擎数据的 usage 来自兼容网关（in=47,098 ≥ cr=45,056、cc=0 → 嵌套口径）：
+      // usedPercentage = round((47,098 + 1,291) / 1_000_000 * 100) = 5。
+      // effectiveData.percentage 仍按引擎回报的 totalTokens（92,154）折算 = 9 ——
+      // 两个口径不同，各自断言。
       createEngineData(),
       'deepseek-v4-flash',
       1_000_000,
@@ -55,7 +59,7 @@ describe('buildSnapshotFromEngineData', () => {
     expect(snapshot.data?.rawMaxTokens).toBe(1_000_000)
     expect(snapshot.data?.maxTokens).toBe(1_000_000)
     expect(snapshot.data?.percentage).toBe(9)
-    expect(snapshot.usedPercentage).toBe(9)
+    expect(snapshot.usedPercentage).toBe(5)
   })
 
   it('keeps the engine window when no user override is configured', () => {
@@ -75,8 +79,9 @@ describe('buildSnapshotFromEngineData', () => {
 
 describe('getContextFillFromApiUsage', () => {
   it('includes output tokens — they become part of the next request context', () => {
-    // Mirrors cc-haha's getUsageTokenTotal / getTokenCountFromUsage:
-    // input + cache_creation + cache_read + output.
+    // Mirrors cc-haha's getUsageTokenTotal / getTokenCountFromUsage.
+    // 该样本来自兼容网关（in=47,098 ≥ cr=45,056、cc=0 → 嵌套口径）：
+    // fill = input + output = 47,098 + 1,291。
     expect(
       getContextFillFromApiUsage({
         input_tokens: 47_098,
@@ -84,19 +89,31 @@ describe('getContextFillFromApiUsage', () => {
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 45_056,
       }),
-    ).toBe(93_445)
+    ).toBe(48_389)
+  })
+
+  it('嵌套口径（兼容网关把完整 prompt 塞进 input_tokens）只计 input + output', () => {
+    // GLM 兼容网关实测：in ≥ cr 且 cc=0 → in 已含缓存读，相加会重复计入。
+    expect(
+      getContextFillFromApiUsage({
+        input_tokens: 474_944,
+        output_tokens: 6_694,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 468_992,
+      }),
+    ).toBe(481_638)
   })
 })
 
 describe('usedPercentage includes output tokens (engine path)', () => {
   it('does not drop right after the model finishes responding', () => {
-    // totalTokens (92_154) equals input+cache; output (1_291) arrives on top.
-    // 200k window: round(93_445 / 200_000 * 100) = 47 (pre-fix: 46).
+    // 引擎数据（兼容网关）in=47,098 ≥ cr=45,056、cc=0 → 嵌套口径
+    // usedPercentage = round((47,098 + 1,291) / 200_000 * 100) = 24。
     const snapshot = buildSnapshotFromEngineData(
       createEngineData({ percentage: 46 }),
       'claude-sonnet-4-20250514',
     )
-    expect(snapshot.usedPercentage).toBe(47)
+    expect(snapshot.usedPercentage).toBe(24)
   })
 })
 
@@ -120,6 +137,7 @@ describe('small context window clamps (mirrors cc-haha autoCompact)', () => {
 
 describe('buildFallbackSnapshot uses output-inclusive context fill', () => {
   it('bases totalTokens on input + cache + output of the last API call', () => {
+    // 原生口径（in << cr）：四项相加。
     const messages = [
       {
         id: 'm1',
