@@ -163,6 +163,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': resolve(import.meta.dirname, 'src'),
+      // 与 tsconfig paths / vitest.config.mts 保持一致：渲染层会引用主进程侧的
+      // 共享常量（如 @electron/team/constants），缺少此别名 dev 与 build 都无法解析。
+      '@electron': resolve(import.meta.dirname, 'electron'),
       // lowlight 瘦身 shim：@git-diff-view 全量语言注册 → common 子集（见 src/lib/lowlight.ts）
       lowlight: resolve(import.meta.dirname, 'src/lib/lowlight.ts')
     }
