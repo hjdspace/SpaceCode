@@ -1269,17 +1269,6 @@ async function handleSend(content: string, attachments: AllAttachments, options?
     return
   }
 
-  // Work 助手会话：用户首次发送消息时展开 Artifacts 面板
-  // （选择助手时不立即弹出，等用户真正开始使用助手再展开）
-  if (
-    appStore.mode === 'work' &&
-    paneSession.value?.mode === 'work' &&
-    paneSession.value?.assistantId &&
-    !appStore.infoPanelTabs.some(t => t.id === 'artifacts-panel')
-  ) {
-    appStore.openArtifactsPanel()
-  }
-
   console.log('[ChatPanel] Calling turnStore.sendMessage...')
   try {
     await turnStore.sendMessage(messageContent, userContent, {

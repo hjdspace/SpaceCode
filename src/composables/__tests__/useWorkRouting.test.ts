@@ -146,6 +146,20 @@ describe('useWorkRouting first message', () => {
     expect(session.messages).toHaveLength(0)
   })
 
+  it('does not auto-open the artifacts panel after auto-binding', async () => {
+    const { app, routing, session } = await freshSetup()
+    mocks.sendMessage.mockResolvedValue(JSON.stringify({
+      none: false,
+      candidates: [{ name: 'ppt-creator', score: 0.92, reason: 'editable deck' }],
+    }))
+
+    await routing.startFirstMessageRouting(startInput(session.id))
+
+    // 右侧产物面板只由用户手动打开，路由完成不得抢焦点
+    expect(app.infoPanelTabs.some(tab => tab.id === 'artifacts-panel')).toBe(false)
+    expect(app.infoPanelVisible).toBe(false)
+  })
+
   it('logs a routing decision trace event with candidates, outcome and model', async () => {
     const { routing, session } = await freshSetup()
     const { api } = await import('@/services/electronAPI')

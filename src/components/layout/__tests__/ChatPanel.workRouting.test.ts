@@ -249,6 +249,24 @@ describe('ChatPanel held work message', () => {
     )
   }, 30000)
 
+  it('re-sending in a bound work session does not reopen the artifacts panel', async () => {
+    const { wrapper, session, sendMessage } = await mountPanel({ hold: false })
+    const { useAppStore } = await import('@/stores/app')
+    const appStore = useAppStore()
+
+    // 用户已完成一轮生产并主动关闭了产物面板，会话已绑定办公助手
+    session.assistantId = 'ppt-creator'
+    expect(appStore.infoPanelTabs.some(tab => tab.id === 'artifacts-panel')).toBe(false)
+
+    wrapper.findComponent(ChatInputStub).vm.$emit('send', '把第 3 页改成深色', { files: [], images: [] })
+    await flushPromises()
+
+    expect(sendMessage).toHaveBeenCalled()
+    // 修复需求重发不得把已关闭的产物面板重新弹出来
+    expect(appStore.infoPanelTabs.some(tab => tab.id === 'artifacts-panel')).toBe(false)
+    expect(appStore.infoPanelVisible).toBe(false)
+  })
+
   it('the general exit sends without binding an assistant', async () => {
     const { wrapper, store, session, sendMessage } = await mountWithHeldMessage()
 

@@ -130,7 +130,6 @@ export function useWorkRouting() {
         }
         return
       }
-      appStore.openArtifactsPanel()
       await sendHeldMessage(pending)
     } finally {
       sessionStore.unlockWorkRoutingCompletion(sessionId)
@@ -330,7 +329,6 @@ export function useWorkRouting() {
         ranked: pending.ranked,
       })
       if (!completed) return false
-      appStore.openArtifactsPanel()
       await sendHeldMessage(pending)
       return true
     } finally {
@@ -402,7 +400,6 @@ export function useWorkRouting() {
     const { files, images } = splitMessageAttachments(first)
     if (!first.content.trim() && files.length === 0 && images.length === 0) return true
 
-    appStore.openArtifactsPanel()
     const { messageContent, userContent } = buildOutgoingMessage(first.content, { files, images })
     // 不等待整轮回复收口：调用方的 busy 只用于防止改选连点开出多个会话，
     // 若等首轮结束再解除，新会话的标记下拉会整轮都处于禁用态。

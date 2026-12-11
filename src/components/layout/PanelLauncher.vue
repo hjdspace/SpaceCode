@@ -20,7 +20,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { GitCompare, Terminal, Globe, FileSearch, MessagesSquare, Factory } from 'lucide-vue-next'
+import { GitCompare, Terminal, Globe, FileSearch, MessagesSquare, Factory, Package } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
 
@@ -28,51 +28,64 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const sessionStore = useChatSessionStore()
 
-const items = computed(() => [
-  {
-    id: 'review',
-    icon: GitCompare,
-    label: t('panel.review'),
-    shortcut: 'Ctrl+Shift+G',
-    action: () => sessionStore.triggerDiffPanel(),
-  },
-  {
-    id: 'terminal',
-    icon: Terminal,
-    label: t('panel.terminal'),
-    shortcut: 'Ctrl+`',
-    action: () => appStore.openTerminalInPanel(),
-  },
-  {
-    id: 'browser',
-    icon: Globe,
-    label: t('panel.browser'),
-    shortcut: 'Ctrl+T',
-    action: () => appStore.openBlankWebview(),
-  },
-  {
-    id: 'files',
-    icon: FileSearch,
-    label: t('panel.files'),
-    shortcut: 'Ctrl+P',
-    action: () => { appStore.showFileQuickOpen = true },
-  },
-  {
-    id: 'sideTask',
-    icon: MessagesSquare,
-    label: t('panel.sideTask'),
-    // 无快捷键：侧边任务只从面板启动器或选中文本浮条进入
-    shortcut: '',
-    action: () => appStore.openSideTaskPanel(),
-  },
-  {
-    id: 'factory',
-    icon: Factory,
-    label: t('panel.factory'),
-    shortcut: '',
-    action: () => appStore.openFactoryTab(),
-  },
-])
+const items = computed(() => {
+  const list = [
+    {
+      id: 'review',
+      icon: GitCompare,
+      label: t('panel.review'),
+      shortcut: 'Ctrl+Shift+G',
+      action: () => sessionStore.triggerDiffPanel(),
+    },
+    {
+      id: 'terminal',
+      icon: Terminal,
+      label: t('panel.terminal'),
+      shortcut: 'Ctrl+`',
+      action: () => appStore.openTerminalInPanel(),
+    },
+    {
+      id: 'browser',
+      icon: Globe,
+      label: t('panel.browser'),
+      shortcut: 'Ctrl+T',
+      action: () => appStore.openBlankWebview(),
+    },
+    {
+      id: 'files',
+      icon: FileSearch,
+      label: t('panel.files'),
+      shortcut: 'Ctrl+P',
+      action: () => { appStore.showFileQuickOpen = true },
+    },
+    {
+      id: 'sideTask',
+      icon: MessagesSquare,
+      label: t('panel.sideTask'),
+      // 无快捷键：侧边任务只从面板启动器或选中文本浮条进入
+      shortcut: '',
+      action: () => appStore.openSideTaskPanel(),
+    },
+    {
+      id: 'factory',
+      icon: Factory,
+      label: t('panel.factory'),
+      shortcut: '',
+      action: () => appStore.openFactoryTab(),
+    },
+  ]
+  // 办公模式：产物面板不再随消息发送自动弹出，固定在「流水线」下方提供手动入口
+  if (appStore.mode === 'work') {
+    list.push({
+      id: 'artifacts',
+      icon: Package,
+      label: t('panel.artifacts'),
+      shortcut: '',
+      action: () => appStore.openArtifactsPanel(),
+    })
+  }
+  return list
+})
 </script>
 
 <style lang="scss" scoped>

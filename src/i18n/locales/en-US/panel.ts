@@ -6,4 +6,5 @@ export default {
   files: 'Files',
   sideTask: 'Side task',
   factory: 'Factory',
+  artifacts: 'Artifacts',
 }
