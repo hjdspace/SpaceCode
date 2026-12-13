@@ -10,11 +10,21 @@ import { useSettingsStore } from '../settings'
 import { useContextUsageStore } from '../contextUsage'
 import { useFileWriteLedgerStore } from '../fileWriteLedger'
 import type { SessionSink } from '../turnSink'
-import { ErrorCategory, type Message } from '@/types'
+import { ErrorCategory, type Message, type ModelSwitchMeta, type Session } from '@/types'
 import { permissionService, type PermissionRequest, type PermissionUpdate } from '@/services/permissionService'
 import { extensionDialogService, type ExtensionDialog } from '@/services/extensionDialogService'
 import type { ExtensionDialogAnswer, ExtensionDialogClosedEvent, ExtensionDialogRequest } from '@/shared/channels/claudeCode'
 import { isEngineBlockedPayload } from '@/shared/engineErrors'
+import {
+  classifyModelFailure,
+  failoverCooldownMs,
+  isFailoverFailure,
+  modelKey,
+  nextBackupModel,
+  shouldRestorePrimary,
+  turnProducedWork,
+  type ModelRef,
+} from '@/shared/modelFailover'
 import { notifyExtensionDialogWaiting, notifyWaitingForUser } from '@/services/waitNotification'
 import {
   isTeammateRawMessage,
@@ -32,6 +42,7 @@ import type {
   EngineToolResultPayload,
   EngineToolUsePayload,
   EngineUserMessagePayload,
+  ModelFailoverResult,
   RemoteUserMessagePayload,
 } from './eventHandlers/types'
 import { createTimelineAssembler } from './timelineAssembler'
@@ -374,6 +385,7 @@ export function useTurnStore(injectedApi?: unknown) {
 
       await new Promise<void>((resolve, reject) => {
         const ts = beginTurn(sessionId, { isAutonomous: false, resolve, reject })
+        ts.prompt = content
         pendingSendMessages.delete(sessionId)
 
         claudeCode.sendMessage(sessionId, content).catch((error: unknown) => {
@@ -387,6 +399,200 @@ export function useTurnStore(injectedApi?: unknown) {
         streamingContents.value.set(sessionId, '')
         pendingSendMessages.delete(sessionId)
       })
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // 模型失败切换（#170）
+    // ────────────────────────────────────────────────────────────────────
+
+    /** 会话当前实际使用的模型引用；缺模型时没有可切换的对象。 */
+    function currentModelRef(session: Session): ModelRef | null {
+      if (!session.model) return null
+      return {
+        provider: session.provider ?? 'anthropic',
+        model: session.model,
+        effort: session.reasoningEffort ?? 'high',
+      }
+    }
+
+    /** 聊天流里的一行系统提示；正文与 metadata 都由这里产出，渲染层只负责折叠。 */
+    function appendModelSwitchMessage(sessionId: string, meta: ModelSwitchMeta): void {
+      const reason = i18n.global.t(`chat.modelFailover.reasons.${meta.reason}`)
+      const content = meta.kind === 'switched'
+        ? i18n.global.t('chat.modelFailover.switched', { model: meta.to.model, reason })
+        : i18n.global.t('chat.modelFailover.restored', { model: meta.to.model })
+      sink.appendMessage(sessionId, {
+        role: 'system',
+        content,
+        metadata: { modelSwitch: meta },
+      })
+    }
+
+    /**
+     * 回合失败后尝试切到下一个备用模型。
+     *
+     * 返回 'switched' = 已换模型并在异步重放；'exhausted' = 备用模型已全部试过，
+     * 由 handleError 落汇总错误；null = 不适用，走原有自动重试 / 错误卡片。
+     *
+     * 这里只做同步判断（逐个纯函数），真正的 abort / 重启 / 重发交给
+     * performModelFailover 异步执行 —— handleError 的其余分支依赖同步返回。
+     */
+    function tryModelFailover(
+      sessionId: string,
+      ts: TurnState,
+      error: unknown,
+      fallbackCategory?: string,
+    ): ModelFailoverResult {
+      const session = sink.get(sessionId)
+      const active = session ? currentModelRef(session) : null
+      if (!session || !active) return null
+      const backups = session.backupModels ?? []
+      if (backups.length === 0) return null
+
+      const kind = classifyModelFailure(
+        error instanceof Error ? error.message : error,
+        fallbackCategory,
+      )
+      if (!isFailoverFailure(kind)) return null
+
+      // 已产生有效工作（写过文本 / 跑过工具）：重放会让用户看到同一段回答
+      // 重新生成、工具被重复执行。这种情况如实报错，不重放。
+      const assistant = session.messages.find(m => m.id === ts.assistantMessageId)
+      const producedWork = turnProducedWork({
+        text: ts.accumulatedContent,
+        messageContent: assistant?.content,
+        hasToolCalls: Boolean(assistant?.toolCalls?.length),
+      })
+      if (producedWork) {
+        sessionStore.logger.info('ChatStore', `[${sessionId.slice(0, 8)}] model failover skipped: turn produced work | reason=${kind}`)
+        return null
+      }
+
+      const primary = session.modelFailover?.primary ?? active
+      const tried = [...new Set([
+        ...(session.modelFailover?.tried ?? []),
+        modelKey(primary),
+        modelKey(active),
+      ])]
+      // provider 由全局连接配置决定（spawn 下发 config.provider），当前版本无法按
+      // 备用模型切换 provider。跨 provider 的条目跳过，避免把 openai 的模型发到
+      // anthropic 端点后收到 400、卡在一个不可用模型上。
+      const eligible = backups.filter(backup => backup.provider === active.provider)
+      const next = nextBackupModel(primary, eligible, tried)
+      if (!next) {
+        if (!session.modelFailover) {
+          sessionStore.logger.info('ChatStore', `[${sessionId.slice(0, 8)}] model failover not applicable | reason=${kind}`)
+          return null
+        }
+        sessionStore.logger.warn('ChatStore', `[${sessionId.slice(0, 8)}] model failover exhausted | tried=${tried.join(',')} | reason=${kind}`)
+        return { status: 'exhausted', models: tried.map(key => key.slice(key.indexOf('/') + 1)) }
+      }
+
+      const cooldown = failoverCooldownMs(kind)
+      session.modelFailover = {
+        primary,
+        active: next,
+        reason: kind,
+        // 限流会自己恢复，记下到期时间以便切回；账单/鉴权只能由用户重置。
+        usageLimitReturnAt: cooldown > 0 ? Date.now() + cooldown : null,
+        tried,
+      }
+      session.model = next.model
+      session.reasoningEffort = next.effort
+      appendModelSwitchMessage(sessionId, { kind: 'switched', from: active, to: next, reason: kind })
+      sink.persist(sessionId)
+      sessionStore.logger.warn('ChatStore', `[${sessionId.slice(0, 8)}] model failover | ${active.model} → ${next.model} | reason=${kind}`)
+
+      // 重放的是本回合真正发给引擎的 prompt；自主唤醒 / hideUserMessage 的正文
+      // 不在消息列表里，反查聊天记录会重放别的内容。
+      void performModelFailover(sessionId, ts, ts.prompt ?? null)
+      return { status: 'switched' }
+    }
+
+    /** 换模型重放：停进程（模型只在 spawn 时生效）→ 带 resume 重启 → 重发上一条用户消息。 */
+    async function performModelFailover(sessionId: string, ts: TurnState, content: string | null): Promise<void> {
+      const session = sink.get(sessionId)
+      if (!session) return
+      autoRetry.removeRetryState(sessionId)
+
+      // 重放会新建助手消息：先移除本回合的空占位（与自动重试 ⑤ 同口径），
+      // 避免聊天流里留下一条永远空着的助手气泡。
+      const placeholderIdx = session.messages.findIndex(m => m.id === ts.assistantMessageId)
+      if (placeholderIdx >= 0) {
+        const placeholder = session.messages[placeholderIdx]
+        if (!placeholder.content && !placeholder.toolCalls?.length && !placeholder.reasoning) {
+          session.messages.splice(placeholderIdx, 1)
+        }
+      }
+
+      const claudeCode = resolvedApi.claudeCode
+      // resume id 必须在 stop 之前取：进程退出后 engineSessionId 可能已被清空。
+      const resumeId = session.engineSessionId
+      try {
+        await claudeCode?.abort(sessionId)
+      } catch { /* 停不下来仍由后续 stop 兜底 */ }
+      try {
+        await claudeCode?.stop(sessionId)
+      } catch { /* ignore */ }
+
+      session._resumeSessionId = resumeId || undefined
+      session.processStatus = 'none'
+      // 释放原 turn：这条 sendMessage Promise 不能永远悬着（同 releaseParkedTurn）
+      turnStates.delete(sessionId)
+      ts.resolve?.()
+      sink.persist(sessionId)
+
+      try {
+        await sessionStore.initClaudeCodeSession(sessionId)
+      } catch (error) {
+        sessionStore.logger.error('ChatStore', `[${sessionId.slice(0, 8)}] model failover restart failed`, { error: String(error) })
+        session.processStatus = 'exited'
+        const classified = errorHandler.handleError(error, { sessionId, phase: 'init' })
+        sink.appendMessage(sessionId, {
+          role: 'assistant',
+          content: classified.message,
+          metadata: { error: classified },
+        })
+        loadingSessions.value.set(sessionId, false)
+        sink.persist(sessionId)
+        endTurn(sessionId, ts)
+        return
+      }
+
+      if (!content) {
+        loadingSessions.value.set(sessionId, false)
+        endTurn(sessionId, ts)
+        return
+      }
+      await resendForRetry(sessionId, content)
+    }
+
+    /** 限流冷却到期：下一条用户消息先切回主模型（需要重启进程，模型只在 spawn 时生效）。 */
+    async function maybeRestorePrimaryModel(sessionId: string): Promise<void> {
+      const session = sink.get(sessionId)
+      const state = session?.modelFailover
+      if (!session || !state) return
+      if (!shouldRestorePrimary(state, Date.now())) return
+
+      const from = state.active
+      const to = state.primary
+      session.model = to.model
+      session.reasoningEffort = to.effort
+      session.modelFailover = undefined
+      appendModelSwitchMessage(sessionId, { kind: 'restored', from, to, reason: state.reason })
+      sessionStore.logger.info('ChatStore', `[${sessionId.slice(0, 8)}] model failover restored | ${from.model} → ${to.model}`)
+      sink.persist(sessionId)
+
+      const claudeCode = resolvedApi.claudeCode
+      if (!claudeCode) return
+      // 切回主模型不能丢掉引擎上下文：stop 前记下 resume id，重启时带上。
+      const resumeId = session.engineSessionId
+      try {
+        await claudeCode.stop(sessionId)
+      } catch { /* 停不下来时 init 仍会按新模型重建 */ }
+      session._resumeSessionId = resumeId || undefined
+      session.processStatus = 'none'
+      sink.persist(sessionId)
     }
 
     // cancelRetry：用户主动取消正在进行的自动重试。
@@ -468,6 +674,7 @@ export function useTurnStore(injectedApi?: unknown) {
       getBaseUrl: () => settingsStore.config.baseUrl,
       autoRetry,
       initiateAutoRetry,
+      tryModelFailover,
       contextUsage: useContextUsageStore(),
       fileWriteLedger: useFileWriteLedgerStore(),
       errorHandler,
@@ -643,6 +850,10 @@ export function useTurnStore(injectedApi?: unknown) {
         throw inFlightError
       }
 
+      // 限流冷却到期：先把主模型切回来（模型只在 spawn 时生效，内部会停进程）。
+      // 放在在飞检查之后：别为了切模型杀掉一个正在跑的回合。
+      await maybeRestorePrimaryModel(targetSessionId)
+
       loadingSessions.value.set(targetSessionId, true)
       if (session.processStatus !== 'active') {
         session.processStatus = 'active'
@@ -749,6 +960,7 @@ export function useTurnStore(injectedApi?: unknown) {
 
       await new Promise<void>((resolve, reject) => {
         const ts = beginTurn(targetSessionId, { isAutonomous: options?.isAutonomous ?? false, resolve, reject })
+        ts.prompt = content
         // beginTurn 已将 turn 写入 turnStates，ensureTurn 后续会直接返回它，
         // 安全清除 sendMessage 进行中标记。
         pendingSendMessages.delete(targetSessionId)

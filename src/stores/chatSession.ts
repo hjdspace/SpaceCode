@@ -10,6 +10,7 @@ import { useSettingsStore } from './settings'
 import { useAppStore } from './app'
 import { useTaskManager } from '@/composables/useTaskManager'
 import { resolveModelAliasForEngine } from '@/utils/engineModel'
+import { getEngineDescriptor } from '@/shared/engineDescriptor'
 import { syncTaskStateFromToolCall } from '@/utils/taskToolSync'
 import { api } from '@/services/electronAPI'
 import { agentMemoryApi } from '@/lib/team/agentMemoryApi'
@@ -960,7 +961,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         // 队友工具面（#160）：只在 teammateDm 会话注入以该队友身份的团队工具；
         // 普通编码会话保持 undefined，工具列表里不会出现 send_message / list_agents。
         teamAgentTeammateId: session.sessionType === 'teammateDm' ? session.dmTeammateId : undefined,
-        disallowedTools: session.skills !== undefined && desiredEngine === 'claude-code'
+        disallowedTools: session.skills !== undefined
+          && getEngineDescriptor(desiredEngine).supportsDisallowedTools
           ? await resolveDisallowedSkillRules(session.skills, cwd)
           : undefined,
         // 展开为普通对象，避免 Vue 响应式 Proxy 无法通过 Electron IPC 结构化克隆
@@ -1085,7 +1087,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       const claudeCode = api.claudeCode
       if (!claudeCode) return
       const desiredEngine = session.engineType ?? settingsStore.engineType
-      if (desiredEngine !== 'claude-code') return
+      if (!getEngineDescriptor(desiredEngine).supportsWarmup) return
 
       // gui-settings.json / .env 是异步读入的：等 settingsReady 再取指纹
       if (!settingsStore.settingsReady) {
@@ -1355,7 +1357,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         const desiredEngine = session.engineType ?? settingsStore.engineType
         const desiredEngineSource = session.engineSource ?? settingsStore.engineSource
         const engineChanged = session.engineType && session.engineType !== desiredEngine
-        const engineSourceChanged = desiredEngine === 'claude-code'
+        const engineSourceChanged = getEngineDescriptor(desiredEngine).hasEngineSource
           && session.engineSource
           && session.engineSource !== desiredEngineSource
         if (engineChanged || engineSourceChanged) {
@@ -1628,6 +1630,9 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     const session = sessions.value.find(s => s.id === sid)
     if (session) {
       session.model = dm
+      // 用户手动选模型即以用户为准：撤掉失败切换的「切回主模型」账，
+      // 否则下一次发送会自作主张切回一个用户已经放弃的模型。
+      session.modelFailover = undefined
       saveToStorage()
     }
 

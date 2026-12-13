@@ -8,6 +8,8 @@
  * - pi 的 --model 直接交给上游（见 PiSessionProcess.buildArgs），别名在它眼里
  *   是个不存在的模型，必须保留真实模型 id。
  */
+import { getEngineDescriptor } from '@/shared/engineDescriptor'
+
 export interface ProviderModelSlots {
   haikuModel?: string
   sonnetModel?: string
@@ -19,7 +21,7 @@ export function resolveModelAliasForEngine(
   slots: ProviderModelSlots | null | undefined,
   engineType?: 'claude-code' | 'pi',
 ): string {
-  if (engineType === 'pi') return modelValue
+  if (getEngineDescriptor(engineType).resolvesModelAlias) return modelValue
   if (!slots) return modelValue
 
   if (slots.haikuModel && slots.haikuModel === modelValue) return 'haiku'

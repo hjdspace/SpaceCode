@@ -1497,3 +1497,71 @@ describe('Turn 流式增量节流', () => {
     }
   })
 })
+
+describe('Turn 模型失败切换（#170）', () => {
+  beforeEach(() => { setActivePinia(createPinia()) })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  async function setupSession() {
+    const fake = makeFakeApi()
+    const { useTurnStore } = await import('../turn')
+    const turn = useTurnStore(fake as any)
+    const sessionStore = useChatSessionStore()
+    const sessionId = 'sess-model-failover'
+    sessionStore.createSession('Test', undefined, sessionId)
+    const session = sessionStore.sessions.find(s => s.id === sessionId)!
+    session.provider = 'anthropic'
+    session.model = 'claude-sonnet-4-6'
+    return { fake, turn, session, sessionId }
+  }
+
+  it('未产生输出时切到第一个同 provider 的备用模型并写系统提示', async () => {
+    const { fake, turn, session, sessionId } = await setupSession()
+    session.backupModels = [
+      { provider: 'openai', model: 'gpt-5', effort: 'high' },
+      { provider: 'anthropic', model: 'claude-haiku-4-5', effort: 'medium' },
+    ]
+
+    ;(turn as any).beginTurn(sessionId, { isAutonomous: false })
+    fake._handlers.onError({ sessionId, data: { message: 'API Error: 429 rate limit exceeded' } })
+
+    // provider 由全局连接配置决定：跨 provider 的条目跳过，取第一个同 provider 的
+    expect(session.model).toBe('claude-haiku-4-5')
+    expect(session.modelFailover).toMatchObject({
+      reason: 'rate_limit',
+      active: { provider: 'anthropic', model: 'claude-haiku-4-5' },
+      primary: { model: 'claude-sonnet-4-6' },
+    })
+    const notice = session.messages.find(m => m.metadata?.modelSwitch)
+    expect(notice?.metadata?.modelSwitch).toMatchObject({ kind: 'switched', reason: 'rate_limit' })
+
+    await Promise.resolve()
+  })
+
+  it('本回合已经输出文本时如实报错，不换模型（避免重复输出）', async () => {
+    const { fake, turn, session, sessionId } = await setupSession()
+    session.backupModels = [
+      { provider: 'anthropic', model: 'claude-haiku-4-5', effort: 'medium' },
+    ]
+    vi.spyOn(errorHandler, 'classifyError').mockReturnValue({
+      category: ErrorCategory.RATE_LIMIT,
+      title: '限流',
+      message: '请求过于频繁',
+      technicalDetail: '429',
+      retryable: false,
+      originalError: new Error('429'),
+      timestamp: Date.now(),
+    })
+
+    ;(turn as any).beginTurn(sessionId, { isAutonomous: false })
+    fake._handlers.onAssistant({
+      sessionId,
+      data: { message: { content: [{ type: 'text', text: '已经写出的正文' }] } },
+    })
+    fake._handlers.onError({ sessionId, data: { message: 'API Error: 429 rate limit exceeded' } })
+
+    expect(session.model).toBe('claude-sonnet-4-6')
+    expect(session.modelFailover).toBeUndefined()
+    expect(session.messages.some(m => m.metadata?.modelSwitch)).toBe(false)
+  })
+})

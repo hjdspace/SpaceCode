@@ -17,6 +17,7 @@ import type { PermissionMode } from '@/shared/channels/claudeCode'
 import type { TeammateAvatarFace, TeammateAvatarHue, TeammateAvatarShape } from '@/shared/teammateAvatar'
 import type { TeamErrorPayload } from '@electron/team/errors'
 import type { AutomationAgentState, AutomationAgentStates } from '@/shared/automation'
+import type { ModelRef } from '@/shared/modelFailover'
 import type { Message } from '@/types'
 
 export const TEAM_PREFIX = 'team:'
@@ -140,6 +141,12 @@ export interface TeammateSummary {
   provider: string
   model: string
   reasoningEffort: EffortLevel
+  /**
+   * 有序备用模型（#170）：主模型因限流 / 账单 / 鉴权 / 网络失败且本回合还没
+   * 产生有效工作时，按顺序切到下一个并重放。空数组 = 只跑主模型。
+   * 可选：v23 之前的投影快照没有这个字段，读方按空列表处理。
+   */
+  backupModels?: ModelRef[]
   avatarSeed: string
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
@@ -165,6 +172,8 @@ export interface TeammateDraft {
   provider?: string
   model: string
   reasoningEffort?: EffortLevel
+  /** 备用模型（#170）：上限与合法性由主进程校验，缺省空列表。 */
+  backupModels?: ModelRef[]
   avatarSeed?: string
   avatarHue?: TeammateAvatarHue | null
   avatarColor?: string | null

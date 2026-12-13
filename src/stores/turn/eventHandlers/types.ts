@@ -221,6 +221,11 @@ export interface ArtifactsApi {
   list: (workingDir: string, options?: { scanWorkspaceRoot?: boolean; filterGitignored?: boolean }) => Promise<{ artifacts: ArtifactSummaryEntry[] }>
 }
 
+export type ModelFailoverResult =
+  | { status: 'switched' }
+  | { status: 'exhausted'; models: string[] }
+  | null
+
 export interface EventReducerOptions {
   sink: SessionSink
   stateMachine: TurnStateMachine
@@ -248,6 +253,17 @@ export interface EventReducerOptions {
     retryDelayHint?: number,
     errorCode?: string,
   ) => Promise<void>
+  /**
+   * 模型失败切换（#170）：本回合尚未产生有效工作时，切到下一个备用模型并重放。
+   * 'switched' = 已接管（异步重放中）；'exhausted' = 备用模型全部试过，
+   * 由 handleError 落汇总错误；null = 不适用，走原有自动重试 / 错误卡片。
+   */
+  tryModelFailover?: (
+    sessionId: string,
+    ts: TurnState,
+    error: unknown,
+    fallbackCategory?: ErrorCategory,
+  ) => ModelFailoverResult
   contextUsage: {
     applyFallback: (sessionId: string) => void
     refresh: (sessionId: string) => void

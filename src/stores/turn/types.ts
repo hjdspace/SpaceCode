@@ -30,6 +30,11 @@ export interface TurnState {
   /** 累积每个工具的 input_json_delta 分片，content_block_stop 时整体解析 */
   streamingToolJson: Map<string, string>
   /**
+   * 本回合真正发给引擎的 prompt（#170 换模型重放时用它，而不是反查聊天记录）。
+   * 自主唤醒 / hideUserMessage 的正文不在消息列表里，反查会重放错内容。
+   */
+  prompt?: string
+  /**
    * 用户请求在当前回合的安全点（所有在跑工具收尾后）中止本轮，
    * 好让待发送队列里的「立即发送」消息接棒成为新回合。
    */

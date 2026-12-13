@@ -148,6 +148,85 @@
             />
           </div>
         </div>
+        <button
+          type="button"
+          class="settings-row row-button"
+          data-testid="agent-backup-models"
+          @click="backupEditorOpen = !backupEditorOpen"
+        >
+          <Layers :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.backupModels.label') }}</span>
+          <span class="row-value">{{ backupSummary }}</span>
+          <ChevronRight :size="14" class="row-chevron" :class="{ open: backupEditorOpen }" aria-hidden="true" />
+        </button>
+      </div>
+      <p class="settings-hint">{{ t('team.modelAppliesNextSpawn') }}</p>
+
+      <!-- 备用模型（#170）：主模型失败时按顺序切换；上限 8，可上下移动与删除 -->
+      <div v-if="backupEditorOpen" class="backup-editor" data-testid="agent-backup-editor">
+        <p class="backup-hint">{{ t('team.backupModels.hint') }}</p>
+        <div
+          v-for="(entry, index) in form.backupModels"
+          :key="`${index}-${entry.provider}`"
+          class="backup-row"
+        >
+          <div class="backup-row-controls">
+            <TeamSelectField
+              :model-value="entry.provider"
+              :options="providerOptions"
+              :placeholder="t('team.providerEmpty')"
+              @update:model-value="(value: string) => setBackupProvider(index, value)"
+            />
+            <TeamSelectField
+              :model-value="entry.model"
+              :options="modelsForProvider(entry.provider)"
+              :placeholder="t('team.modelEmpty')"
+              @update:model-value="(value: string) => setBackupModel(index, value)"
+            />
+            <TeamSelectField
+              :model-value="entry.effort"
+              :options="effortOptions"
+              @update:model-value="(value: string) => setBackupEffort(index, value as EffortLevel)"
+            />
+          </div>
+          <div class="backup-row-actions">
+            <button
+              type="button"
+              class="backup-action"
+              :disabled="index === 0"
+              :aria-label="t('team.backupModels.moveUp')"
+              @click="moveBackupModel(index, -1)"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              class="backup-action"
+              :disabled="index === form.backupModels.length - 1"
+              :aria-label="t('team.backupModels.moveDown')"
+              @click="moveBackupModel(index, 1)"
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              class="backup-action"
+              :aria-label="t('team.backupModels.remove')"
+              @click="removeBackupModel(index)"
+            >
+              <X :size="13" />
+            </button>
+          </div>
+        </div>
+        <button
+          v-if="form.backupModels.length < MAX_BACKUP_MODELS"
+          type="button"
+          class="backup-add"
+          data-testid="agent-backup-add"
+          @click="addBackupModel"
+        >
+          + {{ t('team.backupModels.add') }}
+        </button>
       </div>
 
       <div class="settings-group-label">{{ t('team.settingsGroupRules') }}</div>
@@ -342,6 +421,7 @@ import {
   Folder,
   FolderPlus,
   Gauge,
+  Layers,
   Pencil,
   Puzzle,
   Server,
@@ -363,6 +443,7 @@ import type { TeammatePatch, TeammateSummary } from '@/shared/channels/team'
 import { TEAMMATE_PERMISSION_PROFILES } from '@/shared/channels/team'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
+import { MAX_BACKUP_MODELS, type ModelRef } from '@/shared/modelFailover'
 import {
   TEAMMATE_AVATAR_FACES,
   TEAMMATE_AVATAR_HUES,
@@ -395,6 +476,7 @@ const form = reactive({
   provider: '',
   model: '',
   reasoningEffort: 'high' as EffortLevel,
+  backupModels: [] as ModelRef[],
   permissionProfile: 'default' as PermissionMode,
   directoryBindings: [] as string[],
   skills: [] as string[],
@@ -411,6 +493,7 @@ const avatar = reactive<{
 const avatarOpen = ref(false)
 const directoryDialogOpen = ref(false)
 const memoryDialogOpen = ref(false)
+const backupEditorOpen = ref(false)
 /** 必需记忆超预算时，设置行直接提示「去清理」，不必等用户点开弹窗。 */
 const memoryOverflow = ref(false)
 
@@ -436,6 +519,7 @@ function syncFrom(teammateValue: TeammateSummary): void {
   form.provider = teammateValue.provider
   form.model = teammateValue.model
   form.reasoningEffort = teammateValue.reasoningEffort
+  form.backupModels = (teammateValue.backupModels ?? []).map(ref => ({ ...ref }))
   form.permissionProfile = teammateValue.permissionProfile
   form.directoryBindings = [...teammateValue.directoryBindings]
   form.skills = [...teammateValue.skills]
@@ -531,6 +615,66 @@ const modelOptions = computed<TeamSelectOption[]>(() => {
 const effortOptions = computed<TeamSelectOption[]>(() =>
   EFFORT_LEVELS.map((level) => ({ value: level, label: level })),
 )
+
+// ── 备用模型（#170）──────────────────────────────────────────────
+const backupSummary = computed(() => (
+  form.backupModels.length === 0
+    ? t('team.backupModels.none')
+    : t('team.backupModels.count', { count: form.backupModels.length })
+))
+
+/** 只把「已经选好模型」的条目写回主进程；空模型行是本地编辑占位，不入库。 */
+function persistBackupModels(): void {
+  const models = form.backupModels
+    .filter(entry => entry.model.trim() !== '')
+    .map(entry => ({ ...entry }))
+  void savePatch({ backupModels: models })
+}
+
+function addBackupModel(): void {
+  if (form.backupModels.length >= MAX_BACKUP_MODELS) return
+  form.backupModels.push({
+    provider: form.provider || 'anthropic',
+    model: '',
+    effort: form.reasoningEffort,
+  })
+}
+
+function removeBackupModel(index: number): void {
+  form.backupModels.splice(index, 1)
+  persistBackupModels()
+}
+
+function moveBackupModel(index: number, delta: number): void {
+  const target = index + delta
+  if (target < 0 || target >= form.backupModels.length) return
+  const [entry] = form.backupModels.splice(index, 1)
+  form.backupModels.splice(target, 0, entry)
+  persistBackupModels()
+}
+
+function setBackupProvider(index: number, provider: string): void {
+  const entry = form.backupModels[index]
+  if (!entry) return
+  entry.provider = provider
+  // 换 provider 后原模型 id 不再成立，先清空等用户重选
+  entry.model = ''
+  persistBackupModels()
+}
+
+function setBackupModel(index: number, model: string): void {
+  const entry = form.backupModels[index]
+  if (!entry) return
+  entry.model = model
+  persistBackupModels()
+}
+
+function setBackupEffort(index: number, effort: EffortLevel): void {
+  const entry = form.backupModels[index]
+  if (!entry) return
+  entry.effort = effort
+  persistBackupModels()
+}
 
 const permissionOptions = computed<TeamSelectOption[]>(() =>
   TEAMMATE_PERMISSION_PROFILES.map((mode) => ({
@@ -1049,6 +1193,94 @@ function setAvatarFace(value: string): void {
 .row-chevron {
   flex-shrink: 0;
   color: var(--text-muted);
+
+  &.open {
+    transform: rotate(90deg);
+  }
+}
+
+.settings-hint {
+  margin: -14px 4px 18px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+/* 备用模型编辑区（#170）：不新建页面，就地展开在核心设置下方 */
+.backup-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: -12px 0 20px;
+  padding: 10px 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.backup-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.backup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.backup-row-controls {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 0.8fr;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.backup-row-actions {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.backup-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+
+.backup-add {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 1px dashed var(--surface-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-primary);
+    border-color: var(--accent-primary);
+  }
 }
 
 .row-value-error {

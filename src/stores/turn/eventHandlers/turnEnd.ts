@@ -4,6 +4,7 @@
 import type { TurnState } from '../types'
 import { COMMAND_TOOLS, FILE_TOOLS } from '../types'
 import { TRACE_DURATION_KEY } from '@/lib/trace/duration'
+import { getEngineDescriptor } from '@/shared/engineDescriptor'
 import { needsWorkspaceRootScan } from '@/utils/artifactScope'
 import { isAutoPreviewPath } from '@/utils/artifactFormat'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
@@ -168,7 +169,8 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
       // pi 的上游拒绝（429/5xx/网络）由引擎内部退避重试（预算见 piRetrySettings 投影），
       // 全部失败后才以 stop_reason:'error' 收场。这是"引擎已尽力"的最终失败：
       // abort+重发整段历史只会再次撞限速，前端不该再接一轮重发循环。
-      const engineRetriesExhausted = result?.stop_reason === 'error' && sink.get(sessionId)?.engineType === 'pi'
+      const engineRetriesExhausted = result?.stop_reason === 'error'
+        && getEngineDescriptor(sink.get(sessionId)?.engineType).internalRetries
       const error = Object.assign(new Error(errorText), engineRetriesExhausted ? { engineRetriesExhausted: true } : {})
       handleError(sessionId, ts, error)
       return
@@ -515,7 +517,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
       return
     }
 
-    const classified = errorHandler.classifyError(error, {
+    let classified = errorHandler.classifyError(error, {
       sessionId,
       provider: getProvider(),
       model: ts.model || getModel(),
@@ -523,14 +525,40 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
       phase: 'stream',
     })
 
+    // 模型失败切换（#170）：只有未产生有效工作且还有没试过的备用模型时接管。
+    // 放在自动重试之前 —— 同一个限流模型重试五次不如换一个能用的模型。
+    // pi 的 engineRetriesExhausted 只该拦住「同一个模型再重发」，不该拦住换模型。
+    // 已经判过的 category 传给切换逻辑兜底，避免两套分类各判各的。
+    const failover = isObserved(sessionId)
+      ? null
+      : ctx.tryModelFailover?.(sessionId, ts, error, classified.category) ?? null
+
+    // 备用模型全部失败：用汇总错误代替最后一次的原始错误，且不再自动重试
+    // 最后一个备用模型（它刚失败，重试只会再撞一次）。
+    if (failover?.status === 'exhausted') {
+      classified = {
+        ...classified,
+        message: i18n.global.t('chat.modelFailover.exhausted', { models: failover.models.join('、') }),
+        retryable: false,
+      }
+    }
+
     // pi 以 stop_reason:'error' 收场 = 引擎内部重试已全部失败（打标见 handleResult）。
     // 再发起 abort+重发只会重复撞限速，还可能跟 followUp 队列赛跑 —— 直接落错误卡片，
     // 与 claude-code「CLI 内部重试耗尽后报错」的观感对齐。
     const engineRetriesExhausted =
       (error as { engineRetriesExhausted?: boolean }).engineRetriesExhausted === true
 
+    if (failover) {
+      autoRetry.removeRetryState(sessionId)
+      if (failover.status === 'switched') {
+        ts.settled = true
+        return
+      }
+    }
+
     // 观察会话的重试归主进程流水线：渲染层再 abort+重发会和它抢同一个引擎会话。
-    if (!isObserved(sessionId) && !engineRetriesExhausted && autoRetry.shouldAutoRetry(sessionId, classified.retryable, userAbortedSessions)) {
+    if (!isObserved(sessionId) && !engineRetriesExhausted && !failover && autoRetry.shouldAutoRetry(sessionId, classified.retryable, userAbortedSessions)) {
       const claudeCode = getClaudeCode()
       if (claudeCode) {
         try { claudeCode.abort(sessionId) } catch { /* ignore */ }

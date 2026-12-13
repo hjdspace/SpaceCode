@@ -29,6 +29,7 @@ import { useChatSessionStore } from './chatSession'
 import { useTurnStore, type MessageAttachments } from './turn'
 import { useAppStore } from './app'
 import { useSettingsStore } from './settings'
+import { getEngineDescriptor } from '@/shared/engineDescriptor'
 import { useTeamStore } from './team'
 import { wrapInternalEnginePrompt } from '@/shared/promptEnvelope'
 import { i18n } from '@/i18n'
@@ -283,6 +284,11 @@ export const useTeamDmStore = defineStore('teamDm', () => {
       session.reasoningEffort = teammate.reasoningEffort
       changed = true
     }
+    // 备用模型（#170）跟着队友配置走：失败切换读的是会话快照
+    if (JSON.stringify(session.backupModels ?? []) !== JSON.stringify(teammate.backupModels ?? [])) {
+      session.backupModels = [...(teammate.backupModels ?? [])]
+      changed = true
+    }
     changed = syncTeammateCapabilities(session, teammate) || changed
     if (changed) sessionStore.saveToStorage()
   }
@@ -354,6 +360,7 @@ export const useTeamDmStore = defineStore('teamDm', () => {
       session.systemPrompt = teammate.instructions
       session.reasoningEffort = teammate.reasoningEffort
       session.model = teammate.model
+      session.backupModels = [...(teammate.backupModels ?? [])]
       session.permissionMode = teammate.permissionProfile
       session.skills = [...teammate.skills]
       session.mcpServers = [...teammate.mcpServers]
@@ -432,7 +439,7 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     if (!sessionStore.markAssistantWelcomeStarted(session.id)) return
     await hydrateDmHistory(teammate.id)
     const engine = session.engineType ?? settingsStore.engineType
-    const welcomeInstructions = engine === 'pi'
+    const welcomeInstructions = getEngineDescriptor(engine).welcomeDialect === 'pi'
       ? [
           `Reply in ${i18n.global.locale.value}. Introduce yourself as ${teammate.name} and state your specific role based on the instructions above.`,
           'Then ask what the user wants to start with and offer three short, role-specific task suggestions in your reply.',

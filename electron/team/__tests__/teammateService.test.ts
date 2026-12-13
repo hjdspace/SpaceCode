@@ -142,6 +142,74 @@ describe('teammate create', () => {
     expect(cleared.avatarFace).toBeNull()
   })
 
+  it('round-trips ordered backup models and defaults to an empty list', () => {
+    const dir = makeTempDir()
+    const db = openDatabase(dir)
+    const service = makeService({ db })
+    const backupModels = [
+      { provider: 'openai', model: 'gpt-5', effort: 'medium' as const },
+      { provider: 'anthropic', model: 'claude-opus-4-1', effort: 'max' as const },
+    ]
+
+    const plain = createTeammate(service, { ...BASE_DRAFT })
+    expect(plain.backupModels).toEqual([])
+
+    const created = createTeammate(service, { ...BASE_DRAFT, name: 'Backup', backupModels })
+    expect(created.backupModels).toEqual(backupModels)
+
+    // 重开数据库后顺序与内容不变（JSON 列表列）
+    db.close()
+    openDatabases.splice(openDatabases.indexOf(db), 1)
+    const reopened = createTeamService({ db: openDatabase(dir) })
+    expect(reopened.state().teammates.find(row => row.id === created.id)?.backupModels)
+      .toEqual(backupModels)
+  })
+
+  it('keeps existing backups when a patch does not mention them', () => {
+    const service = makeService()
+    const backupModels = [{ provider: 'openai', model: 'gpt-5', effort: 'high' as const }]
+    const created = createTeammate(service, { ...BASE_DRAFT, backupModels })
+
+    const renamed = service.execute({
+      type: 'team.teammate.update',
+      teammateId: created.id,
+      patch: { name: 'Renamed' },
+    }) as TeammateSummary
+
+    expect(renamed.name).toBe('Renamed')
+    expect(renamed.backupModels).toEqual(backupModels)
+  })
+
+  it('dedupes backup models by provider/model and rejects invalid or oversized lists', () => {
+    const service = makeService()
+    const created = createTeammate(service, {
+      ...BASE_DRAFT,
+      backupModels: [
+        { provider: 'openai', model: 'gpt-5', effort: 'high' },
+        { provider: 'openai', model: 'gpt-5', effort: 'max' },
+      ],
+    })
+    expect(created.backupModels).toEqual([{ provider: 'openai', model: 'gpt-5', effort: 'high' }])
+
+    expectTeamError(
+      () => createTeammate(service, {
+        ...BASE_DRAFT,
+        backupModels: [{ provider: 'openai', model: 'gpt-5', effort: 'turbo' as never }],
+      }),
+      'invalidTeammateInput',
+    )
+
+    const tooMany = Array.from({ length: 9 }, (_, index) => ({
+      provider: 'openai',
+      model: `gpt-${index}`,
+      effort: 'high' as const,
+    }))
+    expectTeamError(
+      () => createTeammate(service, { ...BASE_DRAFT, backupModels: tooMany }),
+      'invalidTeammateInput',
+    )
+  })
+
   it('keeps the explicit teamId and rejects a team that does not exist', () => {
     const service = makeService()
     expectTeamError(

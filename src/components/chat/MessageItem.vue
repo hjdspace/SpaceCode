@@ -1,7 +1,7 @@
 <template>
   <div
     class="message-item"
-    :class="[message.role, { notification: isTaskNotification, im: isIm }]"
+    :class="[message.role, { notification: isTaskNotification, im: isIm, 'model-switch': !!modelSwitch }]"
     @mouseenter="handleMouseEnter"
     @mouseleave="handleMouseLeave"
   >
@@ -18,6 +18,21 @@
         <CheckCircle v-if="message.metadata?.status === 'completed'" :size="14" />
         <XCircle v-else :size="14" />
         <span>{{ message.content }}</span>
+      </div>
+
+      <!-- 模型失败切换（#170）：一行系统提示，点击展开切换前后的模型与原因 -->
+      <div v-else-if="modelSwitch" class="model-switch-notice">
+        <button type="button" class="model-switch-line" @click="modelSwitchExpanded = !modelSwitchExpanded">
+          <RotateCcw :size="12" />
+          <span>{{ message.content }}</span>
+        </button>
+        <div v-if="modelSwitchExpanded" class="model-switch-detail">
+          <span>{{ modelSwitch.from.provider }}/{{ modelSwitch.from.model }}</span>
+          <span class="model-switch-arrow">→</span>
+          <span>{{ modelSwitch.to.provider }}/{{ modelSwitch.to.model }}</span>
+          <span class="model-switch-dot">·</span>
+          <span>{{ t(`chat.modelFailover.reasons.${modelSwitch.reason}`) }}</span>
+        </div>
       </div>
 
       <template v-else>
@@ -259,6 +274,9 @@ let copyTimer: ReturnType<typeof setTimeout> | undefined
 
 const isTaskNotification = computed(() => props.message.metadata?.kind === 'task-notification')
 
+const modelSwitch = computed(() => props.message.metadata?.modelSwitch)
+const modelSwitchExpanded = ref(false)
+
 const workbenchTargets = computed<WorkbenchTarget[]>(() => {
   if (props.message.role !== 'assistant') return []
   return detectWorkbenchTargets(props.message.content || '')
@@ -467,6 +485,18 @@ function handleUserCopy(e: ClipboardEvent) {
   }
 }
 
+.message-item.model-switch {
+  padding: 4px 0;
+
+  .message-avatar {
+    display: none;
+  }
+
+  .message-body {
+    width: 100%;
+  }
+}
+
 .task-notification-card {
   display: inline-flex;
   align-items: center;
@@ -489,6 +519,47 @@ function handleUserCopy(e: ClipboardEvent) {
   &.failed {
     color: var(--error);
     border-color: rgba(239, 68, 68, 0.35);
+  }
+}
+
+.model-switch-notice {
+  display: flex;
+  flex-direction: column;
+  align-self: center;
+  max-width: 100%;
+  margin: 0 auto;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  .model-switch-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: center;
+    padding: 2px 8px;
+    border: none;
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--text-secondary);
+      background: var(--bg-secondary);
+    }
+  }
+
+  .model-switch-detail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 2px 8px 0;
+    color: var(--text-muted);
+  }
+
+  .model-switch-arrow,
+  .model-switch-dot {
+    opacity: 0.6;
   }
 }
 

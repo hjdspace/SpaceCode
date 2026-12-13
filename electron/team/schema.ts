@@ -823,6 +823,17 @@ ALTER TABLE workflow_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE workflow_runs ADD COLUMN trigger_ref TEXT;
 `
 
+/**
+ * v23（#170）：队友备用模型。
+ *
+ * 有序列表以 JSON 落库（provider / model / effort），读回时由
+ * `parseBackupModelsJson` 容忍坏数据 —— 一条脏行只能丢掉它自己，不能让整个
+ * 团队投影读不出来。
+ */
+const MIGRATION_V23 = `
+ALTER TABLE teammates ADD COLUMN backup_models_json TEXT NOT NULL DEFAULT '[]';
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -918,6 +929,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 22,
     up: (db) => db.exec(MIGRATION_V22),
+  },
+  {
+    version: 23,
+    up: (db) => db.exec(MIGRATION_V23),
   },
 ]
 

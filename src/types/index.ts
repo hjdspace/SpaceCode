@@ -1,5 +1,6 @@
 import type { GenuiCardFallback, GenuiCardRecord, GenuiCardSubmissionMeta } from './genui'
 import type { WorkRoutingState } from './workRouting'
+import type { ModelFailureKind, ModelFailoverState, ModelRef } from '@/shared/modelFailover'
 
 export enum ErrorCategory {
   RATE_LIMIT = 'rate_limit',
@@ -259,6 +260,21 @@ export interface MessageMetadata {
   seq?: number
   /** 频道消息回复目标（PA-19 #148）：被回复消息的 id。 */
   replyToMessageId?: string | null
+  /**
+   * 模型失败切换提示（#170）：聊天流里渲染成一行可折叠的系统提示，
+   * 「已切换到 X（原因）」/「已切回 Y」。不是错误卡片，也不弹 toast。
+   */
+  modelSwitch?: ModelSwitchMeta
+}
+
+/** 一次模型切换的可展示事实（#170）；正文由 i18n 按 kind 生成。 */
+export interface ModelSwitchMeta {
+  kind: 'switched' | 'restored'
+  /** 切出 / 切回前使用的模型。 */
+  from: ModelRef
+  /** 切换后使用的模型。 */
+  to: ModelRef
+  reason: ModelFailureKind
 }
 
 export type ProcessStatus = 'none' | 'starting' | 'active' | 'idle' | 'suspended' | 'exited'
@@ -411,6 +427,16 @@ export interface Session {
   dmTopic?: boolean
   /** 用户在当前会话中选择的模型（来自输入框下拉框）。 */
   model?: string
+  /**
+   * 队友的备用模型快照（#170）：失败切换按顺序读它。队友侧变动在下次打开
+   * DM 时刷新（spawn 期冻结的同一口径）。
+   */
+  backupModels?: ModelRef[]
+  /**
+   * 当前生效的模型失败切换状态（#170）。undefined = 没有切换过 / 已被用户重置。
+   * `usageLimitReturnAt` 到期后，下一条用户消息会先切回主模型。
+   */
+  modelFailover?: ModelFailoverState
   /**
    * 本会话的权限模式。缺省 = 该会话从没主动切过，取全局默认。
    * 刻意按会话存：一个会话切模式不得改写另一个会话正在跑的模式。

@@ -9,6 +9,13 @@
 import type { Database as DatabaseType } from 'better-sqlite3'
 import { isAbsolute } from 'path'
 import { isEffortLevel, type EffortLevel } from '@/shared/effort'
+import {
+  MAX_BACKUP_MODELS,
+  normalizeBackupModels,
+  normalizeModelRef,
+  parseBackupModelsJson,
+  type ModelRef,
+} from '@/shared/modelFailover'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import {
   TEAMMATE_AVATAR_URL_MAX_LENGTH,
@@ -51,6 +58,7 @@ export interface NormalizedTeammate {
   provider: string
   model: string
   reasoningEffort: EffortLevel
+  backupModels: ModelRef[]
   avatarSeed: string
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
@@ -72,6 +80,7 @@ export interface TeammateRow {
   provider: string
   model: string
   reasoning_effort: string
+  backup_models_json: string
   avatar_seed: string
   avatar_hue: number | null
   avatar_color: string | null
@@ -140,6 +149,19 @@ function validateReasoningEffort(value: unknown): EffortLevel {
   if (value === undefined || value === null) return 'high'
   if (!isEffortLevel(value)) throw teamError('invalidTeammateInput')
   return value
+}
+
+/**
+ * 备用模型（#170）：显式写入时严格校验（非法条目 / 超过上限直接拒绝），
+ * 按 provider/model 去重、保持顺序。读库走的是 parseBackupModelsJson，
+ * 那条路径对坏数据宽容 —— 这里拒绝的是「用户刚提交的坏输入」。
+ */
+function validateBackupModels(value: unknown): ModelRef[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value) || value.length > MAX_BACKUP_MODELS) throw teamError('invalidTeammateInput')
+  // 显式写入拒绝非法条目；去重与截断交给共享归一化，避免两套循环漂移。
+  if (value.some(entry => normalizeModelRef(entry) === null)) throw teamError('invalidTeammateInput')
+  return normalizeBackupModels(value)
 }
 
 function validateAvatarSeed(value: unknown, fallback: string): string {
@@ -255,6 +277,7 @@ export function normalizeTeammateDraft(
     provider: validateProvider(raw.provider ?? 'anthropic'),
     model: validateModel(raw.model),
     reasoningEffort: validateReasoningEffort(raw.reasoningEffort),
+    backupModels: validateBackupModels(raw.backupModels),
     avatarSeed: validateAvatarSeed(raw.avatarSeed, fallbackAvatarSeed),
     avatarHue: validateAvatarHue(raw.avatarHue),
     avatarColor: validateAvatarColor(raw.avatarColor),
@@ -306,6 +329,7 @@ export function rowToTeammate(row: TeammateRow): TeammateSummary {
     provider: row.provider,
     model: row.model,
     reasoningEffort: isEffortLevel(row.reasoning_effort) ? row.reasoning_effort : 'high',
+    backupModels: parseBackupModelsJson(row.backup_models_json),
     avatarSeed: row.avatar_seed,
     avatarHue: isTeammateAvatarHue(row.avatar_hue) ? row.avatar_hue : null,
     avatarColor: isTeammateAvatarColor(row.avatar_color) ? row.avatar_color : null,
@@ -359,10 +383,11 @@ export function insertTeammateRow(
   db.prepare(
     `INSERT INTO teammates(
        id, team_id, name, title, instructions, provider, model, reasoning_effort,
+       backup_models_json,
        avatar_seed, avatar_hue, avatar_color, avatar_url, avatar_shape, avatar_face,
        directory_bindings_json, skills_json, mcp_servers_json,
        permission_profile, status, archived_at, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, ?, ?)`,
   ).run(
     id,
     teamId,
@@ -372,6 +397,7 @@ export function insertTeammateRow(
     teammate.provider,
     teammate.model,
     teammate.reasoningEffort,
+    JSON.stringify(teammate.backupModels),
     teammate.avatarSeed,
     teammate.avatarHue,
     teammate.avatarColor,
@@ -399,6 +425,7 @@ export function updateTeammateRow(
   db.prepare(
     `UPDATE teammates SET
        name = ?, title = ?, instructions = ?, provider = ?, model = ?, reasoning_effort = ?,
+       backup_models_json = ?,
        avatar_seed = ?, avatar_hue = ?, avatar_color = ?, avatar_url = ?,
        avatar_shape = ?, avatar_face = ?,
        directory_bindings_json = ?, skills_json = ?, mcp_servers_json = ?,
@@ -411,6 +438,7 @@ export function updateTeammateRow(
     teammate.provider,
     teammate.model,
     teammate.reasoningEffort,
+    JSON.stringify(teammate.backupModels),
     teammate.avatarSeed,
     teammate.avatarHue,
     teammate.avatarColor,
