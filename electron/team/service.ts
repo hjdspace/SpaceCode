@@ -203,6 +203,26 @@ export interface CreateTeamServiceOptions {
    * 由宿主把它推给渲染层。工具面的 send_message 不经过门面，由 MCP 宿主直接广播。
    */
   onMailboxDelivered?: (result: TeamMailboxSendResult, teamId: string) => void
+  /**
+   * #163 运行收口回调：Run 进入终态（completed / failed / stopped）时调用一次。
+   * 宿主据此接线 run_completion 事件触发；重复调用同一 Run 只通知一次。
+   */
+  onWorkflowRunSettled?: (run: WorkflowRunSummary) => void
+  /**
+   * #163 频道消息回调：消息落库成功后调用，宿主据此接线 channel_mention 事件触发。
+   * 回调异常不会影响消息写入本身。
+   */
+  onChannelMessageSent?: (message: ChannelMessageSentInfo) => void
+}
+
+/** 频道消息写入事件的宿主投影（#163：事件触发接缝）。 */
+export interface ChannelMessageSentInfo {
+  channelId: string
+  channelName: string
+  teamId: string
+  messageId: string
+  authorId: string
+  body: string
 }
 
 export type TeamProjectionListener = (event: TeamProjectionEvent) => void
@@ -271,8 +291,30 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newWorkflowRunId = options.newWorkflowRunId ?? (() => randomUUID())
   const stepRunner = options.stepRunner
   const deliveryListener = options.onMailboxDelivered
+  const onWorkflowRunSettled = options.onWorkflowRunSettled
+  const onChannelMessageSent = options.onChannelMessageSent
+  /** 已通知过收口的 Run：一个 Run 只按第一次进入终态通知一次。 */
+  const settledRunIds = new Set<string>()
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
+
+  /**
+   * Run 进入终态后通知宿主（#163）。
+   * 宿主回调故障不能回滚业务命令，也不能让一条 Run 被通知两次。
+   */
+  function notifyWorkflowRunSettled(runId: string): void {
+    if (!onWorkflowRunSettled) return
+    const run = withDatabase(() => getWorkflowRunRow(db.connection, runId))
+    if (!run) return
+    if (run.state !== 'completed' && run.state !== 'failed' && run.state !== 'stopped') return
+    if (settledRunIds.has(runId)) return
+    settledRunIds.add(runId)
+    try {
+      onWorkflowRunSettled(run)
+    } catch {
+      // 事件触发接线失败不影响 Run 的最终状态；Run 本身已落库。
+    }
+  }
 
   /** 领域错误原样抛出；底层异常压成稳定 databaseUnavailable。 */
   function withDatabase<T>(run: () => T): T {
@@ -1040,12 +1082,30 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const replyToMessageId = normalizeReplyTo(record.replyToMessageId)
     resolveWriteTeamId(record.teamId, false)
     const at = now().toISOString()
-    return withDatabase(() => {
+    const message = withDatabase(() => {
       requireActiveChannel(db.connection, channelId)
       return sendChannelMessageRow(db.connection, {
         channelId, messageId, authorId, authorKind, body, replyToMessageId, at,
       })
     })
+    if (onChannelMessageSent) {
+      try {
+        const channel = withDatabase(() => getChannelSummary(db.connection, channelId))
+        if (channel) {
+          onChannelMessageSent({
+            channelId,
+            channelName: channel.name,
+            teamId: channel.teamId,
+            messageId: message.id,
+            authorId,
+            body,
+          })
+        }
+      } catch {
+        // 事件触发接线失败不影响消息写入；消息已经落库。
+      }
+    }
+    return message
   }
 
   /** 分页读取频道消息（归档频道仍可读）。 */
@@ -1382,6 +1442,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       await executor.start(runId)
       publish('changed')
     }
+    notifyWorkflowRunSettled(runId)
 
     return withDatabase(() => {
       const updated = getWorkflowRunRow(db.connection, runId)
@@ -1413,6 +1474,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       )
     }
     publish('changed')
+    notifyWorkflowRunSettled(runId)
     return withDatabase(() => {
       const updated = getWorkflowRunRow(db.connection, runId)
       if (!updated) throw teamError('workflowRunNotFound', { runId })
@@ -1444,6 +1506,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       )
     }
     publish('changed')
+    notifyWorkflowRunSettled(runId)
     return withDatabase(() => {
       const updated = getWorkflowRunRow(db.connection, runId)
       if (!updated) throw teamError('workflowRunNotFound', { runId })
@@ -1470,6 +1533,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       await executor.approve(runId, response, note)
     }
     publish('changed')
+    notifyWorkflowRunSettled(runId)
     return withDatabase(() => {
       const updated = getWorkflowRunRow(db.connection, runId)
       if (!updated) throw teamError('workflowRunNotFound', { runId })
@@ -1516,6 +1580,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       await executor.start(runId)
       publish('changed')
     }
+    notifyWorkflowRunSettled(runId)
 
     return withDatabase(() => {
       const updated = getWorkflowRunRow(db.connection, runId)
@@ -1541,6 +1606,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       await executor.start(runId)
       publish('changed')
     }
+    notifyWorkflowRunSettled(runId)
 
     return withDatabase(() => {
       const updated = getWorkflowRunRow(db.connection, runId)

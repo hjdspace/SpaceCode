@@ -149,7 +149,7 @@ export const TEAMMATE_TOPIC_TAB_PREFIX = 'teammate-topic-'
  * 话题 tab（teammate-topic-*）是额外 tab，不在此列。
  */
 export function isBotBaseTabId(tabId: string): boolean {
-  if (tabId === 'teammate-router' || tabId === 'super-agent') return true
+  if (tabId === 'teammate-router' || tabId === 'super-agent' || tabId === 'workflow') return true
   if (tabId.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) return false
   return tabId.startsWith('teammate-') || tabId.startsWith('channel-')
 }
@@ -1057,6 +1057,25 @@ export const useAppStore = defineStore('app', () => {
     openOrReplaceCenterTab('teammate-router', i18n.global.t('team.routerName'), markRaw(Bot))
   }
 
+  /**
+   * 打开工作流页签（#163）。
+   *
+   * 工作流是 Bot 工作台 tab 行里的一个页面（不是侧边栏独立入口），
+   * 与助手/频道共用同一个主页 tab：切到工作流时原地替换，不叠 tab。
+   */
+  function openWorkflowTab() {
+    showSettings.value = false
+    showSkillsManager.value = false
+    showOldSkills.value = false
+    showAgentManager.value = false
+    showMCPManager.value = false
+    showCronManager.value = false
+    showTodoManager.value = false
+    showTraceViewer.value = false
+
+    openOrReplaceCenterTab('workflow', i18n.global.t('team.workflowSection'), markRaw(Workflow))
+  }
+
   /** Super Agent 中置 tab 固定为单例：重复点击只激活，不再入列。 */
   function openSuperAgentTab() {
     // 关闭所有可能阻塞中央面板的全屏视图
@@ -1604,6 +1623,7 @@ export const useAppStore = defineStore('app', () => {
     openFactoryTab,
     openSuperAgentTab,
     openRouterTab,
+    openWorkflowTab,
     openTeammateTab,
     openTeammateTopicTab,
     openChannelTab,

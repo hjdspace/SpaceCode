@@ -12,7 +12,8 @@
  */
 import { app, globalShortcut, BrowserWindow, ipcMain, session, dialog } from 'electron'
 import { resolve } from 'path'
-import { existsSync, mkdirSync, readFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { randomUUID } from 'crypto'
 import { config } from 'dotenv'
 import { TerminalManager } from './infra/terminalManager'
 import { claudeCodeNamespace } from '@/shared/channels/claudeCode'
@@ -89,6 +90,13 @@ import { registerTeamIPCHandlers } from './team/teamIpc'
 import { registerQueueIPCHandlers } from './team/queueIpc'
 import { createQueueService } from './team/queueService'
 import { judgeUnresolvedDeliveries } from './team/queueRecovery'
+import { createWorkflowScheduler } from './team/workflowScheduler'
+import { createWorkflowTriggerDispatcher } from './team/workflowTriggerDispatcher'
+import { listEnabledTriggerRowsBySource } from './team/workflowTriggers'
+import { createWorkflowStepRunner } from './team/workflowStepRunner'
+import { recoverRunningWorkflowRuns } from './team/workflowRecovery'
+import { listTeammateRows } from './team/teammates'
+import { loadEngineSessionConfig, resolveEngineModelAlias } from './engine/engineSessionConfig'
 import { rememberSessionCwd, discoverSessionCwd } from './session/sessionCwdRegistry'
 import { createTeammateStatusTracker } from './team/teammateStatusTracker'
 import { startTeamAgentMcpServer, stopTeamAgentMcpServer, broadcastTeamDelivery, deliveryEventFor } from './team/teamAgentMcpServer'
@@ -272,6 +280,8 @@ const terminalManager = new TerminalManager()
 let superAgentService: SuperAgentService | null = null
 // PA-01/PA-02：团队域 SQLite 连接与旧数据导入结果（主进程单写者）
 let teamStorage: TeamStorageHandle | null = null
+// #163：工作流定时触发采样器（cron tick），退出时必须清掉
+let workflowSchedulerTimer: NodeJS.Timeout | null = null
 
 // ============================================================
 // App Lifecycle
@@ -318,6 +328,21 @@ app.whenReady().then(async () => {
     )
     app.quit()
     return
+  }
+
+  // #163 工作流启动恢复：上次进程遗留的 running Run 收口为 failed，避免僵尸 Run
+  // 永久占住「同一工作流只允许一个 running」的重叠守卫。awaiting_approval 保留 ——
+  // 审批答案是纯数据库操作，重启后仍可原地回答。
+  try {
+    const workflowRecovery = recoverRunningWorkflowRuns(
+      teamStorage.db.connection,
+      new Date().toISOString(),
+    )
+    if (workflowRecovery.interrupted.length > 0) {
+      info('Startup', `Workflow run recovery | interrupted=${workflowRecovery.interrupted.length}`)
+    }
+  } catch (err) {
+    warn('Startup', `Workflow run recovery failed | ${err instanceof Error ? err.message : String(err)}`)
   }
 
   // #162 队列启动恢复：上一次进程崩溃时 starting/running 的 delivery，读引擎
@@ -449,13 +474,117 @@ app.whenReady().then(async () => {
   // 这里只装配门面与 IPC；后续队友/频道/工作流命令都挂到同一门面。
   if (teamStorage) {
     const teamDb = teamStorage.db
+    // #163 事件触发分发器：service 的运行收口回调与频道消息回调都指向它。
+    // 先声明后赋值：回调只可能在命令执行时触发，那时 dispatcher 已经就位。
+    let workflowTriggerDispatcher: ReturnType<typeof createWorkflowTriggerDispatcher> | null = null
+    const dispatchWorkflowEvent = (event: {
+      source: 'channel_mention' | 'run_completion'
+      idempotencyKey: string
+      workflowId: string
+      channel?: string
+      sourceRunId?: string
+      actor: string
+      text: string
+      at: string
+    }): void => {
+      if (!workflowTriggerDispatcher) return
+      void workflowTriggerDispatcher.dispatch(event).catch((err) => {
+        warn('Workflow', `Trigger dispatch failed | ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
     const teamService = createTeamService({
       db: teamDb,
       // #160 自动回流：门面写入成功后的投递事件经同一条广播通道推给收件人 DM。
       onMailboxDelivered: (result, teamId) => {
         broadcastTeamDelivery(deliveryEventFor(teamDb, result, teamId))
       },
+      // #163 队友步骤真的跑一次引擎回合：人格/模型/目录来自队友档案。
+      stepRunner: createWorkflowStepRunner({
+        loadConfig: loadEngineSessionConfig,
+        resolveModelAlias: resolveEngineModelAlias,
+        startSession: (sessionId, engineConfig) => engineGateway.startSession(sessionId, engineConfig),
+        sendMessage: (sessionId, content) => engineGateway.sendMessage(sessionId, content),
+        stop: (sessionId) => engineGateway.stop(sessionId),
+        onRouteEvent: (listener) => EngineFactory.onRouteEvent(listener),
+        loadTeammate: (teammateId) => {
+          const teammate = listTeammateRows(teamDb.connection).find((row) => row.id === teammateId)
+          if (!teammate) return null
+          return {
+            id: teammate.id,
+            name: teammate.name,
+            instructions: teammate.instructions,
+            model: teammate.model,
+            reasoningEffort: teammate.reasoningEffort,
+            permissionProfile: teammate.permissionProfile,
+            directoryBindings: teammate.directoryBindings,
+          }
+        },
+        fallbackCwd: () => app.getPath('home'),
+        // 完整产出落盘，摘要之外给后续步骤一个可按需读取的只读引用。
+        writeArtifact: ({ runId, stepPosition, content }) => {
+          const dir = resolve(app.getPath('userData'), 'workflow-runs')
+          mkdirSync(dir, { recursive: true })
+          const file = resolve(dir, `${runId}-${stepPosition}.md`)
+          writeFileSync(file, content, 'utf8')
+          return file
+        },
+      }),
+      // #163 run_completion：某条 Run 完成时触发订阅了该事件的其他工作流。
+      // 自身完成不触发自身（自激防护）；跨工作流链路由 dispatcher 的深度上限截断。
+      onWorkflowRunSettled: (run) => {
+        if (run.state !== 'completed') return
+        const rows = listEnabledTriggerRowsBySource(teamDb.connection, 'run_completion')
+        for (const row of rows) {
+          if (row.workflow_id === run.workflowId) continue
+          dispatchWorkflowEvent({
+            source: 'run_completion',
+            idempotencyKey: `run_completion:${run.id}:${row.workflow_id}`,
+            workflowId: row.workflow_id,
+            sourceRunId: run.id,
+            actor: 'system',
+            text: `workflow run completed: ${run.id}`,
+            at: new Date().toISOString(),
+          })
+        }
+      },
+      // #163 channel_mention：频道消息里出现 @ 提及即视为提及事件，
+      // 由 dispatcher 按 trigger 的频道名精确匹配决定是否触发。
+      onChannelMessageSent: (message) => {
+        if (!/(?:^|\s)@(?!\s)/.test(message.body)) return
+        const rows = listEnabledTriggerRowsBySource(teamDb.connection, 'channel_mention')
+        for (const row of rows) {
+          dispatchWorkflowEvent({
+            source: 'channel_mention',
+            idempotencyKey: `channel_mention:${message.messageId}:${row.workflow_id}`,
+            workflowId: row.workflow_id,
+            channel: message.channelName,
+            actor: message.authorId,
+            text: message.body,
+            at: new Date().toISOString(),
+          })
+        }
+      },
     })
+    workflowTriggerDispatcher = createWorkflowTriggerDispatcher({
+      db: teamDb.connection,
+      service: teamService,
+      now: () => new Date(),
+      newRunId: () => randomUUID(),
+    })
+    // #163 定时触发：cron 最小精度是分钟，20s 采样足够准且不空转。
+    const workflowScheduler = createWorkflowScheduler({
+      db: teamDb.connection,
+      service: teamService,
+      now: () => new Date(),
+      newRunId: () => randomUUID(),
+    })
+    workflowSchedulerTimer = setInterval(() => {
+      void workflowScheduler.tick(new Date()).catch((err) => {
+        warn('Workflow', `Scheduler tick failed | ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }, 20_000)
+    workflowSchedulerTimer.unref?.()
+    info('Startup', 'Workflow scheduler started')
     registerTeamIPCHandlers(teamService)
     // #161 队友状态唯一写者：主进程消费所有引擎路由此刻的 turn 事件（含 H5/IM 适配器），
     // 聚合后写 teammates.status 并广播；renderer 不再自行 patch 状态。
@@ -784,6 +913,10 @@ app.on('before-quit', async () => {
     superAgentService = null
   })
   await runQuitStep('teamStorageClose', async () => {
+    if (workflowSchedulerTimer) {
+      clearInterval(workflowSchedulerTimer)
+      workflowSchedulerTimer = null
+    }
     if (!teamStorage) return
     teamStorage.close()
     teamStorage = null

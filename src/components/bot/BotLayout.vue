@@ -111,18 +111,31 @@
                   </Transition>
                 </div>
               </template>
-              <!-- Router 的授权策略入口：挂在 tab 行右端，不再单独占一行 -->
-              <button
-                v-if="showRouterSettingsEntry"
-                class="bot-tab-settings"
-                type="button"
-                :title="t('superAgent.authorization.entry')"
-                :aria-label="t('superAgent.authorization.entry')"
-                data-testid="bot-tab-settings"
-                @click="toggleRouterSettings"
-              >
-                <Settings :size="15" />
-              </button>
+              <!-- 工作流页签入口：与 Router 设置同挂在 tab 行右端（#163） -->
+              <div class="bot-tab-tools">
+                <button
+                  class="bot-tab-settings"
+                  type="button"
+                  :title="t('team.workflowSection')"
+                  :aria-label="t('team.workflowSection')"
+                  data-testid="bot-tab-workflow"
+                  @click="appStore.openWorkflowTab()"
+                >
+                  <Workflow :size="15" />
+                </button>
+                <!-- Router 的授权策略入口：挂在 tab 行右端，不再单独占一行 -->
+                <button
+                  v-if="showRouterSettingsEntry"
+                  class="bot-tab-settings"
+                  type="button"
+                  :title="t('superAgent.authorization.entry')"
+                  :aria-label="t('superAgent.authorization.entry')"
+                  data-testid="bot-tab-settings"
+                  @click="toggleRouterSettings"
+                >
+                  <Settings :size="15" />
+                </button>
+              </div>
             </nav>
             <ChatPanel />
           </div>
@@ -165,7 +178,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, MessageCirclePlus, MessagesSquare, Plus, Settings, X } from 'lucide-vue-next'
+import { ChevronDown, MessageCirclePlus, MessagesSquare, Plus, Settings, Workflow, X } from 'lucide-vue-next'
 import { isBotBaseTabId, useAppStore } from '@/stores/app'
 import { useResizablePanel } from '@/composables/useResizablePanel'
 import { useTeamStore } from '@/stores/team'
@@ -346,7 +359,7 @@ onMounted(() => {
   // 从会话等非 bot 标签进入时落到 Router DM（super agent 工作台主页）；
   // 已在 bot 标签（Router/队友/频道）上则保持原样
   const tab = appStore.activeCenterTab
-  const isBotTab = tab === 'teammate-router' || tab === 'super-agent'
+  const isBotTab = tab === 'teammate-router' || tab === 'super-agent' || tab === 'workflow'
     || tab.startsWith('teammate-') || tab.startsWith('channel-')
   if (!tab || !isBotTab) {
     appStore.openRouterTab()
@@ -611,9 +624,13 @@ function startSidebarResize(e: MouseEvent) {
   }
 }
 
-// 齿轮靠右端，和新话题入口分开
-.bot-tab-settings {
+// 齿轮与工作流入口靠右端，和新话题入口分开
+.bot-tab-tools {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .bot-tab-menu-wrap {

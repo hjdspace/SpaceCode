@@ -240,16 +240,19 @@ function formatTime(iso: string): string {
 async function handleStop(): Promise<void> {
   if (!store.currentRun) return
   await store.stopRun(store.currentRun.id)
+  if (props.workflowId) await store.loadHistory(props.workflowId)
 }
 
 async function handleRetry(): Promise<void> {
   if (!store.currentRun) return
   await store.retryRun(store.currentRun.id)
+  if (props.workflowId) await store.loadHistory(props.workflowId)
 }
 
 async function handleApprove(response: 'approved' | 'rejected', note?: string): Promise<void> {
   if (!store.currentRun) return
   await store.approveRun(store.currentRun.id, response, note)
+  if (props.workflowId) await store.loadHistory(props.workflowId)
 }
 
 async function handleSelectHistory(runId: string): Promise<void> {

@@ -20,6 +20,11 @@
       <SuperAgentView />
     </div>
 
+    <!-- 工作流页签（#163）：列表 → 运行详情 → 步骤卡片 -->
+    <div v-if="workflowViewMounted" v-show="isWorkflowTab" class="workflow-view-wrapper">
+      <WorkflowView />
+    </div>
+
     <!-- Teammate DM（PA-08 #137）：按需 spawn、空闲挂起、切换挂起 -->
     <!-- PA-15 #144: teammate-router 路由到 RouterDmView（SuperAgentView 的全部内容） -->
     <div v-if="teammateDmMounted" v-show="isTeammateTab" class="teammate-dm-wrapper">
@@ -37,7 +42,7 @@
     </div>
 
     <!-- Chat Content -->
-    <div v-show="!isTerminalTab && !isOrchestrationTab && !isFactoryTab && !isSuperAgentTab && !isTeammateTab && !isChannelTab" class="chat-content-wrapper">
+    <div v-show="!isTerminalTab && !isOrchestrationTab && !isFactoryTab && !isSuperAgentTab && !isTeammateTab && !isChannelTab && !isWorkflowTab" class="chat-content-wrapper">
       <ChatPanelHeader
         v-if="!compact"
         :title="currentSession?.title || t('common.newConversation')"
@@ -315,6 +320,7 @@ const TerminalPanel = defineAsyncComponent(() => import('../terminal/TerminalPan
 const OrchestrationCanvas = defineAsyncComponent(() => import('../orchestration/OrchestrationCanvas.vue'))
 const FactoryView = defineAsyncComponent(() => import('../factory/FactoryView.vue'))
 const SuperAgentView = defineAsyncComponent(() => import('../superAgent/SuperAgentView.vue'))
+const WorkflowView = defineAsyncComponent(() => import('../team/WorkflowView.vue'))
 const TeammateDmView = defineAsyncComponent(() => import('../team/TeammateDmView.vue'))
 const RouterDmView = defineAsyncComponent(() => import('../team/RouterDmView.vue'))
 const ChannelConversationView = defineAsyncComponent(() => import('../team/ChannelConversationView.vue'))
@@ -882,6 +888,18 @@ watch(isSuperAgentTab, (active) => {
   if (active) superAgentMounted.value = true
 })
 
+// 工作流页签：延迟挂载，首次访问后保持挂载（与其它页面同一策略）
+const isWorkflowTab = computed(() => {
+  if (props.compact) return false
+  const tab = props.paneTabId || appStore.activeCenterTab
+  return tab === 'workflow'
+})
+
+const workflowViewMounted = ref(isWorkflowTab.value)
+watch(isWorkflowTab, (active) => {
+  if (active) workflowViewMounted.value = true
+})
+
 /** At least one conversation is bound to a real folder (sidebar / CLI cwd), not only default chat */
 const hasWorkspaceContext = computed(() =>
   sessionStore.sessions.some((s) => !!(s.workingDirectory && String(s.workingDirectory).trim()))
@@ -894,6 +912,7 @@ const showNoProjectWelcome = computed(() => {
   if (isFactoryTab.value) return false
   if (isSuperAgentTab.value) return false
   if (isTeammateTab.value) return false
+  if (isWorkflowTab.value) return false
   // H5 模式下不显示“无项目”欢迎页 — 手机端通过镜像会话访问，
   // 即使桌面端没有打开项目，也应该显示聊天界面让用户能看到消息
   if (isH5Mode()) return false
@@ -1707,6 +1726,14 @@ async function handleToolSkip(messageId: string, toolId: string) {
 }
 
 .super-agent-wrapper {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.workflow-view-wrapper {
   flex: 1;
   min-height: 0;
   overflow: hidden;

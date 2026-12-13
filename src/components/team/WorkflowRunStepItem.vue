@@ -50,7 +50,20 @@
       <!-- 产出引用 -->
       <div v-if="step.outputRef" class="step-output-ref">
         <div class="step-label">{{ t('team.workflowRunStepOutputRef') }}</div>
-        <code class="step-ref-value">{{ step.outputRef }}</code>
+        <div class="step-ref-row">
+          <code class="step-ref-value">{{ step.outputRef }}</code>
+          <button
+            v-if="canRevealRef"
+            class="step-ref-open"
+            type="button"
+            :title="t('artifacts.reveal')"
+            :aria-label="t('artifacts.reveal')"
+            data-testid="workflow-step-ref-open"
+            @click="revealRef"
+          >
+            <FolderOpen :size="12" aria-hidden="true" />
+          </button>
+        </div>
       </div>
       <!-- 失败原因 -->
       <div v-if="step.failReason" class="step-fail-reason">
@@ -115,11 +128,13 @@ import {
   Check,
   ChevronDown,
   Clock,
+  FolderOpen,
   ShieldCheck,
   User,
   X,
 } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
+import { api } from '@/services/electronAPI'
 import type { WorkflowRunStepSummary } from '@/shared/channels/team'
 
 const props = defineProps<{
@@ -166,6 +181,20 @@ const hasExpandable = computed(() => {
     props.step.approvalResponse
   )
 })
+
+/** 产出引用是绝对路径时才提供「在文件夹中显示」（ref:// 等非文件引用不处理）。 */
+const canRevealRef = computed(() =>
+  typeof props.step.outputRef === 'string'
+  && /^(?:[a-zA-Z]:[\\/]|\/)/.test(props.step.outputRef))
+
+async function revealRef(): Promise<void> {
+  if (!props.step.outputRef) return
+  try {
+    await api.artifacts.reveal(props.step.outputRef)
+  } catch (err) {
+    console.warn('[workflow] reveal output ref failed:', err)
+  }
+}
 
 const duration = computed(() => {
   if (!props.step.startedAt || !props.step.endedAt) return null
@@ -338,7 +367,15 @@ const duration = computed(() => {
 }
 
 .step-output-ref {
+  .step-ref-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
   .step-ref-value {
+    flex: 1;
+    min-width: 0;
     display: block;
     font-size: 11px;
     font-family: var(--font-mono, monospace);
@@ -347,6 +384,25 @@ const duration = computed(() => {
     padding: 4px 8px;
     border-radius: var(--radius-sm);
     word-break: break-all;
+  }
+
+  .step-ref-open {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--surface-glass-hover);
+      color: var(--text-primary);
+    }
   }
 }
 

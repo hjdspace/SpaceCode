@@ -91,6 +91,23 @@ describe('Bot 视图关闭 tab 回退', () => {
 
     expect(app.activeCenterTab).toBe('chat')
   })
+
+  it('工作流页签是 Bot 主页 tab：打开时原地替换，不叠 tab', () => {
+    const app = useAppStore()
+    app.enterBotView()
+    app.openRouterTab()
+
+    app.openWorkflowTab()
+
+    expect(app.activeCenterTab).toBe('workflow')
+    expect(app.centerTabs.filter((tab) => tab.id === 'workflow')).toHaveLength(1)
+    expect(app.centerTabs.find((tab) => tab.id === 'teammate-router')).toBeUndefined()
+
+    // 从工作流切回助手：同一位置换回 Router，不会出现两个主页 tab
+    app.openRouterTab()
+    expect(app.activeCenterTab).toBe('teammate-router')
+    expect(app.centerTabs.find((tab) => tab.id === 'workflow')).toBeUndefined()
+  })
 })
 
 describe('队友新话题 tab', () => {
