@@ -17,7 +17,19 @@ import type {
   WorkflowMissedPolicy,
   WorkflowTriggerSummary,
   WorkflowTriggerSource,
+  WorkflowWebhookSecretResult,
+  WorkflowWebhookSummary,
 } from '@/shared/channels/team'
+
+function unknownError(): TeamErrorPayload {
+  return {
+    code: 'unknown',
+    category: 'unknown',
+    i18nKey: 'team.errors.unknown',
+    params: {},
+    known: false,
+  }
+}
 
 export const useWorkflowRunStore = defineStore('workflowRun', () => {
   /** 当前查看的运行详情。 */
@@ -493,6 +505,111 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     triggerError.value = null
   }
 
+  // ── Webhook（#169） ────────────────────────────────────────────────────
+
+  /** 当前工作流的 webhook 路由（null = 未配置或未加载）。 */
+  const webhook = ref<WorkflowWebhookSummary | null>(null)
+  /** 一次性展示的 secret：只在创建 / 轮换后存在，关闭即清空。 */
+  const webhookSecret = ref<string | null>(null)
+  /** webhook 操作的错误载荷。 */
+  const webhookError = ref<TeamErrorPayload | null>(null)
+  /** webhook 操作进行中。 */
+  const webhookLoading = ref(false)
+
+  /** 读取 webhook 路由；未配置时置 null（不报错）。 */
+  async function loadWebhook(workflowId: string): Promise<void> {
+    if (!workflowId) return
+    webhookError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.webhook.detail',
+        workflowId,
+      })
+      if (result.ok) {
+        webhook.value = result.value as WorkflowWebhookSummary
+      } else if (result.error.code === 'workflowWebhookNotFound') {
+        webhook.value = null
+      } else {
+        webhookError.value = result.error
+      }
+    } catch (err) {
+      console.warn('[workflowRun] loadWebhook failed:', err)
+    }
+  }
+
+  /** 创建 / 轮换共用一条链路：都只回一次 secret，成功后放进一次性展示槽。 */
+  async function requestWebhookSecret(
+    type: 'team.workflow.webhook.create' | 'team.workflow.webhook.rotate',
+    workflowId: string,
+  ): Promise<boolean> {
+    if (!workflowId) return false
+    webhookLoading.value = true
+    webhookError.value = null
+    try {
+      const result = await api.team.command({ type, workflowId })
+      if (result.ok) {
+        const value = result.value as WorkflowWebhookSecretResult
+        webhook.value = value.webhook
+        webhookSecret.value = value.secret
+        return true
+      }
+      webhookError.value = result.error
+      return false
+    } catch (err) {
+      console.warn(`[workflowRun] ${type} failed:`, err)
+      webhookError.value = unknownError()
+      return false
+    } finally {
+      webhookLoading.value = false
+    }
+  }
+
+  /** 生成路由；secret 只在这里拿到一次。 */
+  async function createWebhook(workflowId: string): Promise<boolean> {
+    return requestWebhookSecret('team.workflow.webhook.create', workflowId)
+  }
+
+  /** 轮换 secret：旧 secret 立即失效，新 secret 只展示一次。 */
+  async function rotateWebhook(workflowId: string): Promise<boolean> {
+    return requestWebhookSecret('team.workflow.webhook.rotate', workflowId)
+  }
+
+  /** 撤销路由：旧 URL 永久 404。 */
+  async function removeWebhook(workflowId: string): Promise<boolean> {
+    if (!workflowId) return false
+    webhookLoading.value = true
+    webhookError.value = null
+    try {
+      const result = await api.team.command({
+        type: 'team.workflow.webhook.remove',
+        workflowId,
+      })
+      if (result.ok) {
+        webhook.value = null
+        webhookSecret.value = null
+        return true
+      }
+      webhookError.value = result.error
+      return false
+    } catch (err) {
+      console.warn('[workflowRun] removeWebhook failed:', err)
+      webhookError.value = unknownError()
+      return false
+    } finally {
+      webhookLoading.value = false
+    }
+  }
+
+  /** 关闭一次性 secret 展示。 */
+  function clearWebhookSecret(): void {
+    webhookSecret.value = null
+  }
+
+  /** 清除 webhook 错误状态。 */
+  function clearWebhookError(): void {
+    webhookError.value = null
+  }
+
   /** 清除错误状态。 */
   function clearError(): void {
     lastError.value = null
@@ -515,6 +632,10 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     triggers,
     triggerError,
     triggerLoading,
+    webhook,
+    webhookSecret,
+    webhookError,
+    webhookLoading,
     startRun,
     stopRun,
     retryRun,
@@ -529,6 +650,12 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
     setTrigger,
     removeTrigger,
     setTriggerEnabled,
+    loadWebhook,
+    createWebhook,
+    rotateWebhook,
+    removeWebhook,
+    clearWebhookSecret,
+    clearWebhookError,
     clearError,
     clearScheduleError,
     clearTriggerError,

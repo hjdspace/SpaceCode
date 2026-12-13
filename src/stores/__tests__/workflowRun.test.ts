@@ -43,6 +43,8 @@ function makeRun(overrides: Partial<WorkflowRunSummary> = {}): WorkflowRunSummar
     startedAt: '2026-01-01T00:00:00.000Z',
     endedAt: '2026-01-01T00:01:00.000Z',
     failReason: null,
+    trigger: 'manual',
+    triggerRef: null,
     ...overrides,
   }
 }
@@ -177,5 +179,79 @@ describe('workflowRun store', () => {
     const store = useWorkflowRunStore()
     const result = await store.startRun('')
     expect(result).toBe(false)
+  })
+
+  // ── Webhook（#169） ──
+
+  const webhook = {
+    routeId: 'route-1',
+    workflowId: 'wf-1',
+    url: 'http://127.0.0.1:43111/v1/webhooks/route-1',
+    createdAt: '2026-12-13T10:00:00.000Z',
+    updatedAt: '2026-12-13T10:00:00.000Z',
+  }
+
+  it('createWebhook exposes the secret once and stores the route', async () => {
+    H.command = vi.fn(async () => ({ ok: true, value: { webhook, secret: 'whsec_new' } }))
+
+    const store = useWorkflowRunStore()
+    const result = await store.createWebhook('wf-1')
+
+    expect(result).toBe(true)
+    expect(store.webhook).toEqual(webhook)
+    expect(store.webhookSecret).toBe('whsec_new')
+    expect(H.command).toHaveBeenCalledWith({
+      type: 'team.workflow.webhook.create',
+      workflowId: 'wf-1',
+    })
+  })
+
+  it('rotateWebhook replaces the one-time secret', async () => {
+    H.command = vi.fn(async () => ({ ok: true, value: { webhook, secret: 'whsec_rotated' } }))
+
+    const store = useWorkflowRunStore()
+    const result = await store.rotateWebhook('wf-1')
+
+    expect(result).toBe(true)
+    expect(store.webhookSecret).toBe('whsec_rotated')
+  })
+
+  it('loadWebhook treats workflowWebhookNotFound as "not configured"', async () => {
+    H.command = vi.fn(async () => ({
+      ok: false,
+      error: { code: 'workflowWebhookNotFound', i18nKey: 'team.errors.workflowWebhookNotFound', params: {} },
+    }))
+
+    const store = useWorkflowRunStore()
+    await store.loadWebhook('wf-1')
+
+    expect(store.webhook).toBeNull()
+    expect(store.webhookError).toBeNull()
+  })
+
+  it('removeWebhook clears the route and any pending secret', async () => {
+    H.command = vi.fn(async () => ({ ok: true, value: { revoked: true } }))
+
+    const store = useWorkflowRunStore()
+    store.webhook = webhook
+    store.webhookSecret = 'whsec_old'
+    const result = await store.removeWebhook('wf-1')
+
+    expect(result).toBe(true)
+    expect(store.webhook).toBeNull()
+    expect(store.webhookSecret).toBeNull()
+  })
+
+  it('rotateWebhook surfaces a domain error', async () => {
+    H.command = vi.fn(async () => ({
+      ok: false,
+      error: { code: 'unavailable', i18nKey: 'team.errors.unavailable', params: {} },
+    }))
+
+    const store = useWorkflowRunStore()
+    const result = await store.rotateWebhook('wf-1')
+
+    expect(result).toBe(false)
+    expect(store.webhookError?.code).toBe('unavailable')
   })
 })

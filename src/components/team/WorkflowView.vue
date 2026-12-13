@@ -134,6 +134,13 @@
             :key="`trigger-${store.selected.id}`"
             :workflow-id="store.selected.id"
           />
+
+          <!-- Webhook 触发（#169） -->
+          <WorkflowWebhookPanel
+            v-else-if="activeTab === 'webhook'"
+            :key="`webhook-${store.selected.id}`"
+            :workflow-id="store.selected.id"
+          />
         </div>
       </template>
 
@@ -162,9 +169,10 @@ import WorkflowDefinitionEditor from './WorkflowDefinitionEditor.vue'
 import WorkflowRunView from './WorkflowRunView.vue'
 import WorkflowSchedulePanel from './WorkflowSchedulePanel.vue'
 import WorkflowTriggerPanel from './WorkflowTriggerPanel.vue'
+import WorkflowWebhookPanel from './WorkflowWebhookPanel.vue'
 import type { WorkflowSummary } from '@/shared/channels/team'
 
-type DetailTab = 'steps' | 'run' | 'schedule' | 'trigger'
+type DetailTab = 'steps' | 'run' | 'schedule' | 'trigger' | 'webhook'
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
@@ -180,6 +188,7 @@ const tabs = computed(() => [
   { id: 'run' as const, label: t('team.workflowTabRun') },
   { id: 'schedule' as const, label: t('team.workflowTabSchedule') },
   { id: 'trigger' as const, label: t('team.workflowTabTrigger') },
+  { id: 'webhook' as const, label: t('team.workflowTabWebhook') },
 ])
 
 const canRun = computed(() =>

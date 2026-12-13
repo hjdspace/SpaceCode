@@ -102,6 +102,11 @@ import { createWorkflowStepRunner } from './team/workflowStepRunner'
 import { createAutomationRunner, type AutomationTeammate } from './automation/runner'
 import { createAutomationService, type AutomationService } from './automation/service'
 import { recoverAutomationDeliveries } from './automation/store'
+import { createWebhookServer, type WebhookServer } from './team/webhookServer'
+import { createWebhookEventService, type WebhookEventInput } from './team/webhookEvents'
+import { createSafeStorageWebhookCipher } from './team/webhookSecretCipher'
+import { cleanupWebhookEventFiles } from './team/webhookPayload'
+import { pruneWebhookReceipts, WEBHOOK_RECEIPT_RETENTION_MS } from './team/webhookStore'
 import { createChannelTaskRunner } from './team/channelTaskRunner'
 import { getChannelSummary } from './team/channels'
 import { recoverRunningWorkflowRuns } from './team/workflowRecovery'
@@ -294,6 +299,9 @@ let teamStorage: TeamStorageHandle | null = null
 let workflowSchedulerTimer: NodeJS.Timeout | null = null
 // #168 本地脚本 API：只在至少一个队友开启时监听 loopback；退出时停服并删凭据
 let automationService: AutomationService | null = null
+/** #169：webhook 入口常驻（只为团队库存在时启动），地址供 UI 展示。 */
+let webhookServerInstance: WebhookServer | null = null
+let webhookBaseUrl: string | null = null
 
 // ============================================================
 // App Lifecycle
@@ -525,8 +533,13 @@ app.whenReady().then(async () => {
           },
         })
       : null
+    // #169 webhook secret：safeStorage 加密后落库，明文只在创建/轮换时回一次。
+    const webhookCipher = createSafeStorageWebhookCipher()
     const teamService = createTeamService({
       db: teamDb,
+      // #169 webhook 路由地址：监听端口起来后才有值，命令读取时再取。
+      webhookBaseUrl: () => webhookBaseUrl,
+      webhookSecretCipher: webhookCipher,
       // #160 自动回流：门面写入成功后的投递事件经同一条广播通道推给收件人 DM。
       onMailboxDelivered: (result, teamId) => {
         broadcastTeamDelivery(deliveryEventFor(teamDb, result, teamId))
@@ -677,6 +690,55 @@ app.whenReady().then(async () => {
     workflowSchedulerTimer.unref?.()
     info('Startup', 'Workflow scheduler started')
     registerTeamIPCHandlers(teamService)
+    // #169 webhook 入口：常驻 loopback 服务器，端口优先复用上次的（URL 稳定），
+    // 被占用时退回随机端口。路由存在性 / 签名 / 去重都在事件服务里判。
+    const webhookEventsDir = resolve(app.getPath('userData'), 'webhook-events')
+    const webhookEndpointPath = resolve(app.getPath('userData'), 'team', 'webhook-endpoint.json')
+    const webhookEvents = createWebhookEventService({
+      db: teamDb.connection,
+      service: teamService,
+      eventsDir: webhookEventsDir,
+      unseal: (blob) => webhookCipher.unseal(blob),
+      now: () => new Date(),
+      newRunId: () => randomUUID(),
+    })
+    void (async () => {
+      let persistedPort = 0
+      try {
+        const raw = JSON.parse(readFileSync(webhookEndpointPath, 'utf8')) as { port?: unknown }
+        if (typeof raw.port === 'number' && Number.isInteger(raw.port) && raw.port > 0) {
+          persistedPort = raw.port
+        }
+      } catch {
+        // 没有端口记录：首次启动用随机端口。
+      }
+      const handleEvent = (input: WebhookEventInput) => webhookEvents.handleEvent(input)
+      let server = createWebhookServer({ handleEvent, port: persistedPort })
+      let started: { url: string; port: number }
+      try {
+        started = await server.start()
+      } catch {
+        server = createWebhookServer({ handleEvent, port: 0 })
+        started = await server.start()
+      }
+      webhookServerInstance = server
+      webhookBaseUrl = started.url
+      try {
+        writeFileSync(webhookEndpointPath, JSON.stringify({ port: started.port }, null, 2), 'utf8')
+      } catch {
+        // 端口记录写不进去只影响下次重启的 URL 稳定性，不阻断监听。
+      }
+      const removedFiles = cleanupWebhookEventFiles(webhookEventsDir, Date.now())
+      const prunedReceipts = pruneWebhookReceipts(
+        teamDb.connection,
+        new Date(Date.now() - WEBHOOK_RECEIPT_RETENTION_MS).toISOString(),
+      )
+      if (removedFiles > 0) info('Webhook', `Cleaned up ${removedFiles} expired event files`)
+      if (prunedReceipts > 0) info('Webhook', `Pruned ${prunedReceipts} expired delivery receipts`)
+      info('Webhook', `Listening at ${started.url}`)
+    })().catch((err) => {
+      warn('Webhook', `Startup failed | ${err instanceof Error ? err.message : String(err)}`)
+    })
     // #168 本地脚本 API：loopback HTTP 只是团队域的一个入口，写路径仍走
     // 同一条引擎派发与 SQLite 队列（脚本不是 owner，审批边界由 runner 守）。
     const automationRunner = createAutomationRunner({
@@ -1102,6 +1164,12 @@ app.on('before-quit', async () => {
     if (automationService) {
       await automationService.shutdown()
       automationService = null
+    }
+    // #169 webhook 入口同样先停，避免请求落到已关闭的 SQLite 连接。
+    if (webhookServerInstance) {
+      await webhookServerInstance.stop()
+      webhookServerInstance = null
+      webhookBaseUrl = null
     }
     if (workflowSchedulerTimer) {
       clearInterval(workflowSchedulerTimer)

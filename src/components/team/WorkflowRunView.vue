@@ -53,6 +53,19 @@
         <span v-if="totalDuration" class="run-meta-item">
           <span>{{ t('team.workflowRunDuration') }}: {{ totalDuration }}</span>
         </span>
+        <!-- #169：非手动触发要能看出触发来源；webhook 显示投递 ID -->
+        <span
+          v-if="store.currentRun.trigger !== 'manual'"
+          class="run-meta-item run-trigger"
+          data-testid="run-trigger"
+        >
+          <component :is="runTriggerIcon(store.currentRun.trigger)" :size="11" aria-hidden="true" />
+          <span>{{ triggerLabel(store.currentRun.trigger) }}</span>
+          <code
+            v-if="store.currentRun.trigger === 'webhook' && store.currentRun.triggerRef"
+            class="run-trigger-ref"
+          >{{ store.currentRun.triggerRef }}</code>
+        </span>
         <span v-if="store.currentRun.failReason" class="run-meta-item run-fail-reason">
           <AlertCircle :size="11" aria-hidden="true" />
           <span>{{ store.currentRun.failReason }}</span>
@@ -107,6 +120,11 @@
           </span>
           <span class="run-history-time">{{ formatTime(run.startedAt) }}</span>
           <span class="run-history-state">{{ runStateLabel(run.state) }}</span>
+          <span
+            v-if="run.trigger !== 'manual'"
+            class="run-history-trigger"
+            data-testid="run-history-trigger"
+          >{{ triggerLabel(run.trigger) }}</span>
         </button>
       </div>
     </div>
@@ -128,6 +146,7 @@ import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlertCircle,
+  CalendarClock,
   Check,
   CirclePause,
   Clock,
@@ -135,11 +154,13 @@ import {
   RotateCcw,
   Square,
   TriangleAlert,
+  Webhook,
   X,
+  Zap,
 } from 'lucide-vue-next'
 import { useWorkflowRunStore } from '@/stores/workflowRun'
 import WorkflowRunStepItem from './WorkflowRunStepItem.vue'
-import type { WorkflowRunState } from '@/shared/channels/team'
+import type { WorkflowRunState, WorkflowRunTrigger } from '@/shared/channels/team'
 
 const props = defineProps<{
   /** 工作流 ID，用于加载历史。 */
@@ -235,6 +256,28 @@ function formatTime(iso: string): string {
   } catch {
     return iso
   }
+}
+
+/** 运行触发来源标签（#169）。 */
+function triggerLabel(trigger: WorkflowRunTrigger): string {
+  const map: Record<WorkflowRunTrigger, string> = {
+    manual: t('team.workflowRunTriggerManual'),
+    schedule: t('team.workflowRunTriggerSchedule'),
+    event: t('team.workflowRunTriggerEvent'),
+    webhook: t('team.workflowRunTriggerWebhook'),
+  }
+  return map[trigger]
+}
+
+/** 触发来源图标：定时 / 事件 / webhook 各用各的，避免都画成 webhook。 */
+function runTriggerIcon(trigger: WorkflowRunTrigger) {
+  const map: Record<WorkflowRunTrigger, typeof Clock> = {
+    manual: Clock,
+    schedule: CalendarClock,
+    event: Zap,
+    webhook: Webhook,
+  }
+  return map[trigger]
 }
 
 async function handleStop(): Promise<void> {
@@ -402,6 +445,16 @@ onMounted(() => {
   color: #ef4444;
 }
 
+// #169：webhook 投递 ID 用等宽小字，和状态文字区分开。
+.run-trigger-ref {
+  font-family: var(--font-mono, monospace);
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-glass);
+  color: var(--text-secondary);
+}
+
 .run-error {
   display: flex;
   align-items: center;
@@ -522,5 +575,15 @@ onMounted(() => {
   font-size: 10.5px;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+}
+
+// #169：历史列表里区分定时 / 事件 / webhook 触发。
+.run-history-trigger {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  color: var(--accent-primary);
+  white-space: nowrap;
 }
 </style>

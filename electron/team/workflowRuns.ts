@@ -13,10 +13,12 @@ import {
   TEAM_WORKFLOW_ID_MAX_LENGTH,
   TEAM_WORKFLOW_RUN_STATES,
   TEAM_WORKFLOW_RUN_STEP_STATES,
+  TEAM_WORKFLOW_RUN_TRIGGERS,
   type WorkflowRunState,
   type WorkflowRunStepState,
   type WorkflowRunStepSummary,
   type WorkflowRunSummary,
+  type WorkflowRunTrigger,
   type WorkflowStepKind,
 } from '@/shared/channels/team'
 import { teamError } from './errors'
@@ -35,6 +37,8 @@ export interface WorkflowRunRow {
   started_at: string
   ended_at: string | null
   fail_reason: string | null
+  trigger: string
+  trigger_ref: string | null
   created_at: string
   updated_at: string
 }
@@ -78,6 +82,10 @@ function isWorkflowStepKind(value: string): value is WorkflowStepKind {
   return value === 'teammate' || value === 'approval'
 }
 
+function isWorkflowRunTrigger(value: string): value is WorkflowRunTrigger {
+  return (TEAM_WORKFLOW_RUN_TRIGGERS as readonly string[]).includes(value)
+}
+
 // ── 行转换 ──────────────────────────────────────────────────────────────────
 
 function rowToStep(row: WorkflowRunStepRow): WorkflowRunStepSummary {
@@ -114,6 +122,8 @@ function rowToRun(row: WorkflowRunRow, steps: WorkflowRunStepSummary[]): Workflo
     startedAt: row.started_at,
     endedAt: row.ended_at,
     failReason: row.fail_reason,
+    trigger: isWorkflowRunTrigger(row.trigger) ? row.trigger : 'manual',
+    triggerRef: row.trigger_ref,
   }
 }
 
@@ -150,14 +160,19 @@ export function createWorkflowRunRow(
     snapshotJson: string
     steps: NormalizedWorkflowStep[]
     at: string
+    /** 触发来源；缺省 manual（手动启动）。 */
+    trigger?: WorkflowRunTrigger
+    /** 触发来源补充标识（webhook 投递 ID 等）。 */
+    triggerRef?: string | null
   },
 ): WorkflowRunSummary {
   const { id, teamId, workflowId, snapshotJson, steps, at } = options
+  const trigger = options.trigger ?? 'manual'
 
   db.prepare(
-    `INSERT INTO workflow_runs (id, team_id, workflow_id, snapshot_json, ticket_id, state, current_step, started_at, ended_at, fail_reason, created_at, updated_at)
-     VALUES (?, ?, ?, ?, NULL, 'pending', 0, ?, NULL, NULL, ?, ?)`,
-  ).run(id, teamId, workflowId, snapshotJson, at, at, at)
+    `INSERT INTO workflow_runs (id, team_id, workflow_id, snapshot_json, ticket_id, state, current_step, started_at, ended_at, fail_reason, trigger, trigger_ref, created_at, updated_at)
+     VALUES (?, ?, ?, ?, NULL, 'pending', 0, ?, NULL, NULL, ?, ?, ?, ?)`,
+  ).run(id, teamId, workflowId, snapshotJson, at, trigger, options.triggerRef ?? null, at, at)
 
   const insertStep = db.prepare(
     `INSERT INTO workflow_run_steps (id, run_id, position, kind, teammate_id, model_override, provider_override, instruction, state, output_summary, output_ref, assignment_id, approval_response, started_at, ended_at, fail_reason, created_at, updated_at)

@@ -32,7 +32,7 @@ import {
 } from './workflowTriggers'
 import { listWorkflowRunRows } from './workflowRuns'
 import { getWorkflowRow } from './workflows'
-import { normalizeWorkflowSteps } from './workflows'
+import { buildWorkflowRunSnapshot } from './workflows'
 import { createWorkflowRunRow } from './workflowRuns'
 import type { WorkflowRunState } from '@/shared/channels/team'
 
@@ -191,30 +191,8 @@ export function createWorkflowTriggerDispatcher(
       return
     }
 
-    // 冻结定义快照（与 startWorkflowRunCommand 一致）
-    const snapshotJson = JSON.stringify({
-      id: workflow.id,
-      name: workflow.name,
-      steps: workflow.steps.map((s) => ({
-        position: s.position,
-        kind: s.kind,
-        teammateId: s.teammateId,
-        modelOverride: s.modelOverride,
-        providerOverride: s.providerOverride,
-        instruction: s.instruction,
-      })),
-    })
-
-    const snapshot = JSON.parse(snapshotJson) as {
-      steps: Array<{
-        kind: 'teammate' | 'approval'
-        teammateId: string | null
-        modelOverride: string | null
-        providerOverride: string | null
-        instruction: string
-      }>
-    }
-    const steps = normalizeWorkflowSteps(snapshot.steps)
+    // 冻结定义快照（与 service / scheduler / webhook 共用同一构造）。
+    const { snapshotJson, steps } = buildWorkflowRunSnapshot(workflow)
 
     const runId = newRunId()
     const at = triggerTime.toISOString()
@@ -227,6 +205,8 @@ export function createWorkflowTriggerDispatcher(
       snapshotJson,
       steps,
       at,
+      trigger: 'event',
+      triggerRef: source,
     })
 
     // 记录触发日志（非 skipped）

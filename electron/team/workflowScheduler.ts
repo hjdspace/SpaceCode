@@ -23,7 +23,7 @@ import { cronMatches } from '../cron/cronParser'
 import { listEnabledScheduleRows, updateScheduleFiredRow, type WorkflowScheduleRow } from './workflowSchedule'
 import { listWorkflowRunRows } from './workflowRuns'
 import { getWorkflowRow } from './workflows'
-import { normalizeWorkflowSteps } from './workflows'
+import { buildWorkflowRunSnapshot } from './workflows'
 import { createWorkflowRunRow } from './workflowRuns'
 import type { WorkflowRunState } from '@/shared/channels/team'
 
@@ -117,31 +117,8 @@ export function createWorkflowScheduler(options: WorkflowSchedulerOptions): Work
     // 重叠防护
     if (hasRunningRun(teamId, schedule.workflow_id)) return
 
-    // 冻结定义快照（与 service.startWorkflowRunCommand 一致）
-    const snapshotJson = JSON.stringify({
-      id: workflow.id,
-      name: workflow.name,
-      steps: workflow.steps.map((s) => ({
-        position: s.position,
-        kind: s.kind,
-        teammateId: s.teammateId,
-        modelOverride: s.modelOverride,
-        providerOverride: s.providerOverride,
-        instruction: s.instruction,
-      })),
-    })
-
-    // 从快照恢复步骤
-    const snapshot = JSON.parse(snapshotJson) as {
-      steps: Array<{
-        kind: 'teammate' | 'approval'
-        teammateId: string | null
-        modelOverride: string | null
-        providerOverride: string | null
-        instruction: string
-      }>
-    }
-    const steps = normalizeWorkflowSteps(snapshot.steps)
+    // 冻结定义快照（与 service / dispatcher / webhook 共用同一构造）。
+    const { snapshotJson, steps } = buildWorkflowRunSnapshot(workflow)
 
     const runId = newRunId()
     const at = triggerTime.toISOString()
@@ -154,6 +131,8 @@ export function createWorkflowScheduler(options: WorkflowSchedulerOptions): Work
       snapshotJson,
       steps,
       at,
+      trigger: 'schedule',
+      triggerRef: schedule.id,
     })
 
     // 更新 schedule 的触发记录（在执行前更新，确保即使执行挂起也不会重复触发）

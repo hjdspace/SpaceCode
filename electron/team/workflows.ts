@@ -149,6 +149,49 @@ export interface NormalizedWorkflowStep {
   instruction: string
 }
 
+export interface WorkflowRunSnapshot {
+  /** 冻结后的定义 JSON，落 workflow_runs.snapshot_json。 */
+  snapshotJson: string
+  /** 从快照恢复出的 Run 步骤。 */
+  steps: NormalizedWorkflowStep[]
+  /** 是否含 teammate 步骤；只有 approval 的 workflow 无法接收 payload / 事件。 */
+  hasTeammateStep: boolean
+}
+
+/**
+ * 冻结 workflow 定义为 Run 快照（#169 收敛了 service / scheduler / dispatcher /
+ * webhook 四处逐字重复的构造）。`appendInstruction` 拼到第一个 teammate 步骤，
+ * 用于脚本 payload 与 webhook 事件区块。
+ */
+export function buildWorkflowRunSnapshot(
+  workflow: WorkflowSummary,
+  options: { appendInstruction?: string } = {},
+): WorkflowRunSnapshot {
+  const snapshotSteps = workflow.steps.map((step) => ({
+    position: step.position,
+    kind: step.kind,
+    teammateId: step.teammateId,
+    modelOverride: step.modelOverride,
+    providerOverride: step.providerOverride,
+    instruction: step.instruction,
+  }))
+  const firstTeammateStep = snapshotSteps.find((step) => step.kind === 'teammate')
+  if (options.appendInstruction && firstTeammateStep) {
+    firstTeammateStep.instruction = `${firstTeammateStep.instruction}\n\n${options.appendInstruction}`
+  }
+  const snapshotJson = JSON.stringify({
+    id: workflow.id,
+    name: workflow.name,
+    steps: snapshotSteps,
+  })
+  const snapshot = JSON.parse(snapshotJson) as { steps: unknown }
+  return {
+    snapshotJson,
+    steps: normalizeWorkflowSteps(snapshot.steps),
+    hasTeammateStep: Boolean(firstTeammateStep),
+  }
+}
+
 // ── 行转换 ──────────────────────────────────────────────────────────────────
 
 function isWorkflowRowState(value: string): value is WorkflowState {

@@ -78,6 +78,13 @@ export type TeamErrorCode =
   | 'invalidWorkflowTrigger'
   | 'workflowTriggerNotFound'
   | 'workflowTriggerDepthExceeded'
+  // missing: workflow webhook 路由不存在（#169）
+  | 'workflowWebhookNotFound'
+  // conflict: 该 workflow 已有 webhook 路由
+  | 'workflowWebhookExists'
+  // refused: 全库 64 条上限 / routeId 已撤销
+  | 'webhookRouteLimitReached'
+  | 'webhookRouteRevoked'
   // refused：助手记忆校验（#167）
   | 'invalidAgentMemory'
   // missing：记忆 / 待审阅 review 不存在
@@ -147,6 +154,10 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidWorkflowTrigger: 'refused',
   workflowTriggerNotFound: 'missing',
   workflowTriggerDepthExceeded: 'refused',
+  workflowWebhookNotFound: 'missing',
+  workflowWebhookExists: 'conflict',
+  webhookRouteLimitReached: 'refused',
+  webhookRouteRevoked: 'refused',
   invalidAgentMemory: 'refused',
   memoryNotFound: 'missing',
   memoryReviewNotFound: 'missing',

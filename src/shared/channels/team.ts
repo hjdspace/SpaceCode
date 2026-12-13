@@ -872,6 +872,10 @@ export const TEAM_WORKFLOW_RUN_STATES = [
 ] as const
 export type WorkflowRunState = (typeof TEAM_WORKFLOW_RUN_STATES)[number]
 
+/** Workflow Run 的触发来源（#169：运行历史里区分手动/定时/事件/webhook）。 */
+export const TEAM_WORKFLOW_RUN_TRIGGERS = ['manual', 'schedule', 'event', 'webhook'] as const
+export type WorkflowRunTrigger = (typeof TEAM_WORKFLOW_RUN_TRIGGERS)[number]
+
 /** Workflow Run 步骤状态。 */
 export const TEAM_WORKFLOW_RUN_STEP_STATES = [
   'pending',
@@ -929,6 +933,10 @@ export interface WorkflowRunSummary {
   endedAt: string | null
   /** 失败或停止原因。 */
   failReason: string | null
+  /** 触发来源；旧数据迁移后为 manual。 */
+  trigger: WorkflowRunTrigger
+  /** 触发来源的补充标识（webhook 投递 ID、定时来源、事件 source 等）。 */
+  triggerRef: string | null
 }
 
 /** 启动工作流运行。 */
@@ -1116,6 +1124,62 @@ export interface TeamWorkflowRunTriggeredCommand {
   trigger: 'event'
   triggerSource: WorkflowTriggerSource
   triggerKey: string
+}
+
+// ── Workflow Webhook（#169） ──────────────────────────────────────────────
+
+/**
+ * Webhook 路由的只读投影。secret 只在创建 / 轮换的响应里出现一次，
+ * 之后任何命令都不再返回它。
+ */
+export interface WorkflowWebhookSummary {
+  routeId: string
+  workflowId: string
+  /** 完整投递地址；宿主还没拿到监听端口时为 null。 */
+  url: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** 创建 / 轮换 secret 的结果：secret 是一次性展示。 */
+export interface WorkflowWebhookSecretResult {
+  webhook: WorkflowWebhookSummary
+  secret: string
+}
+
+/** 读取工作流的 webhook 路由。 */
+export interface TeamWorkflowWebhookDetailCommand {
+  type: 'team.workflow.webhook.detail'
+  teamId?: string
+  workflowId: string
+}
+
+/** 为工作流生成 webhook 路由与一次性 secret。 */
+export interface TeamWorkflowWebhookCreateCommand {
+  type: 'team.workflow.webhook.create'
+  teamId?: string
+  workflowId: string
+}
+
+/** 轮换 webhook secret（旧 secret 立即失效）。 */
+export interface TeamWorkflowWebhookRotateCommand {
+  type: 'team.workflow.webhook.rotate'
+  teamId?: string
+  workflowId: string
+}
+
+/** 撤销 webhook 路由（写墓碑，旧 URL 永久 404）。 */
+export interface TeamWorkflowWebhookRemoveCommand {
+  type: 'team.workflow.webhook.remove'
+  teamId?: string
+  workflowId: string
+}
+
+/** 内部命令：webhook 投递触发的 Run 执行（Run 与 receipt 已同事务落库）。 */
+export interface TeamWorkflowRunWebhookCommand {
+  type: 'team.workflow.run.webhook'
+  workflowId: string
+  runId: string
 }
 
 /** 后续域命令在此追加；门面是唯一分发入口。 */
@@ -1499,6 +1563,12 @@ export type TeamCommand =
   | TeamWorkflowTriggerListCommand
   | TeamWorkflowRunScheduledCommand
   | TeamWorkflowRunTriggeredCommand
+  | TeamWorkflowRunWebhookCommand
+  // ── Workflow Webhook（#169） ──
+  | TeamWorkflowWebhookDetailCommand
+  | TeamWorkflowWebhookCreateCommand
+  | TeamWorkflowWebhookRotateCommand
+  | TeamWorkflowWebhookRemoveCommand
   // ── 助手记忆（#167） ──
   | TeamMemoryListCommand
   | TeamMemoryRememberCommand
@@ -1543,6 +1613,9 @@ export type TeamCommandValue =
   | WorkflowScheduleSummary
   | WorkflowTriggerSummary
   | WorkflowTriggerSummary[]
+  | WorkflowWebhookSummary
+  | WorkflowWebhookSecretResult
+  | { revoked: boolean }
   | AgentMemorySummary
   | AgentMemoryListResult
   | AgentMemorySearchResult

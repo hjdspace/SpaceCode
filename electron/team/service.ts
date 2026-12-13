@@ -115,6 +115,7 @@ import {
   type ChannelOrchestrator,
 } from './channelOrchestration'
 import {
+  buildWorkflowRunSnapshot,
   createWorkflowRow,
   deleteWorkflowRow,
   getWorkflowRow,
@@ -149,6 +150,16 @@ import {
   setWorkflowTriggerEnabledRow,
   upsertWorkflowTriggerRow,
 } from './workflowTriggers'
+import {
+  createWebhookSecret,
+  createWorkflowWebhookRow,
+  findWorkflowWebhookRow,
+  listWorkflowWebhookRowsForTeammate,
+  revokeWorkflowWebhookRow,
+  rotateWorkflowWebhookSecretRow,
+  type WorkflowWebhookRow,
+} from './webhookStore'
+import type { WebhookSecretCipher } from './webhookSecretCipher'
 import {
   createWorkflowExecutor,
   type WorkflowExecutor,
@@ -201,6 +212,8 @@ import {
   type WorkflowRunSummary,
   type WorkflowScheduleSummary,
   type WorkflowTriggerSummary,
+  type WorkflowWebhookSecretResult,
+  type WorkflowWebhookSummary,
   type AgentMemoryInclusion,
   type AgentMemorySummary,
   parseAgentMemoryInclusion,
@@ -223,6 +236,12 @@ export interface CreateTeamServiceOptions {
   newWorkflowId?: () => string
   /** 测试注入稳定 Workflow Run ID；缺省使用随机 UUID。 */
   newWorkflowRunId?: () => string
+  /** 测试注入稳定 Webhook 路由 ID；缺省使用随机 UUID。 */
+  newWebhookRouteId?: () => string
+  /** Webhook 投递地址的宿主来源（如 `http://127.0.0.1:43111`）；未就绪时返回 null。 */
+  webhookBaseUrl?: () => string | null
+  /** Webhook secret 的加解密；未注入时 webhook 命令返回 unavailable。 */
+  webhookSecretCipher?: WebhookSecretCipher
   /**
    * PA-22 #151：Workflow 执行器的 teammate 步骤运行器。
    * 生产由上层注入真实引擎桥接；测试注入假。
@@ -691,6 +710,14 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
           at,
         })
         archiveTeammateRow(db.connection, teammateId, at)
+        // #169：队友被归档后它参与的工作流不应再被旧 webhook 唤醒。
+        for (const webhook of listWorkflowWebhookRowsForTeammate(db.connection, teammateId)) {
+          revokeWorkflowWebhookRow(db.connection, {
+            routeId: webhook.id,
+            reason: 'teammate_archived',
+            at,
+          })
+        }
       }),
     )
     const summary = readTeammate(teamId, teammateId)
@@ -1753,7 +1780,20 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const teamId = resolveWriteTeamId(record.teamId, false)
     const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
     if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
-    const deleted = withDatabase(() => deleteWorkflowRow(db.connection, workflowId))
+    const deleted = withDatabase(() =>
+      db.transaction(() => {
+        // #169：删除 routine 时先撤 webhook 路由，旧 URL 永久失效。
+        const webhook = findWorkflowWebhookRow(db.connection, workflowId)
+        if (webhook) {
+          revokeWorkflowWebhookRow(db.connection, {
+            routeId: webhook.id,
+            reason: 'workflow_deleted',
+            at: now().toISOString(),
+          })
+        }
+        return deleteWorkflowRow(db.connection, workflowId)
+      }),
+    )
     publish('changed')
     return { deleted }
   }
@@ -1786,44 +1826,19 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     if (!workflow || workflow.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
     if (workflow.state !== 'active') throw teamError('invalidWorkflowState')
 
-    // 冻结定义快照
-    const snapshotSteps = workflow.steps.map((s) => ({
-      position: s.position,
-      kind: s.kind,
-      teammateId: s.teammateId,
-      modelOverride: s.modelOverride,
-      providerOverride: s.providerOverride,
-      instruction: s.instruction,
-    }))
-
     // #168：脚本触发 routine 时可携带一段 payload，拼到第一个执行步骤上。
     const payload = record.payload
     if (payload !== undefined && payload !== null) {
       if (typeof payload !== 'string' || payload.trim().length === 0 || payload.length > AUTOMATION_PAYLOAD_MAX_LENGTH) {
         throw teamError('invalidCommand')
       }
-      const firstTeammateStep = snapshotSteps.find((step) => step.kind === 'teammate')
-      if (!firstTeammateStep) throw teamError('invalidCommand')
-      firstTeammateStep.instruction = `${firstTeammateStep.instruction}\n\n${payload}`
     }
 
-    const snapshotJson = JSON.stringify({
-      id: workflow.id,
-      name: workflow.name,
-      steps: snapshotSteps,
+    // 冻结定义快照（与 scheduler / dispatcher / webhook 共用同一构造）。
+    const { snapshotJson, steps, hasTeammateStep } = buildWorkflowRunSnapshot(workflow, {
+      appendInstruction: typeof payload === 'string' ? payload : undefined,
     })
-
-    // 从快照恢复步骤（而非从定义读取，确保快照隔离）
-    const snapshot = JSON.parse(snapshotJson) as {
-      steps: Array<{
-        kind: 'teammate' | 'approval'
-        teammateId: string | null
-        modelOverride: string | null
-        providerOverride: string | null
-        instruction: string
-      }>
-    }
-    const steps = normalizeWorkflowSteps(snapshot.steps)
+    if (typeof payload === 'string' && !hasTeammateStep) throw teamError('invalidCommand')
 
     const runId = newWorkflowRunId()
     const at = now().toISOString()
@@ -2185,6 +2200,113 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return withDatabase(() => listWorkflowTriggerSummaries(db.connection, workflowId))
   }
 
+  // ── Workflow Webhook 命令（#169） ───────────────────────────────────────
+
+  function webhookUrl(routeId: string): string | null {
+    const base = options.webhookBaseUrl?.()
+    if (!base) return null
+    return `${base.replace(/\/+$/, '')}/v1/webhooks/${routeId}`
+  }
+
+  function rowToWebhook(row: WorkflowWebhookRow): WorkflowWebhookSummary {
+    return {
+      routeId: row.id,
+      workflowId: row.workflow_id,
+      url: webhookUrl(row.id),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }
+  }
+
+  /** webhook 命令的公共前置：workflow 存在且属于写入团队。 */
+  function requireWebhookWorkflow(record: Record<string, unknown>): { workflowId: string; teamId: string } {
+    const workflowId = record.workflowId
+    if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const workflow = withDatabase(() => getWorkflowRow(db.connection, workflowId))
+    if (!workflow || workflow.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
+    return { workflowId, teamId }
+  }
+
+  function requireWebhookCipher(): WebhookSecretCipher {
+    const cipher = options.webhookSecretCipher
+    if (!cipher) throw teamError('unavailable')
+    return cipher
+  }
+
+  /** safeStorage 不可用时拒绝落库，而不是退回可逆编码。 */
+  function sealWebhookSecret(cipher: WebhookSecretCipher, secret: string): string {
+    try {
+      return cipher.seal(secret)
+    } catch {
+      throw teamError('unavailable')
+    }
+  }
+
+  /** 读取工作流的 webhook 路由；未配置时抛 workflowWebhookNotFound。 */
+  function workflowWebhookDetailCommand(record: Record<string, unknown>): WorkflowWebhookSummary {
+    const { workflowId } = requireWebhookWorkflow(record)
+    const row = withDatabase(() => findWorkflowWebhookRow(db.connection, workflowId))
+    if (!row) throw teamError('workflowWebhookNotFound', { workflowId })
+    return rowToWebhook(row)
+  }
+
+  /** 生成路由与一次性 secret（明文只在这个返回值里出现）。 */
+  function createWorkflowWebhookCommand(record: Record<string, unknown>): WorkflowWebhookSecretResult {
+    const { workflowId, teamId } = requireWebhookWorkflow(record)
+    const cipher = requireWebhookCipher()
+    const secret = createWebhookSecret()
+    const routeId = (options.newWebhookRouteId ?? (() => randomUUID()))()
+    const at = now().toISOString()
+    const row = withDatabase(() =>
+      createWorkflowWebhookRow(db.connection, {
+        id: routeId,
+        workflowId,
+        teamId,
+        secretCiphertext: sealWebhookSecret(cipher, secret),
+        at,
+      }),
+    )
+    publish('changed')
+    return { webhook: rowToWebhook(row), secret }
+  }
+
+  /** 轮换 secret：旧 secret 立即失效（密文被覆盖）。 */
+  function rotateWorkflowWebhookCommand(record: Record<string, unknown>): WorkflowWebhookSecretResult {
+    const { workflowId } = requireWebhookWorkflow(record)
+    const cipher = requireWebhookCipher()
+    const existing = withDatabase(() => findWorkflowWebhookRow(db.connection, workflowId))
+    if (!existing) throw teamError('workflowWebhookNotFound', { workflowId })
+    const secret = createWebhookSecret()
+    const at = now().toISOString()
+    const row = withDatabase(() =>
+      rotateWorkflowWebhookSecretRow(db.connection, {
+        routeId: existing.id,
+        secretCiphertext: sealWebhookSecret(cipher, secret),
+        at,
+      }),
+    )
+    if (!row) throw teamError('workflowWebhookNotFound', { workflowId })
+    publish('changed')
+    return { webhook: rowToWebhook(row), secret }
+  }
+
+  /** 撤销路由：写墓碑后删除，旧 URL 永久 404。已撤销时返回 revoked=false。 */
+  function removeWorkflowWebhookCommand(record: Record<string, unknown>): { revoked: boolean } {
+    const { workflowId } = requireWebhookWorkflow(record)
+    const existing = withDatabase(() => findWorkflowWebhookRow(db.connection, workflowId))
+    if (!existing) return { revoked: false }
+    const revoked = withDatabase(() =>
+      revokeWorkflowWebhookRow(db.connection, {
+        routeId: existing.id,
+        reason: 'removed',
+        at: now().toISOString(),
+      }),
+    )
+    publish('changed')
+    return { revoked }
+  }
+
   /**
    * 本地脚本开关（#168）：只写 `automation_agents` 行。
    * 起停 HTTP 服务由宿主（主进程接线）通过回调完成 —— 门面不持有服务器。
@@ -2352,6 +2474,15 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return setWorkflowTriggerStateCommand(record)
       case 'team.workflow.trigger.list':
         return listWorkflowTriggersCommand(record)
+      // ── Workflow Webhook 命令（#169） ──
+      case 'team.workflow.webhook.detail':
+        return workflowWebhookDetailCommand(record)
+      case 'team.workflow.webhook.create':
+        return createWorkflowWebhookCommand(record)
+      case 'team.workflow.webhook.rotate':
+        return rotateWorkflowWebhookCommand(record)
+      case 'team.workflow.webhook.remove':
+        return removeWorkflowWebhookCommand(record)
       // ── 本地脚本开关（#168）：只写开关行，宿主负责起停服务 ──
       case 'team.automation.set':
         return setAutomationCommand(record)
@@ -2370,6 +2501,9 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       case 'team.workflow.run.scheduled':
         return startScheduledWorkflowRunCommand(record)
       case 'team.workflow.run.triggered':
+        return startTriggeredWorkflowRunCommand(record)
+      // Webhook 投递：Run 与 receipt 已由 webhookEvents 同事务落库，这里只推进执行器。
+      case 'team.workflow.run.webhook':
         return startTriggeredWorkflowRunCommand(record)
       case 'team.workflow.run.stop':
         return stopWorkflowRunCommand(record)

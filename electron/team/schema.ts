@@ -777,6 +777,52 @@ CREATE INDEX IF NOT EXISTS idx_automation_pending_delivery
   ON automation_pending(delivery_id);
 `
 
+/**
+ * v22（#169）：Webhook 触发 routine（workflow）。
+ *
+ * - `workflow_webhooks`：每条 workflow 至多一条路由；secret 以 safeStorage
+ *   密文存储，创建/轮换时只回一次明文。
+ * - `workflow_webhook_receipts`：投递幂等凭据，主键 `(route_id, delivery_id)`；
+ *   与 Run 同事务写入，7 天后可清理（重复投递返回 200 且不产生第二次运行）。
+ * - `workflow_webhook_tombstones`：撤销墓碑。删除 workflow / 撤销路由后
+ *   路由行消失，但 routeId 永久记录在这里 —— 旧 URL 返回 404 且 id 不复用。
+ * - `workflow_runs` 增加 trigger 与 trigger_ref：运行历史区分手动 / 定时 /
+ *   事件 / webhook，并记录 webhook 投递 ID。
+ */
+const MIGRATION_V22 = `
+CREATE TABLE IF NOT EXISTS workflow_webhooks (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  team_id TEXT NOT NULL,
+  secret_ciphertext TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(workflow_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_webhooks_team ON workflow_webhooks(team_id);
+
+CREATE TABLE IF NOT EXISTS workflow_webhook_receipts (
+  route_id TEXT NOT NULL,
+  delivery_id TEXT NOT NULL,
+  workflow_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(route_id, delivery_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_webhook_receipts_created
+  ON workflow_webhook_receipts(created_at);
+
+CREATE TABLE IF NOT EXISTS workflow_webhook_tombstones (
+  route_id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  revoked_at TEXT NOT NULL
+);
+
+ALTER TABLE workflow_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE workflow_runs ADD COLUMN trigger_ref TEXT;
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -868,6 +914,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 21,
     up: (db) => db.exec(MIGRATION_V21),
+  },
+  {
+    version: 22,
+    up: (db) => db.exec(MIGRATION_V22),
   },
 ]
 
