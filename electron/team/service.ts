@@ -101,6 +101,14 @@ import {
 } from './channelTasks'
 import { listChannelApprovalRows } from './channelTaskApprovals'
 import {
+  createAgentMemory,
+  deleteAgentMemory,
+  listAgentMemories,
+  setAgentMemoryInclusion,
+  updateAgentMemoryText,
+} from './agentMemories'
+import type { AgentMemoryReviewService } from './agentMemoryReview'
+import {
   createChannelOrchestrator,
   type ChannelContext,
   type ChannelExecutor,
@@ -184,6 +192,9 @@ import {
   type WorkflowRunSummary,
   type WorkflowScheduleSummary,
   type WorkflowTriggerSummary,
+  type AgentMemoryInclusion,
+  type AgentMemorySummary,
+  parseAgentMemoryInclusion,
 } from '@/shared/channels/team'
 
 export interface CreateTeamServiceOptions {
@@ -236,6 +247,18 @@ export interface CreateTeamServiceOptions {
   onChannelTaskChanged?: (task: ChannelTaskSummary) => void
   /** #164 审批投影变化回调。 */
   onChannelApprovalChanged?: (approval: ChannelApprovalSummary) => void
+  /**
+   * #167 助手记忆：DM 消息落库回调。后台 review 只关心规范 DM 的 assistant 回合，
+   * 由宿主注入 review 服务（门面不直接持有计时器）。
+   */
+  onDmMessagesAppended?: (info: {
+    sessionId: string
+    teamId: string
+    teammateId: string
+    messages: Array<{ role: string; content?: string }>
+  }) => void
+  /** #167 后台 review 服务：applyReview / discardReview / chatCleared 命令的落点。 */
+  memoryReview?: AgentMemoryReviewService | null
 }
 
 /** 频道消息写入事件的宿主投影（#163：事件触发接缝）。 */
@@ -319,6 +342,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const onWorkflowRunSettled = options.onWorkflowRunSettled
   const onChannelMessageSent = options.onChannelMessageSent
   const newChannelApprovalId = options.newChannelApprovalId ?? (() => randomUUID())
+  const onDmMessagesAppended = options.onDmMessagesAppended
+  const memoryReview = options.memoryReview ?? null
   /** 已通知过收口的 Run：一个 Run 只按第一次进入终态通知一次。 */
   const settledRunIds = new Set<string>()
   const listeners = new Set<TeamProjectionListener>()
@@ -879,7 +904,152 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     })
     // 只有未读数真的变化才广播：流式 upsert 与 user 消息不触发无意义的全量投影。
     if (unreadChanged) publish('changed')
+    // #167：后台 review 依赖「本轮 assistant 回合已落库」这一事实；回调异常
+    // 不能回滚消息（消息是既成事实），只影响这次整理。
+    if (onDmMessagesAppended) {
+      try {
+        onDmMessagesAppended({ sessionId, teamId, teammateId, messages })
+      } catch {
+        // review 接线失败不影响消息写入
+      }
+    }
     return result
+  }
+
+  // ── 助手记忆命令（#167） ────────────────────────────────────
+
+  function resolveMemoryTeammate(record: Record<string, unknown>): {
+    teamId: string
+    teammateId: string
+  } {
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    readTeammate(teamId, teammateId)
+    return { teamId, teammateId }
+  }
+
+  function normalizeMemoryInclusion(
+    value: unknown,
+    fallback?: AgentMemoryInclusion,
+  ): AgentMemoryInclusion {
+    if (value === undefined || value === null) {
+      if (fallback) return fallback
+      throw teamError('invalidAgentMemory')
+    }
+    const parsed = parseAgentMemoryInclusion(value)
+    if (!parsed) throw teamError('invalidAgentMemory')
+    return parsed
+  }
+
+  function normalizeMemoryText(value: unknown): string {
+    if (typeof value !== 'string') throw teamError('invalidAgentMemory')
+    return value
+  }
+
+  function normalizeMemoryId(value: unknown): string {
+    if (typeof value !== 'string' || value.trim().length === 0 || value.length > 200) {
+      throw teamError('invalidAgentMemory')
+    }
+    return value.trim()
+  }
+
+  function normalizeOptionalRevision(value: unknown): number | undefined {
+    if (value === undefined || value === null) return undefined
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+      throw teamError('invalidAgentMemory')
+    }
+    return value
+  }
+
+  function listMemoryCommand(record: Record<string, unknown>) {
+    const { teammateId } = resolveMemoryTeammate(record)
+    return withDatabase(() => listAgentMemories(db.connection, teammateId))
+  }
+
+  function rememberMemoryCommand(record: Record<string, unknown>): AgentMemorySummary {
+    const { teamId, teammateId } = resolveMemoryTeammate(record)
+    const inclusion = normalizeMemoryInclusion(record.inclusion, 'essential')
+    return withDatabase(() =>
+      createAgentMemory(db.connection, {
+        teamId,
+        teammateId,
+        text: normalizeMemoryText(record.text),
+        origin: 'manual',
+        inclusion,
+        at: now().toISOString(),
+        newId: () => randomUUID(),
+      }),
+    )
+  }
+
+  function updateMemoryCommand(record: Record<string, unknown>): AgentMemorySummary {
+    const { teammateId } = resolveMemoryTeammate(record)
+    const memoryId = normalizeMemoryId(record.memoryId)
+    const expectedRevision = normalizeOptionalRevision(record.expectedRevision)
+    if (expectedRevision === undefined) throw teamError('invalidAgentMemory')
+    return withDatabase(() =>
+      updateAgentMemoryText(db.connection, {
+        teammateId,
+        memoryId,
+        text: normalizeMemoryText(record.text),
+        expectedRevision,
+        at: now().toISOString(),
+      }),
+    )
+  }
+
+  function forgetMemoryCommand(record: Record<string, unknown>): { deleted: boolean } {
+    const { teammateId } = resolveMemoryTeammate(record)
+    const memoryId = normalizeMemoryId(record.memoryId)
+    const expectedRevision = normalizeOptionalRevision(record.expectedRevision)
+    const deleted = withDatabase(() =>
+      deleteAgentMemory(db.connection, { teammateId, memoryId, expectedRevision }),
+    )
+    return { deleted }
+  }
+
+  function setMemoryInclusionCommand(record: Record<string, unknown>): AgentMemorySummary {
+    const { teammateId } = resolveMemoryTeammate(record)
+    const memoryId = normalizeMemoryId(record.memoryId)
+    const inclusion = normalizeMemoryInclusion(record.inclusion)
+    const expectedSelectionRevision = normalizeOptionalRevision(record.expectedSelectionRevision)
+    return withDatabase(() =>
+      setAgentMemoryInclusion(db.connection, {
+        teammateId,
+        memoryId,
+        inclusion,
+        expectedSelectionRevision,
+        actor: 'user',
+        at: now().toISOString(),
+      }),
+    )
+  }
+
+  function applyMemoryReviewCommand(record: Record<string, unknown>) {
+    const { teammateId } = resolveMemoryTeammate(record)
+    if (!memoryReview) throw teamError('unavailable')
+    const reviewId = normalizeMemoryId(record.reviewId)
+    const selected = record.selected
+    if (!Array.isArray(selected) || !selected.every(item => typeof item === 'string')) {
+      throw teamError('invalidAgentMemory')
+    }
+    const review = memoryReview.getPending(reviewId)
+    if (review && review.teammateId !== teammateId) throw teamError('memoryReviewNotFound')
+    return memoryReview.apply(reviewId, selected)
+  }
+
+  function discardMemoryReviewCommand(record: Record<string, unknown>): { discarded: boolean } {
+    const { teammateId } = resolveMemoryTeammate(record)
+    const reviewId = normalizeMemoryId(record.reviewId)
+    const review = memoryReview?.getPending(reviewId)
+    if (review && review.teammateId !== teammateId) throw teamError('memoryReviewNotFound')
+    return { discarded: memoryReview?.discard(reviewId) ?? false }
+  }
+
+  function memoryChatClearedCommand(record: Record<string, unknown>): { discarded: boolean } {
+    const { teammateId } = resolveMemoryTeammate(record)
+    return { discarded: memoryReview?.noteChatCleared(teammateId) ?? false }
   }
 
   /** 标记队友 DM 已读（#161）：读位推进到最新消息，多窗口共享同一读数。 */
@@ -2023,6 +2193,23 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return markDmRead(record)
       case 'team.dm.markUnread':
         return markDmUnread(record)
+      // ── 助手记忆（#167） ──
+      case 'team.memory.list':
+        return listMemoryCommand(record)
+      case 'team.memory.remember':
+        return rememberMemoryCommand(record)
+      case 'team.memory.update':
+        return updateMemoryCommand(record)
+      case 'team.memory.forget':
+        return forgetMemoryCommand(record)
+      case 'team.memory.setInclusion':
+        return setMemoryInclusionCommand(record)
+      case 'team.memory.applyReview':
+        return applyMemoryReviewCommand(record)
+      case 'team.memory.discardReview':
+        return discardMemoryReviewCommand(record)
+      case 'team.memory.chatCleared':
+        return memoryChatClearedCommand(record)
       case 'team.mailbox.send':
         return sendMailbox(record)
       case 'team.mailbox.load':

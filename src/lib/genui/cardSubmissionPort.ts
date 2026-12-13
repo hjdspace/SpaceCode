@@ -9,6 +9,8 @@
 import { i18n } from '@/i18n'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useTurnStore } from '@/stores/turn'
+import { useTeamDmStore } from '@/stores/teamDm'
+import { isMemoryReviewCardId } from '@/shared/agentMemoryReviewCard'
 import {
   createGenuiCardSubmissionHost,
   type GenuiCardSubmissionHost,
@@ -45,7 +47,17 @@ export type CardSubmissionPort = (
   payload: Record<string, unknown>,
 ) => Promise<GenuiCardSubmissionResult>
 
-/** 交给卡片外壳的提交函数：外壳只知道「这张卡 + 这份 payload」。 */
+/**
+ * 交给卡片外壳的提交函数：外壳只知道「这张卡 + 这份 payload」。
+ *
+ * 后台记忆审阅卡（#167）走自己的端口：确认/取消是团队命令，不是对话提交，
+ * 不能把 review payload 当成 user 消息发给引擎。
+ */
 export function createCardSubmissionPort(): CardSubmissionPort {
-  return (card, payload) => submissionHost().submit(card, payload)
+  return (card, payload) => {
+    if (isMemoryReviewCardId(card.id)) {
+      return useTeamDmStore().submitMemoryReviewCard(card, payload)
+    }
+    return submissionHost().submit(card, payload)
+  }
 }

@@ -197,6 +197,19 @@
           <span class="row-value">{{ t('team.assignedCount', { count: form.mcpServers.length }) }}</span>
           <ChevronRight :size="14" class="row-chevron" aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          class="settings-row row-button"
+          data-testid="agent-memory"
+          @click="memoryDialogOpen = true"
+        >
+          <Brain :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.memory.rowLabel') }}</span>
+          <span class="row-value" :class="{ 'row-value-error': memoryOverflow }">
+            {{ memoryOverflow ? t('team.memory.rowOverflow') : t('team.memory.rowValue') }}
+          </span>
+          <ChevronRight :size="14" class="row-chevron" aria-hidden="true" />
+        </button>
       </div>
 
       <p v-if="errorText" class="settings-error" role="alert">{{ errorText }}</p>
@@ -290,6 +303,11 @@
       @update:model-value="onMcpServersPicked"
       @cancel="mcpPickerOpen = false"
     />
+    <TeammateMemoryDialog
+      :visible="memoryDialogOpen"
+      :teammate-id="teammateId"
+      @close="memoryDialogOpen = false"
+    />
   </div>
 </template>
 
@@ -297,6 +315,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  Brain,
   Building2,
   ChevronRight,
   Cpu,
@@ -312,6 +331,7 @@ import {
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useTeamStore } from '@/stores/team'
+import { agentMemoryApi } from '@/lib/team/agentMemoryApi'
 import { useSettingsStore } from '@/stores/settings'
 import { useMcpStore } from '@/stores/mcp'
 import { isBuiltinServer } from '@/lib/builtinMcp'
@@ -332,6 +352,7 @@ import {
   type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
+import TeammateMemoryDialog from './TeammateMemoryDialog.vue'
 import TeamListPickerDialog, { type TeamPickerGroup, type TeamPickerItem } from './TeamListPickerDialog.vue'
 import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
 
@@ -368,6 +389,20 @@ const avatar = reactive<{
 
 const avatarOpen = ref(false)
 const directoryDialogOpen = ref(false)
+const memoryDialogOpen = ref(false)
+/** 必需记忆超预算时，设置行直接提示「去清理」，不必等用户点开弹窗。 */
+const memoryOverflow = ref(false)
+
+async function refreshMemoryUsage(): Promise<void> {
+  try {
+    const list = await agentMemoryApi.list(props.teammateId)
+    memoryOverflow.value = list.usage.overflow
+  } catch {
+    memoryOverflow.value = false
+  }
+}
+
+watch(() => props.teammateId, () => { void refreshMemoryUsage() }, { immediate: true })
 const saveState = ref<'idle' | 'saving' | 'saved'>('idle')
 const errorText = ref('')
 let savedTimer: ReturnType<typeof setTimeout> | null = null
@@ -976,6 +1011,10 @@ function setAvatarFace(value: string): void {
 .row-chevron {
   flex-shrink: 0;
   color: var(--text-muted);
+}
+
+.row-value-error {
+  color: var(--error);
 }
 
 .row-icon {

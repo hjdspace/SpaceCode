@@ -35,6 +35,7 @@ import type { LoopbackMcpEntry } from '../../tools/loopbackMcpServer'
 import { getImageGenMcpEntry } from '../../imagegen/imageGenMcpServer'
 import { IMAGEGEN_MCP_SERVER_KEY } from '../../imagegen/imageGenTools'
 import { getTeamAgentMcpEntry } from '../../team/teamAgentMcpServer'
+import { getTeammateMemoryPrompt } from '../../team/agentMemories'
 import { TODO_AVAILABILITY_HINT, TODO_MCP_SERVER_KEY } from '@/shared/todoReference'
 import { TEAM_AGENT_AVAILABILITY_HINT, TEAM_AGENT_MCP_SERVER_KEY } from '@/shared/teamAgentTools'
 import { mergeRetrySettings } from './piRetrySettings'
@@ -1390,7 +1391,10 @@ export class PiSessionProcess extends EventEmitter {
           ? TEAM_AGENT_AVAILABILITY_HINT
           : ''
         : ''
-    const appendPrompt = [this.config.appendSystemPrompt, todoHint, teamHint].filter(Boolean).join('\n\n')
+    const memoryPrompt = getTeammateMemoryPrompt(this.config.teamAgentTeammateId)
+    const appendPrompt = [this.config.appendSystemPrompt, todoHint, teamHint, memoryPrompt]
+      .filter(Boolean)
+      .join('\n\n')
     if (appendPrompt) args.push('--append-system-prompt', appendPrompt)
 
     // plan 的只读语义全靠这个扩展（来路与口径见 piPlanModeExtension）：起进程时不带它，

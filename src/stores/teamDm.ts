@@ -42,6 +42,15 @@ import {
 import type { Message, TeamDeliveryMeta } from '@/types'
 import type { Session } from '@/types'
 import { DEFAULT_TEAM_ID } from '@electron/team/constants'
+import type { GenuiCardSubmissionResult } from '@/lib/genui/cardSubmission'
+import type { GenuiCardRecord } from '@/types/genui'
+import { memoryReviewIdFromCardId } from '@/shared/agentMemoryReviewCard'
+import {
+  buildAgentMemoryReviewMessage,
+  memoryReviewMessageId,
+} from '@/lib/team/agentMemoryReviewCards'
+import { agentMemoryApi } from '@/lib/team/agentMemoryApi'
+import type { AgentMemoryReviewEvent } from '@/shared/channels/team'
 
 export const useTeamDmStore = defineStore('teamDm', () => {
   const sessionStore = useChatSessionStore()
@@ -628,6 +637,108 @@ export const useTeamDmStore = defineStore('teamDm', () => {
   let deliverySubscribed = false
   let unsubscribeTurnOutcome: (() => void) | null = null
 
+  // ── 后台记忆 review（#167）──
+  //
+  // 主进程整理出候选变更后推事件，这里把审阅卡挂进对应队友的规范 DM 会话。
+  // 卡片提交走 submitMemoryReviewCard：确认才落库，取消整批丢弃。
+
+  function locateGenuiCardMessage(cardId: string): {
+    session: Session
+    messageId: string
+    cards: GenuiCardRecord[]
+  } | null {
+    for (const session of sessionStore.sessions) {
+      for (const message of session.messages) {
+        const cards = message.metadata?.genUiCards
+        if (cards?.some(card => card.id === cardId)) {
+          return { session, messageId: message.id, cards }
+        }
+      }
+    }
+    return null
+  }
+
+  function markMemoryReviewCardSubmitted(
+    cardId: string,
+    submitted: { summary: string; submittedAt: number },
+  ): void {
+    const located = locateGenuiCardMessage(cardId)
+    if (!located) return
+    const message = located.session.messages.find(item => item.id === located.messageId)
+    if (!message) return
+    turnStore.patchSessionMessage(located.session.id, located.messageId, {
+      metadata: {
+        ...message.metadata,
+        genUiCards: located.cards.map(card => (card.id === cardId ? { ...card, submitted } : card)),
+      },
+    })
+  }
+
+  async function handleMemoryReview(event: AgentMemoryReviewEvent): Promise<void> {
+    if (event.operations.length === 0) return
+    let teammate = teamStore.teammateById(event.teammateId)
+    if (!teammate) {
+      await teamStore.ensureLoaded()
+      teammate = teamStore.teammateById(event.teammateId)
+    }
+    if (!teammate) return
+    const session = await ensureDmSession(teammate)
+    const messageId = memoryReviewMessageId(event.reviewId)
+    if (session.messages.some(message => message.id === messageId)) return
+    // appendSessionMessage 的 DM sink 会同步 SQLite：重载后卡片仍在。
+    turnStore.appendSessionMessage(session.id, buildAgentMemoryReviewMessage(event))
+  }
+
+  async function submitMemoryReviewCard(
+    card: GenuiCardRecord,
+    payload: Record<string, unknown>,
+  ): Promise<GenuiCardSubmissionResult> {
+    const located = locateGenuiCardMessage(card.id)
+    const current = located?.cards.find(item => item.id === card.id) ?? card
+    if (current.submitted) return { status: 'ignored' }
+    if (!located) return { status: 'failed', reason: 'session-unavailable' }
+
+    const reviewId = typeof payload.reviewId === 'string'
+      ? payload.reviewId
+      : memoryReviewIdFromCardId(card.id)
+    if (!reviewId) return { status: 'failed', reason: 'invalid-payload' }
+    const teammateId = located.session.dmTeammateId
+    if (!teammateId) return { status: 'failed', reason: 'session-unavailable' }
+
+    const action = payload.action === 'discard' ? 'discard' : 'apply'
+    const selected = Array.isArray(payload.selected)
+      ? payload.selected.filter((item): item is string => typeof item === 'string')
+      : []
+
+    let summary: string
+    if (action === 'discard') {
+      try {
+        await agentMemoryApi.discardReview(teammateId, reviewId)
+      } catch {
+        return { status: 'failed', reason: 'send-failed' }
+      }
+      summary = i18n.global.t('team.memory.review.discarded')
+    } else {
+      try {
+        const result = await agentMemoryApi.applyReview(teammateId, reviewId, selected)
+        summary = result.applied === 0 && result.skipped === 0
+          ? i18n.global.t('team.memory.review.expired')
+          : i18n.global.t('team.memory.review.applied', {
+              applied: result.applied,
+              skipped: result.skipped,
+            })
+      } catch {
+        return { status: 'failed', reason: 'send-failed' }
+      }
+    }
+
+    markMemoryReviewCardSubmitted(card.id, { summary, submittedAt: Date.now() })
+    // 结果只留在卡片的只读摘要里：不再追加第二条聊天行，避免刷屏。
+    return { status: 'submitted', summary }
+  }
+
+  let memoryReviewSubscribed = false
+
   /** 应用级接线：投递事件与回合收口各订阅一次（幂等）。 */
   function ensureDeliveryWiring(): void {
     // 只由主窗口接管投递：引擎会话是全局的，多个窗口同时 sendMessage 会把
@@ -652,6 +763,15 @@ export const useTeamDmStore = defineStore('teamDm', () => {
         }
         void deliveryOrchestrator.handle(event).catch(err => {
           console.warn('[teamDm] delivery failed:', err)
+        })
+      })
+    }
+    if (!memoryReviewSubscribed) {
+      memoryReviewSubscribed = true
+      const subscribeReview = api.team?.onMemoryReview
+      subscribeReview?.((event) => {
+        void handleMemoryReview(event).catch(err => {
+          console.warn('[teamDm] memory review card failed:', err)
         })
       })
     }
@@ -695,5 +815,8 @@ export const useTeamDmStore = defineStore('teamDm', () => {
     markTeammateRead,
     markTeammateUnread,
     isDmActive,
+    // #167 后台记忆审阅卡：事件落卡 + 确认/取消提交端口
+    handleMemoryReview,
+    submitMemoryReviewCard,
   }
 })

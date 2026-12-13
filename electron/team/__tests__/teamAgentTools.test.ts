@@ -108,11 +108,20 @@ describe('#160 队友工具面 — 真实 MCP 协议', () => {
     return created
   }
 
-  it('lists exactly the three team tools', async () => {
+  it('lists the team tools including the five memory tools', async () => {
     const alice = createTeammate(service, 'Alice')
     const connected = await connect('sess-alice', alice.id)
     const tools = await connected.listTools()
-    expect(tools.tools.map(tool => tool.name).sort()).toEqual(['list_agents', 'list_channels', 'send_message'])
+    expect(tools.tools.map(tool => tool.name).sort()).toEqual([
+      'forget_memory',
+      'list_agents',
+      'list_channels',
+      'list_memories',
+      'remember',
+      'search_memories',
+      'send_message',
+      'set_memory_inclusion',
+    ])
   })
 
   it('list_agents exposes teammates and their status', async () => {
@@ -141,6 +150,85 @@ describe('#160 队友工具面 — 真实 MCP 协议', () => {
       expect.objectContaining({ id: channel.id, name: 'general', memberCount: 2 }),
     ])
   })
+
+  it('memory tools write, search in Chinese, move inclusion and forget', async () => {
+    const alice = createTeammate(service, 'Alice')
+    const connected = await connect('sess-alice', alice.id)
+
+    const remembered = await connected.callTool({
+      name: 'remember',
+      arguments: { text: '部署走 staging 分支', inclusion: 'essential' },
+    })
+    expect(remembered.isError).toBeFalsy()
+    const created = JSON.parse(textOf(remembered as never)) as { memory: {
+      id: string
+      text: string
+      inclusion: string
+      origin: string
+      revision: number
+      selectionRevision: number
+    } }
+    expect(created.memory).toMatchObject({
+      text: '部署走 staging 分支',
+      inclusion: 'essential',
+      origin: 'automatic',
+    })
+
+    const searched = await connected.callTool({
+      name: 'search_memories',
+      arguments: { query: 'staging' },
+    })
+    expect(searched.isError).toBeFalsy()
+    const found = JSON.parse(textOf(searched as never)) as { memories: Array<{ id: string }> }
+    expect(found.memories.map(memory => memory.id)).toContain(created.memory.id)
+
+    const listed = await connected.callTool({ name: 'list_memories', arguments: {} })
+    const list = JSON.parse(textOf(listed as never)) as {
+      essential: Array<{ id: string }>
+      usage: { essentialCount: number; budgetBytes: number }
+    }
+    expect(list.usage).toMatchObject({ essentialCount: 1, budgetBytes: 8192 })
+
+    const moved = await connected.callTool({
+      name: 'set_memory_inclusion',
+      arguments: {
+        memoryId: created.memory.id,
+        inclusion: 'searchable',
+        expectedSelectionRevision: created.memory.selectionRevision,
+      },
+    })
+    expect(moved.isError).toBeFalsy()
+    expect(JSON.parse(textOf(moved as never)).memory.inclusion).toBe('searchable')
+
+    const forgotten = await connected.callTool({
+      name: 'forget_memory',
+      arguments: { memoryId: created.memory.id, expectedRevision: created.memory.revision },
+    })
+    expect(forgotten.isError).toBeFalsy()
+    expect(JSON.parse(textOf(forgotten as never))).toMatchObject({ deleted: true })
+
+    const after = await connected.callTool({ name: 'list_memories', arguments: {} })
+    expect(JSON.parse(textOf(after as never)).usage.essentialCount).toBe(0)
+  })
+
+  it('memory writes reject a stale revision with a stable code', async () => {
+    const alice = createTeammate(service, 'Alice')
+    const connected = await connect('sess-alice', alice.id)
+    const remembered = await connected.callTool({
+      name: 'remember',
+      arguments: { text: 'release needs a changelog' },
+    })
+    const created = JSON.parse(textOf(remembered as never)) as { memory: { id: string } }
+
+    const stale = await connected.callTool({
+      name: 'forget_memory',
+      arguments: { memoryId: created.memory.id, expectedRevision: 99 },
+    })
+    // 版本不符时仓储不改动；工具面给出稳定 code 让模型重读
+    expect(stale.isError).toBe(true)
+    expect(textOf(stale as never)).toContain('memoryRevisionConflict')
+  })
+
 
   it('send_message returns accepted, persists the row and emits a delivery with author and session id', async () => {
     const alice = createTeammate(service, 'Alice')

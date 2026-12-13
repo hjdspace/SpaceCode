@@ -12,6 +12,7 @@ import { useTaskManager } from '@/composables/useTaskManager'
 import { resolveModelAliasForEngine } from '@/utils/engineModel'
 import { syncTaskStateFromToolCall } from '@/utils/taskToolSync'
 import { api } from '@/services/electronAPI'
+import { agentMemoryApi } from '@/lib/team/agentMemoryApi'
 import { errorHandler } from '@/services/errorHandler'
 import { generateSessionTitle } from '@/services/aiSessionTitle'
 import { createUuid } from '@/utils/uuid'
@@ -1490,6 +1491,15 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     const index = sessions.value.findIndex(s => s.id === sessionId)
     if (index > -1) {
       const removed = sessions.value[index]
+      // #167：删除队友规范 DM 时丢弃在途记忆整理，并让 review 游标跳过被清掉的历史。
+      if (
+        removed?.sessionType === 'teammateDm'
+        && removed.dmTeammateId
+        && !removed.dmTopic
+        && !removed.dmChannelId
+      ) {
+        void agentMemoryApi.chatCleared(removed.dmTeammateId).catch(() => {})
+      }
       sessions.value.splice(index, 1)
       if (!removed?.ephemeral) rememberDeletedSession(sessionId)
       if (currentSessionId.value === sessionId) {

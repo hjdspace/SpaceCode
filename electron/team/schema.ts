@@ -672,6 +672,52 @@ CREATE TABLE IF NOT EXISTS channel_context_state (
 );
 `
 
+/**
+ * v20（#167）：助手记忆两层制。
+ *
+ * - `agent_memories`：一条记忆属于一个队友（不按项目目录），origin 区分用户手写
+ *   与后台整理；revision 是正文乐观并发版本。
+ * - `agent_memory_selection`：inclusion（essential/searchable）独立成行，
+ *   userControlled 记录「用户亲手改过」，后台 review 永不覆盖这类选择。
+ * - FTS5 用 trigram 分词，中文子串也能命中；创建失败（SQLite 未编 FTS5）时
+ *   降级为纯 LIKE，不阻断迁移。
+ */
+const MIGRATION_V20_TABLES = `
+CREATE TABLE IF NOT EXISTS agent_memories (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  teammate_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('manual','automatic')),
+  source_turn_id TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_memories_teammate
+  ON agent_memories(teammate_id, created_at);
+
+CREATE TABLE IF NOT EXISTS agent_memory_selection (
+  memory_id TEXT PRIMARY KEY REFERENCES agent_memories(id) ON DELETE CASCADE,
+  inclusion TEXT NOT NULL CHECK(inclusion IN ('essential','searchable')),
+  user_controlled INTEGER NOT NULL DEFAULT 0 CHECK(user_controlled IN (0,1)),
+  revision INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_memory_selection_inclusion
+  ON agent_memory_selection(inclusion);
+`
+
+const MIGRATION_V20_FTS = `
+CREATE VIRTUAL TABLE IF NOT EXISTS agent_memories_fts USING fts5(
+  memory_id UNINDEXED,
+  text,
+  tokenize='trigram'
+);
+`
+
+const MIGRATION_V20 = { tables: MIGRATION_V20_TABLES, fts: MIGRATION_V20_FTS }
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -748,6 +794,17 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 19,
     up: (db) => db.exec(MIGRATION_V19),
+  },
+  {
+    version: 20,
+    up: (db) => {
+      db.exec(MIGRATION_V20.tables)
+      try {
+        db.exec(MIGRATION_V20.fts)
+      } catch {
+        // 没有 FTS5 的构建：检索走 LIKE 兜底（见 agentMemories.searchAgentMemories）。
+      }
+    },
   },
 ]
 

@@ -78,6 +78,13 @@ export type TeamErrorCode =
   | 'invalidWorkflowTrigger'
   | 'workflowTriggerNotFound'
   | 'workflowTriggerDepthExceeded'
+  // refused：助手记忆校验（#167）
+  | 'invalidAgentMemory'
+  // missing：记忆 / 待审阅 review 不存在
+  | 'memoryNotFound'
+  | 'memoryReviewNotFound'
+  // conflict：正文或 inclusion 的乐观并发校验失败
+  | 'memoryRevisionConflict'
   // unavailable：数据库连接或健康检查不可用
   | 'databaseUnavailable'
   // unavailable：迁移失败（旧数据导入拒绝启动）
@@ -140,6 +147,10 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidWorkflowTrigger: 'refused',
   workflowTriggerNotFound: 'missing',
   workflowTriggerDepthExceeded: 'refused',
+  invalidAgentMemory: 'refused',
+  memoryNotFound: 'missing',
+  memoryReviewNotFound: 'missing',
+  memoryRevisionConflict: 'conflict',
   databaseUnavailable: 'unavailable',
   migrationFailed: 'unavailable',
   unavailable: 'unavailable',

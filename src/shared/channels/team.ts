@@ -1261,6 +1261,159 @@ export interface TeamDmMessagePage {
   oldestSeq: number | null
 }
 
+// ── 助手记忆（#167）：按 teammate 作用域的两层制 ─────────────────────────
+//
+// essential：会话启动时序列化进 system prompt 的固定区块，硬预算 8 KiB；
+// searchable：只落库，模型按需用 search_memories 检索。
+// origin=manual 是用户手写，userControlled=true 是用户亲手改过 inclusion ——
+// 这两种记忆后台 review 一律不覆盖（保护规则在 electron/team/agentMemories.ts）。
+
+/** essential 注入的硬预算（UTF-8 字节）。超预算报可读错误，不静默截断。 */
+export const AGENT_MEMORY_ESSENTIAL_BUDGET_BYTES = 8 * 1024
+
+/** 单条记忆正文上限（字符）。 */
+export const AGENT_MEMORY_MAX_TEXT_LENGTH = 4_000
+
+/** search_memories 的缺省条数与上限（有界分页）。 */
+export const AGENT_MEMORY_SEARCH_DEFAULT_LIMIT = 10
+export const AGENT_MEMORY_SEARCH_MAX_LIMIT = 50
+
+export type AgentMemoryOrigin = 'manual' | 'automatic'
+export type AgentMemoryInclusion = 'essential' | 'searchable'
+/** 写 inclusion 的主体：用户（UI）与模型（工具）。用户改过的不会被 review 覆盖。 */
+export type AgentMemoryActor = 'user' | 'agent'
+
+/** 把外部输入收窄成 inclusion；未知值返回 null，由调用方决定缺省或报错。 */
+export function parseAgentMemoryInclusion(value: unknown): AgentMemoryInclusion | null {
+  return value === 'essential' || value === 'searchable' ? value : null
+}
+
+export interface AgentMemorySummary {
+  id: string
+  teamId: string
+  teammateId: string
+  text: string
+  origin: AgentMemoryOrigin
+  sourceTurnId: string | null
+  inclusion: AgentMemoryInclusion
+  userControlled: boolean
+  /** 正文版本：写正文时 +1，作为乐观并发校验。 */
+  revision: number
+  /** 选择版本：改 inclusion 时 +1，作为选择并发校验。 */
+  selectionRevision: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AgentMemoryUsage {
+  essentialCount: number
+  essentialBytes: number
+  budgetBytes: number
+  /** essential 已超出硬预算：会话启动会报可读错误，界面提示如何清理。 */
+  overflow: boolean
+  searchableCount: number
+}
+
+export interface AgentMemoryListResult {
+  essential: AgentMemorySummary[]
+  searchable: AgentMemorySummary[]
+  usage: AgentMemoryUsage
+}
+
+export interface AgentMemorySearchResult {
+  memories: AgentMemorySummary[]
+  total: number
+  hasMore: boolean
+}
+
+/** review 卡片上的一条可勾选变更（id 稳定，提交时按 id 选）。 */
+export interface AgentMemoryReviewOperation {
+  id: string
+  type: 'add' | 'update' | 'forget'
+  text?: string
+  memoryId?: string
+  inclusion?: AgentMemoryInclusion
+}
+
+/**
+ * 后台 review 的审阅事件：先给卡片，用户确认后才落库。
+ * 卡片 schema 由渲染端按 i18n 现场构建（主进程不持有界面文案）。
+ */
+export interface AgentMemoryReviewEvent {
+  reviewId: string
+  teamId: string
+  teammateId: string
+  operations: AgentMemoryReviewOperation[]
+}
+
+export interface AgentMemoryReviewApplyResult {
+  applied: number
+  skipped: number
+}
+
+export interface TeamMemoryListCommand {
+  type: 'team.memory.list'
+  teamId?: string
+  teammateId: string
+}
+
+export interface TeamMemoryRememberCommand {
+  type: 'team.memory.remember'
+  teamId?: string
+  teammateId: string
+  text: string
+  inclusion?: AgentMemoryInclusion
+}
+
+export interface TeamMemoryUpdateCommand {
+  type: 'team.memory.update'
+  teamId?: string
+  teammateId: string
+  memoryId: string
+  text: string
+  expectedRevision: number
+}
+
+export interface TeamMemoryForgetCommand {
+  type: 'team.memory.forget'
+  teamId?: string
+  teammateId: string
+  memoryId: string
+  expectedRevision?: number
+}
+
+export interface TeamMemorySetInclusionCommand {
+  type: 'team.memory.setInclusion'
+  teamId?: string
+  teammateId: string
+  memoryId: string
+  inclusion: AgentMemoryInclusion
+  expectedSelectionRevision?: number
+}
+
+export interface TeamMemoryApplyReviewCommand {
+  type: 'team.memory.applyReview'
+  teamId?: string
+  teammateId: string
+  reviewId: string
+  /** 勾选的 operation id；空数组等于取消。 */
+  selected: string[]
+}
+
+export interface TeamMemoryDiscardReviewCommand {
+  type: 'team.memory.discardReview'
+  teamId?: string
+  teammateId: string
+  reviewId: string
+}
+
+/** 清空队友 DM：丢弃在途 review，并把 review 游标推到最新。 */
+export interface TeamMemoryChatClearedCommand {
+  type: 'team.memory.chatCleared'
+  teamId?: string
+  teammateId: string
+}
+
 export type TeamCommand =
   | TeamStateCommand
   | TeamHealthCommand
@@ -1322,6 +1475,15 @@ export type TeamCommand =
   | TeamWorkflowTriggerListCommand
   | TeamWorkflowRunScheduledCommand
   | TeamWorkflowRunTriggeredCommand
+  // ── 助手记忆（#167） ──
+  | TeamMemoryListCommand
+  | TeamMemoryRememberCommand
+  | TeamMemoryUpdateCommand
+  | TeamMemoryForgetCommand
+  | TeamMemorySetInclusionCommand
+  | TeamMemoryApplyReviewCommand
+  | TeamMemoryDiscardReviewCommand
+  | TeamMemoryChatClearedCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -1355,6 +1517,12 @@ export type TeamCommandValue =
   | WorkflowScheduleSummary
   | WorkflowTriggerSummary
   | WorkflowTriggerSummary[]
+  | AgentMemorySummary
+  | AgentMemoryListResult
+  | AgentMemorySearchResult
+  | AgentMemoryReviewApplyResult
+  | { deleted: boolean }
+  | { discarded: boolean }
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。
@@ -1406,6 +1574,14 @@ export const teamNamespace = defineNamespace({
     onChannelApproval: {
       channel: 'channelApproval',
       args: [] as unknown as [event: ChannelApprovalEvent],
+    },
+    /**
+     * 后台记忆 review（#167）：主进程整理出候选变更后推送，
+     * 渲染端渲染成 GenUI 审阅卡；用户确认前不写库。
+     */
+    onMemoryReview: {
+      channel: 'memoryReview',
+      args: [] as unknown as [event: AgentMemoryReviewEvent],
     },
   },
 })

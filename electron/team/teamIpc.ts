@@ -13,6 +13,7 @@ import {
   teamNamespace,
   type ChannelApprovalEvent,
   type ChannelTaskEvent,
+  type AgentMemoryReviewEvent,
   type TeamProjectionEvent,
   type TeamResult,
 } from '@/shared/channels/team'
@@ -52,6 +53,15 @@ export function broadcastChannelApproval(event: ChannelApprovalEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send(TEAM_EVENTS.onChannelApproval, event)
+    }
+  }
+}
+
+/** 把后台记忆 review 的候选变更推给所有窗口（#167）；渲染端渲染成审阅卡。 */
+export function broadcastMemoryReview(event: AgentMemoryReviewEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(TEAM_EVENTS.onMemoryReview, event)
     }
   }
 }

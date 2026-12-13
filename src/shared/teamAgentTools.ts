@@ -37,6 +37,10 @@ export type TeamAgentErrorCode =
   | 'teammateArchived'
   /** 接力深度超过上限（消息已落库并抄送 Router，但不再投递） */
   | 'relayLimit'
+  /** 记忆不存在 / 并发版本冲突 / 参数非法（#167） */
+  | 'memoryNotFound'
+  | 'memoryRevisionConflict'
+  | 'invalidMemory'
 
 /** list_agents 返回的运行态（与 OpenBot 的 working / queued / ready 对齐）。 */
 export type TeamAgentRuntimeStatus = 'working' | 'queued' | 'ready'
@@ -68,7 +72,8 @@ export interface TeamAgentChannelEntry {
 export const TEAM_AGENT_AVAILABILITY_HINT = [
   '# Teammate collaboration',
   'You are one teammate among several in the user\'s personal team. You can hand work to other teammates and they can hand work to you.',
-  `Use the \`${TEAM_AGENT_MCP_SERVER_KEY}\` MCP server (tools prefixed with \`${TEAM_AGENT_MCP_TOOL_PREFIX}\`): list_agents (who exists and who is busy), list_channels (shared channels, read-only), send_message (queue a message, task or result for one or more teammates).`,
+  `Use the \`${TEAM_AGENT_MCP_SERVER_KEY}\` MCP server (tools prefixed with \`${TEAM_AGENT_MCP_TOOL_PREFIX}\`): list_agents (who exists and who is busy), list_channels (shared channels, read-only), send_message (queue a message, task or result for one or more teammates), remember / search_memories / list_memories / set_memory_inclusion / forget_memory (your own durable memory about this user).`,
+  'Memory: when the user says to remember a durable fact, call remember. Keep essential memories for a few facts you must know before replying; use searchable for the rest and call search_memories when older context may matter. Memory writes carry revisions: if a write is rejected with memoryRevisionConflict, list_memories and retry with the current revision.',
   'Before delegating, call list_agents and choose a teammate whose role fits. Give the whole brief: the recipient does not see the user\'s conversation with you.',
   'When you receive a teammate message that expects a result, finish the whole request, then send a concise result back with send_message: recipientAgentIds [sender id], replyToMessageId <message id>, expectsReply false. If you end the turn without calling send_message, your final answer is sent back to the sender automatically, so still write it for them.',
   'Never reply with a bare acknowledgement. If you are blocked, say what blocks you and the one action that unblocks it. Do not repeat the same request to the same teammate.',

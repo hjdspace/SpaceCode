@@ -18,11 +18,25 @@ import type { TeamDatabase } from './database'
 import { listChannelMembersRow, listChannelRows } from './channels'
 import { listTeammateRows, rowToTeammate, type TeammateRow } from './teammates'
 import {
+  createAgentMemory,
+  deleteAgentMemory,
+  getAgentMemory,
+  listAgentMemories,
+  searchAgentMemories,
+  setAgentMemoryInclusion,
+} from './agentMemories'
+import {
+  AGENT_MEMORY_MAX_TEXT_LENGTH,
+  AGENT_MEMORY_SEARCH_DEFAULT_LIMIT,
+  AGENT_MEMORY_SEARCH_MAX_LIMIT,
   ROUTER_TEAMMATE_ID,
   TEAM_MAILBOX_RELAY_LIMIT,
+  type AgentMemoryInclusion,
+  type AgentMemorySummary,
   type MailboxAttachment,
   type TeamMailboxSendResult,
   type TeammateSummary,
+  parseAgentMemoryInclusion,
 } from '@/shared/channels/team'
 import {
   TEAM_AGENT_MAX_PATHS,
@@ -103,6 +117,66 @@ export const TEAM_AGENT_MCP_TOOLS: LoopbackMcpToolDefinition[] = [
       'List the active shared channels: id, name, purpose and memberCount. Read-only; use send_message for direct teammate work.',
     inputSchema: { ...OBJECT_SCHEMA, properties: {} },
   },
+  {
+    name: 'remember',
+    description:
+      'Store one durable fact about the user in your own memory. Use essential for a few facts you must know before replying in a new session; use searchable for everything else (retrieved with search_memories). Never store secrets or one-off task details.',
+    inputSchema: {
+      ...OBJECT_SCHEMA,
+      properties: {
+        text: { type: 'string', minLength: 1, maxLength: AGENT_MEMORY_MAX_TEXT_LENGTH },
+        inclusion: { type: 'string', enum: ['essential', 'searchable'] },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'search_memories',
+    description:
+      'Search your durable memories by text. Works for Chinese and English. Results are bounded and paged with limit/offset.',
+    inputSchema: {
+      ...OBJECT_SCHEMA,
+      properties: {
+        query: { type: 'string', minLength: 1 },
+        limit: { type: 'integer', minimum: 1, maximum: AGENT_MEMORY_SEARCH_MAX_LIMIT },
+        offset: { type: 'integer', minimum: 0 },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'list_memories',
+    description:
+      'List your memories grouped as essential and searchable, with the essential byte budget usage.',
+    inputSchema: { ...OBJECT_SCHEMA, properties: {} },
+  },
+  {
+    name: 'set_memory_inclusion',
+    description:
+      'Move a memory between essential (injected at session start) and searchable (retrieved on demand). Pass the current selectionRevision from list_memories; a stale revision is rejected.',
+    inputSchema: {
+      ...OBJECT_SCHEMA,
+      properties: {
+        memoryId: { type: 'string', minLength: 1 },
+        inclusion: { type: 'string', enum: ['essential', 'searchable'] },
+        expectedSelectionRevision: { type: 'integer', minimum: 1 },
+      },
+      required: ['memoryId', 'inclusion'],
+    },
+  },
+  {
+    name: 'forget_memory',
+    description:
+      'Delete one of your memories. Pass the current revision from list_memories; a stale revision is rejected.',
+    inputSchema: {
+      ...OBJECT_SCHEMA,
+      properties: {
+        memoryId: { type: 'string', minLength: 1 },
+        expectedRevision: { type: 'integer', minimum: 1 },
+      },
+      required: ['memoryId'],
+    },
+  },
 ]
 
 export const TEAM_AGENT_MCP_TOOL_NAMES = TEAM_AGENT_MCP_TOOLS.map(tool => tool.name)
@@ -124,6 +198,9 @@ const ERROR_TEXT: Record<TeamAgentErrorCode, string> = {
   teammateNotFound: 'No teammate with that id. Call list_agents for the current ids.',
   teammateArchived: 'That teammate is archived and cannot receive messages. Choose another teammate from list_agents.',
   relayLimit: `The handoff chain reached its limit of ${TEAM_MAILBOX_RELAY_LIMIT} relays. The message was recorded for audit and copied to the Router, but it was not delivered. Give your result to the Router or to the user instead of continuing the chain.`,
+  memoryNotFound: 'No memory with that id. Call list_memories for the current ids.',
+  memoryRevisionConflict: 'The memory changed since you read it. Call list_memories and retry with the current revision.',
+  invalidMemory: 'Check text, inclusion, memoryId and the revision values.',
 }
 
 function failCode(code: TeamAgentErrorCode, detail?: string): LoopbackMcpToolResult {
@@ -210,6 +287,8 @@ function mapDomainError(err: unknown): LoopbackMcpToolResult {
         return failCode('relayLimit')
       case 'invalidMailboxMessage':
         return failCode('refused', 'Check recipientAgentIds, replyToMessageId and expectsReply.')
+      case 'invalidAgentMemory':
+        return failCode('invalidMemory')
       default:
         return fail(err.code)
     }
@@ -338,6 +417,142 @@ function callListChannels(context: TeamAgentToolContext, host: TeamAgentToolHost
   return text({ channels })
 }
 
+function resolveMemorySender(
+  context: TeamAgentToolContext,
+  host: TeamAgentToolHost,
+): { teammateId: string; teamId: string } | LoopbackMcpToolResult {
+  const teammateId = context.teammateId
+  if (!teammateId) return failCode('refused', 'Team tools are only available in a teammate DM session.')
+  const sender = teammateRowByAnyTeam(host.db.connection, teammateId)
+  if (!sender) return failCode('teammateNotFound', 'The sender is not a teammate of this team.')
+  return { teammateId, teamId: sender.teamId }
+}
+
+function memoryInclusion(value: unknown): AgentMemoryInclusion {
+  return parseAgentMemoryInclusion(value) ?? 'essential'
+}
+
+function callRemember(
+  args: Record<string, unknown>,
+  context: TeamAgentToolContext,
+  host: TeamAgentToolHost,
+): LoopbackMcpToolResult {
+  const sender = resolveMemorySender(context, host)
+  if ('content' in sender) return sender
+  const row = teammateRowByAnyTeam(host.db.connection, sender.teammateId)
+  if (row?.archivedAt !== null) return failCode('teammateArchived')
+  if (typeof args.text !== 'string' || args.text.trim().length === 0) {
+    return failCode('invalidMemory', 'text must be a non-empty string.')
+  }
+  try {
+    const memory = createAgentMemory(host.db.connection, {
+      teamId: sender.teamId,
+      teammateId: sender.teammateId,
+      text: args.text,
+      origin: 'automatic',
+      inclusion: memoryInclusion(args.inclusion),
+      at: (host.now?.() ?? new Date()).toISOString(),
+      newId: () => `mem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    })
+    return text({ memory })
+  } catch (err) {
+    return mapDomainError(err)
+  }
+}
+
+function callSearchMemories(
+  args: Record<string, unknown>,
+  context: TeamAgentToolContext,
+  host: TeamAgentToolHost,
+): LoopbackMcpToolResult {
+  const sender = resolveMemorySender(context, host)
+  if ('content' in sender) return sender
+  try {
+    return text(searchAgentMemories(host.db.connection, {
+      teammateId: sender.teammateId,
+      query: args.query,
+      limit: args.limit ?? AGENT_MEMORY_SEARCH_DEFAULT_LIMIT,
+      offset: args.offset,
+    }))
+  } catch (err) {
+    return mapDomainError(err)
+  }
+}
+
+function callListMemories(
+  context: TeamAgentToolContext,
+  host: TeamAgentToolHost,
+): LoopbackMcpToolResult {
+  const sender = resolveMemorySender(context, host)
+  if ('content' in sender) return sender
+  try {
+    return text(listAgentMemories(host.db.connection, sender.teammateId))
+  } catch (err) {
+    return mapDomainError(err)
+  }
+}
+
+function callSetMemoryInclusion(
+  args: Record<string, unknown>,
+  context: TeamAgentToolContext,
+  host: TeamAgentToolHost,
+): LoopbackMcpToolResult {
+  const sender = resolveMemorySender(context, host)
+  if ('content' in sender) return sender
+  if (typeof args.memoryId !== 'string' || args.memoryId.trim() === '') {
+    return failCode('invalidMemory', 'memoryId is required.')
+  }
+  if (args.inclusion !== 'essential' && args.inclusion !== 'searchable') {
+    return failCode('invalidMemory', 'inclusion must be essential or searchable.')
+  }
+  try {
+    const memory: AgentMemorySummary = setAgentMemoryInclusion(host.db.connection, {
+      teammateId: sender.teammateId,
+      memoryId: args.memoryId,
+      inclusion: args.inclusion,
+      expectedSelectionRevision: typeof args.expectedSelectionRevision === 'number'
+        ? args.expectedSelectionRevision
+        : undefined,
+      actor: 'agent',
+      at: (host.now?.() ?? new Date()).toISOString(),
+    })
+    return text({ memory })
+  } catch (err) {
+    return mapDomainError(err)
+  }
+}
+
+function callForgetMemory(
+  args: Record<string, unknown>,
+  context: TeamAgentToolContext,
+  host: TeamAgentToolHost,
+): LoopbackMcpToolResult {
+  const sender = resolveMemorySender(context, host)
+  if ('content' in sender) return sender
+  if (typeof args.memoryId !== 'string' || args.memoryId.trim() === '') {
+    return failCode('invalidMemory', 'memoryId is required.')
+  }
+  try {
+    const current = getAgentMemory(host.db.connection, sender.teammateId, args.memoryId)
+    if (!current) return failCode('memoryNotFound', `No memory ${args.memoryId} to delete.`)
+    if (
+      typeof args.expectedRevision === 'number'
+      && current.revision !== args.expectedRevision
+    ) {
+      return failCode('memoryRevisionConflict')
+    }
+    const deleted = deleteAgentMemory(host.db.connection, {
+      teammateId: sender.teammateId,
+      memoryId: args.memoryId,
+      expectedRevision: current.revision,
+    })
+    if (!deleted) return failCode('memoryRevisionConflict')
+    return text({ deleted: true, memoryId: args.memoryId })
+  } catch (err) {
+    return mapDomainError(err)
+  }
+}
+
 /**
  * 分发一次 tools/call。业务失败一律回 isError + 稳定 code，让模型自己纠正，
  * 而不是抛 JSON-RPC 错误（两个引擎都会把它变成一句无信息量的「工具调用失败」）。
@@ -356,6 +571,16 @@ export async function callTeamAgentTool(
       return callListAgents(context, host)
     case 'list_channels':
       return callListChannels(context, host)
+    case 'remember':
+      return callRemember(args, context, host)
+    case 'search_memories':
+      return callSearchMemories(args, context, host)
+    case 'list_memories':
+      return callListMemories(context, host)
+    case 'set_memory_inclusion':
+      return callSetMemoryInclusion(args, context, host)
+    case 'forget_memory':
+      return callForgetMemory(args, context, host)
     default:
       return fail(`Unknown tool "${name}". Available tools: ${TEAM_AGENT_MCP_TOOL_NAMES.join(', ')}.`)
   }

@@ -38,6 +38,7 @@ import type { LoopbackMcpEntry } from '../tools/loopbackMcpServer'
 import { getImageGenMcpEntry } from '../imagegen/imageGenMcpServer'
 import { IMAGEGEN_MCP_SERVER_KEY } from '../imagegen/imageGenTools'
 import { getTeamAgentMcpEntry } from '../team/teamAgentMcpServer'
+import { getTeammateMemoryPrompt } from '../team/agentMemories'
 import { TEAM_AGENT_AVAILABILITY_HINT, TEAM_AGENT_MCP_SERVER_KEY } from '@/shared/teamAgentTools'
 import { TODO_AVAILABILITY_HINT, TODO_MCP_SERVER_KEY } from '@/shared/todoReference'
 import { getOfficeCliInstallDir, syncInstalledOfficeCli } from '../tools/officeCliService'
@@ -1740,6 +1741,8 @@ export class SessionProcess extends EventEmitter {
         : ''
 
     const teamHint = teamToolsInjected ? TEAM_AGENT_AVAILABILITY_HINT : ''
+    // #167 助手记忆：essential 层随会话启动注入；超 8 KiB 时这里是可读错误块。
+    const memoryPrompt = getTeammateMemoryPrompt(config.teamAgentTeammateId)
 
     const askUserGuidance = [
       'When you need to ask the user clarifying questions, present choices, or gather preferences, you MUST use the AskUserQuestion tool instead of writing questions as plain text.',
@@ -1752,6 +1755,7 @@ export class SessionProcess extends EventEmitter {
       browserUseHint,
       todoHint,
       teamHint,
+      memoryPrompt,
       config.askUserQuestionGuidance === false ? '' : askUserGuidance,
     ].filter(Boolean)
     args.push('--append-system-prompt', appendParts.join('\n\n'))

@@ -87,7 +87,10 @@ import { truncateTeammateInstructions, type SuperAgentTeammateRosterEntry } from
 import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize'
 import { TeamDatabaseError, formatTeamDatabaseErrorDetail } from './team/database'
 import { createTeamService } from './team/service'
-import { registerTeamIPCHandlers, broadcastChannelTask, broadcastChannelApproval } from './team/teamIpc'
+import { registerTeamIPCHandlers, broadcastChannelTask, broadcastChannelApproval, broadcastMemoryReview } from './team/teamIpc'
+import { bindAgentMemoryDatabase } from './team/agentMemories'
+import { agentMemoryReviewCursorPath, createAgentMemoryReviewService } from './team/agentMemoryReview'
+import { createAgentMemoryReviewCompleter } from './team/agentMemoryReviewModel'
 import { registerQueueIPCHandlers } from './team/queueIpc'
 import { createQueueService } from './team/queueService'
 import { judgeUnresolvedDeliveries } from './team/queueRecovery'
@@ -500,6 +503,22 @@ app.whenReady().then(async () => {
         warn('Workflow', `Trigger dispatch failed | ${err instanceof Error ? err.message : String(err)}`)
       })
     }
+    // #167 助手记忆：会话启动注入与后台 review 都挂在团队库上。
+    bindAgentMemoryDatabase(teamDb.connection)
+    const memoryReviewCompleter = createAgentMemoryReviewCompleter()
+    const memoryReview = memoryReviewCompleter
+      ? createAgentMemoryReviewService({
+          db: teamDb,
+          cursorPath: agentMemoryReviewCursorPath(resolve(app.getPath('userData'), 'team')),
+          complete: memoryReviewCompleter,
+          onReviewReady: broadcastMemoryReview,
+          logger: {
+            info: (...args: unknown[]) => info('MemoryReview', args.map(String).join(' ')),
+            warn: (...args: unknown[]) => warn('MemoryReview', args.map(String).join(' ')),
+            debug: (...args: unknown[]) => debug('MemoryReview', args.map(String).join(' ')),
+          },
+        })
+      : null
     const teamService = createTeamService({
       db: teamDb,
       // #160 自动回流：门面写入成功后的投递事件经同一条广播通道推给收件人 DM。
@@ -555,6 +574,9 @@ app.whenReady().then(async () => {
       onChannelApprovalChanged: (approval) => {
         broadcastChannelApproval({ channelId: approval.channelId, approval })
       },
+      // #167 后台 review：只观察规范 DM 的 assistant 回合，卡片确认前不写库。
+      onDmMessagesAppended: infoPayload => memoryReview?.noteMessagesAppended(infoPayload),
+      memoryReview,
       // #163 队友步骤真的跑一次引擎回合：人格/模型/目录来自队友档案。
       stepRunner: createWorkflowStepRunner({
         loadConfig: loadEngineSessionConfig,

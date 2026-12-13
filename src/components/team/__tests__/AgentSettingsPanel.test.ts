@@ -27,6 +27,7 @@ const H = vi.hoisted(() => ({
     enabled: boolean
     _source?: string
   }>,
+  teamCommand: vi.fn(async (_command: unknown): Promise<unknown> => ({ ok: true, value: null })),
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -72,6 +73,7 @@ vi.mock('@/services/electronAPI', () => ({
   api: {
     selectFolder: H.selectFolder,
     skills: { getSkills: H.getSkills, getBundledSkills: H.getBundledSkills },
+    team: { command: H.teamCommand },
   },
 }))
 
@@ -129,6 +131,17 @@ beforeEach(() => {
   H.getBundledSkills.mockResolvedValue(null)
   H.fetchServers.mockClear()
   H.serverList = []
+  H.teamCommand.mockReset()
+  H.teamCommand.mockResolvedValue({
+    ok: true,
+    value: { essential: [], searchable: [], usage: {
+      essentialCount: 0,
+      essentialBytes: 0,
+      budgetBytes: 8192,
+      overflow: false,
+      searchableCount: 0,
+    } },
+  })
 })
 
 describe('AgentSettingsPanel', () => {
@@ -140,6 +153,7 @@ describe('AgentSettingsPanel', () => {
     expect(wrapper.find('[data-testid="agent-skills"]').text()).toContain('team.assignedCount:2')
     expect(wrapper.find('[data-testid="agent-mcp"]').text()).toContain('team.assignedCount:1')
     expect(wrapper.find('[data-testid="agent-directories"]').text()).toContain('/repo/docs')
+    expect(wrapper.find('[data-testid="agent-memory"]').text()).toContain('team.memory')
   })
 
   it('切换权限档位发出 permissionProfile patch', async () => {
@@ -246,5 +260,40 @@ describe('AgentSettingsPanel', () => {
     expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
       directoryBindings: ['/repo/assets'],
     })
+  })
+
+  it('记忆行打开记忆弹窗：essential/searchable 分组与预算用量', async () => {
+    H.teamCommand.mockResolvedValue({
+      ok: true,
+      value: {
+        essential: [{
+          id: 'mem-1', teamId: 'team-default', teammateId: 'tm-1',
+          text: 'deploy goes through staging', origin: 'manual', sourceTurnId: null,
+          inclusion: 'essential', userControlled: false, revision: 1, selectionRevision: 1,
+          createdAt: '2026-12-13T09:00:00.000Z', updatedAt: '2026-12-13T09:00:00.000Z',
+        }],
+        searchable: [{
+          id: 'mem-2', teamId: 'team-default', teammateId: 'tm-1',
+          text: 'changelog before release', origin: 'automatic', sourceTurnId: null,
+          inclusion: 'searchable', userControlled: false, revision: 1, selectionRevision: 1,
+          createdAt: '2026-12-13T09:00:00.000Z', updatedAt: '2026-12-13T09:00:00.000Z',
+        }],
+        usage: {
+          essentialCount: 1,
+          essentialBytes: 120,
+          budgetBytes: 8192,
+          overflow: false,
+          searchableCount: 1,
+        },
+      },
+    })
+    const wrapper = mountPanel()
+    await wrapper.find('[data-testid="agent-memory"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(dom('agent-memory-dialog')).toBeTruthy()
+      expect(dom('agent-memory-dialog').text()).toContain('deploy goes through staging')
+      expect(dom('agent-memory-dialog').text()).toContain('changelog before release')
+    })
+    expect(H.teamCommand).toHaveBeenCalledWith({ type: 'team.memory.list', teammateId: 'tm-1' })
   })
 })
