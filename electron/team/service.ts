@@ -1816,7 +1816,34 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return createWorkflowExecutor({
       db: db.connection,
       now,
-      hooks: { runStep: stepRunner, runNode: graphNodeRunner, runOutput: outputRunner },
+      hooks: {
+        runStep: stepRunner,
+        runNode: graphNodeRunner,
+        runOutput: async (params) => {
+          if (params.node.fields.target === 'chat-channel') {
+            const channelId = params.node.fields.channelId
+            if (typeof channelId !== 'string' || !channelId.trim()) {
+              return { status: 'failed', failReason: 'A team channel must be selected' }
+            }
+            const template = String(params.node.fields.message ?? '').trim()
+            const output = params.previousSummary ?? ''
+            const body = template
+              ? template.replace(/\{\{output\}\}/g, output).replace(/\{\{summary\}\}/g, output)
+              : output
+            if (!body.trim()) return { status: 'failed', failReason: 'Output message is empty' }
+            sendChannelMessage({
+              channelId,
+              messageId: randomUUID(),
+              authorId: `workflow:${params.runId}`,
+              authorKind: 'agent',
+              body,
+            })
+            return { status: 'completed', outputSummary: body.slice(0, 500) }
+          }
+          if (outputRunner) return outputRunner(params)
+          return { status: 'failed', failReason: `No runner is configured for ${String(params.node.fields.target ?? 'output')} outputs` }
+        },
+      },
     })
   }
 

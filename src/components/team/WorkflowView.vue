@@ -141,6 +141,7 @@
             :key="store.selected.id"
             :graph="store.selected.graph"
             :teammates="teamStore.teammates.filter((teammate) => teammate.archivedAt === null)"
+            :channels="channelStore.channels.map(({ channel }) => ({ id: channel.id, name: channel.name }))"
             @change="saveGraph"
           />
 
@@ -193,6 +194,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Pause, Pencil, Play, Plus, Trash2 } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
+import { useChannelStore } from '@/stores/channel'
 import { useTeamWorkflowStore } from '@/stores/teamWorkflow'
 import { useWorkflowRunStore } from '@/stores/workflowRun'
 import WorkflowDefinitionEditor from './WorkflowDefinitionEditor.vue'
@@ -208,6 +210,7 @@ type DetailTab = 'steps' | 'run' | 'schedule' | 'trigger' | 'webhook'
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
+const channelStore = useChannelStore()
 const store = useTeamWorkflowStore()
 const runStore = useWorkflowRunStore()
 
@@ -454,7 +457,7 @@ watch(() => store.selectedId, (workflowId) => {
 })
 
 onMounted(async () => {
-  await Promise.all([store.load(), teamStore.ensureLoaded()])
+  await Promise.all([store.load(), teamStore.ensureLoaded(), channelStore.ensureLoaded()])
   showTemplates.value = store.workflows.length === 0
   const workflow = store.selected
   if (workflow) {

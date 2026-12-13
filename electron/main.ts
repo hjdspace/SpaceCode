@@ -667,7 +667,13 @@ app.whenReady().then(async () => {
         if (node.fields.target !== 'notify') {
           return { status: 'failed', failReason: `Output target is not supported: ${String(node.fields.target ?? '')}` }
         }
-        const message = String(node.fields.message ?? '').trim() || previousSummary || previousRef || ''
+        const template = String(node.fields.message ?? '').trim()
+        const output = previousSummary ?? previousRef ?? ''
+        const hasOutputToken = /\{\{(?:output|summary)\}\}/.test(template)
+        const message = template
+          ? template.replace(/\{\{output\}\}/g, output).replace(/\{\{summary\}\}/g, output)
+            + (output && !hasOutputToken ? `\n\n${output}` : '')
+          : output
         if (!message) return { status: 'failed', failReason: 'Output message is empty' }
         showNotificationPopup({
           title: String(node.fields.title ?? 'Workflow'),

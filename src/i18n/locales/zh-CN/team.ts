@@ -248,6 +248,7 @@ export default {
   workflowTriggerFileChange: '文件变更',
   workflowOutputNotify: '通知',
   workflowOutputChannel: '会话',
+  workflowOutputChannelPlaceholder: '选择频道',
   workflowOutputFile: '文件',
   workflowOutputGitHub: 'GitHub',
   workflowOutputDiscord: 'Discord',

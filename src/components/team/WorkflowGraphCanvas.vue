@@ -126,7 +126,15 @@
             </label>
             <label v-for="name in extraFields(data.kind)" :key="name" class="node-field">
               <span>{{ extraFieldLabel(name) }}</span>
-              <textarea v-model="data.fields[name]" :rows="name === 'system' || name === 'task' ? 3 : 1" @pointerdown.stop />
+              <select
+                v-if="data.kind === 'output' && name === 'channelId' && data.fields.target === 'chat-channel'"
+                v-model="data.fields[name]"
+                @pointerdown.stop
+              >
+                <option value="">{{ t('team.workflowOutputChannelPlaceholder') }}</option>
+                <option v-for="channel in channels" :key="channel.id" :value="channel.id">{{ channel.name }}</option>
+              </select>
+              <textarea v-else v-model="data.fields[name]" :rows="name === 'system' || name === 'task' ? 3 : 1" @pointerdown.stop />
             </label>
             <template v-if="data.kind === 'condition'">
               <Handle id="yes" type="source" :position="Position.Right" :style="{ top: '35%' }" />
@@ -178,9 +186,15 @@ interface WorkflowTeammateOption {
   name: string
 }
 
+interface WorkflowChannelOption {
+  id: string
+  name: string
+}
+
 const props = defineProps<{
   graph: WorkflowGraph
   teammates: WorkflowTeammateOption[]
+  channels: WorkflowChannelOption[]
 }>()
 
 const emit = defineEmits<{ change: [graph: WorkflowGraph] }>()

@@ -248,6 +248,7 @@ export default {
   workflowTriggerFileChange: 'File change',
   workflowOutputNotify: 'Notification',
   workflowOutputChannel: 'Conversation',
+  workflowOutputChannelPlaceholder: 'Select a channel',
   workflowOutputFile: 'File',
   workflowOutputGitHub: 'GitHub',
   workflowOutputDiscord: 'Discord',
