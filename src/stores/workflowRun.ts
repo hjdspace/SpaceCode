@@ -44,7 +44,7 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
   const loading = ref(false)
 
   /** 启动工作流运行。 */
-  async function startRun(workflowId: string): Promise<boolean> {
+  async function startRun(workflowId: string, payload?: string): Promise<boolean> {
     if (!workflowId) return false
     loading.value = true
     lastError.value = null
@@ -52,6 +52,7 @@ export const useWorkflowRunStore = defineStore('workflowRun', () => {
       const result = await api.team.commandAsync({
         type: 'team.workflow.run',
         workflowId,
+        ...(payload ? { payload } : {}),
       })
       if (result.ok) {
         currentRun.value = result.value as WorkflowRunSummary

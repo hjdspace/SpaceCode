@@ -170,7 +170,7 @@ export interface WorkflowRunSnapshot {
  */
 export function buildWorkflowRunSnapshot(
   workflow: WorkflowSummary,
-  options: { appendInstruction?: string } = {},
+  options: { appendInstruction?: string; inputData?: string } = {},
 ): WorkflowRunSnapshot {
   const snapshotSteps = workflow.steps.map((step) => ({
     position: step.position,
@@ -203,6 +203,7 @@ export function buildWorkflowRunSnapshot(
     steps: snapshotSteps,
     graph: snapshotGraph,
     graphRuntime,
+    ...(options.inputData ? { workflowInput: options.inputData } : {}),
   })
   const snapshot = JSON.parse(snapshotJson) as { steps: unknown[] }
   return {

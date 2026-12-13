@@ -47,7 +47,7 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplate[] = [
     descriptionKey: 'workflowTemplateAnswerIssuesDescription',
     graph: (teammateId) => ({
       nodes: [
-        node('issue', 'trigger', 0, 60, { trigger: 'github', event: 'issue.opened', filters: 'notBot' }),
+        node('issue', 'trigger', 0, 60, { trigger: 'github', event: 'issue.opened' }),
         node('triage', 'agent', 440, 0, { agentId: teammateId, task: 'Read the new issue, identify a likely cause, draft a concise friendly reply, and choose one label.' }),
         node('reply', 'output', 920, -160, { target: 'github', action: 'comment', item: 'event', repository: 'trigger' }),
         node('label', 'output', 920, 240, { target: 'github', action: 'label.add', item: 'event', repository: 'trigger', labelsFrom: 'agent', labels: 'bug\nquestion\nenhancement' }),

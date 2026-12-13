@@ -10,9 +10,9 @@
  * All window creation, tray, menu, and IPC handler logic lives in
  * dedicated modules under electron/windows/ and electron/ipc/.
  */
-import { app, globalShortcut, BrowserWindow, ipcMain, session, dialog } from 'electron'
-import { resolve } from 'path'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { app, globalShortcut, BrowserWindow, ipcMain, session, dialog, safeStorage, shell } from 'electron'
+import { dirname, isAbsolute, relative, resolve } from 'path'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { config } from 'dotenv'
 import { TerminalManager } from './infra/terminalManager'
@@ -99,6 +99,7 @@ import { createWorkflowScheduler } from './team/workflowScheduler'
 import { createWorkflowTriggerDispatcher } from './team/workflowTriggerDispatcher'
 import { listEnabledTriggerRowsBySource } from './team/workflowTriggers'
 import { createWorkflowGraphNodeRunner, createWorkflowStepRunner } from './team/workflowStepRunner'
+import { WorkflowGithubConnector } from './team/workflowGithub'
 import { showNotificationPopup } from './infra/notificationService'
 import { createAutomationRunner, type AutomationTeammate } from './automation/runner'
 import { createAutomationService, type AutomationService } from './automation/service'
@@ -536,8 +537,28 @@ app.whenReady().then(async () => {
       : null
     // #169 webhook secret：safeStorage 加密后落库，明文只在创建/轮换时回一次。
     const webhookCipher = createSafeStorageWebhookCipher()
+    const workflowGithubTokenPath = resolve(app.getPath('userData'), 'workflow-github-token')
+    const workflowGithub = new WorkflowGithubConnector({
+      readToken: () => {
+        if (!existsSync(workflowGithubTokenPath) || !safeStorage.isEncryptionAvailable()) return null
+        try {
+          return safeStorage.decryptString(readFileSync(workflowGithubTokenPath))
+        } catch {
+          return null
+        }
+      },
+      writeToken: (token) => {
+        if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure storage is unavailable')
+        writeFileSync(workflowGithubTokenPath, safeStorage.encryptString(token))
+      },
+      clearToken: () => {
+        if (existsSync(workflowGithubTokenPath)) unlinkSync(workflowGithubTokenPath)
+      },
+      openExternal: (url) => { void shell.openExternal(url) },
+    })
     const teamService = createTeamService({
       db: teamDb,
+      workflowGithub,
       // #169 webhook 路由地址：监听端口起来后才有值，命令读取时再取。
       webhookBaseUrl: () => webhookBaseUrl,
       webhookSecretCipher: webhookCipher,
@@ -663,7 +684,60 @@ app.whenReady().then(async () => {
           return file
         },
       }),
-      outputRunner: async ({ node, previousSummary, previousRef }) => {
+      outputRunner: async ({ runId, node, graph, workflowInput, previousSummary, previousRef }) => {
+        if (node.fields.target === 'file') {
+          const content = String(node.fields.message ?? '').trim() || previousSummary || previousRef || ''
+          if (!content) return { status: 'failed', failReason: 'Output file is empty' }
+          const configuredPath = String(node.fields.path ?? '').trim()
+          const outputRoot = resolve(app.getPath('userData'), 'workflow-runs')
+          const outputPath = resolve(outputRoot, configuredPath || `${runId}-${node.id}.md`)
+          const pathFromRoot = relative(outputRoot, outputPath)
+          if (isAbsolute(pathFromRoot) || pathFromRoot === '..' || pathFromRoot.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`)) {
+            return { status: 'failed', failReason: 'Output file path must stay inside the workflow output folder' }
+          }
+          mkdirSync(dirname(outputPath), { recursive: true })
+          writeFileSync(outputPath, content, 'utf8')
+          return { status: 'completed', outputSummary: outputPath, outputRef: outputPath }
+        }
+        if (node.fields.target === 'github') {
+          const trigger = graph.nodes.find((item) => item.kind === 'trigger' && item.fields.trigger === 'github')
+          const repository = node.fields.repository === 'trigger' ? trigger?.fields.repository : node.fields.repository
+          if (typeof repository !== 'string' || !repository) {
+            return { status: 'failed', failReason: 'Choose a GitHub repository on the trigger node' }
+          }
+          let issueNumber: number | null = null
+          if (workflowInput) {
+            try {
+              const event = JSON.parse(workflowInput) as { payload?: Record<string, unknown>; item?: Record<string, unknown> }
+              const payload = event.payload ?? event as unknown as Record<string, unknown>
+              const issue = payload.issue as { number?: unknown } | undefined
+              const pullRequest = payload.pull_request as { number?: unknown } | undefined
+              const number = issue?.number ?? pullRequest?.number ?? event.item?.number
+              if (typeof number === 'number') issueNumber = number
+            } catch {
+              // Manually supplied input may not be a serialized GitHub event.
+            }
+          }
+          const template = String(node.fields.message ?? '').trim()
+          const output = previousSummary ?? previousRef ?? ''
+          const body = template
+            ? template.replace(/\{\{output\}\}/g, output).replace(/\{\{summary\}\}/g, output)
+              + (output && !/\{\{(?:output|summary)\}\}/.test(template) ? `\n\n${output}` : '')
+            : output
+          try {
+            const summary = await workflowGithub.sendOutput({
+              repository,
+              action: String(node.fields.action ?? 'comment'),
+              issueNumber,
+              title: String(node.fields.title ?? ''),
+              labels: String(node.fields.labels ?? '').split(/\r?\n/).map((label) => label.trim()).filter(Boolean),
+              body,
+            })
+            return { status: 'completed', outputSummary: summary }
+          } catch (error) {
+            return { status: 'failed', failReason: error instanceof Error ? error.message : String(error) }
+          }
+        }
         if (node.fields.target !== 'notify') {
           return { status: 'failed', failReason: `Output target is not supported: ${String(node.fields.target ?? '')}` }
         }

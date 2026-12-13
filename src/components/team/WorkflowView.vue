@@ -1,9 +1,22 @@
 <template>
   <div class="workflow-view" data-testid="workflow-view">
-    <!-- 左栏：工作流列表 -->
-    <aside class="workflow-list">
-      <header class="list-header">
-        <span class="list-title">{{ t('team.workflowSection') }}</span>
+    <header class="workflow-tabbar">
+      <nav class="workflow-tabs" role="tablist" :aria-label="t('team.workflowSection')">
+        <button
+          v-for="workflow in store.workflows"
+          :key="workflow.id"
+          class="workflow-tab"
+          :class="{ active: workflow.id === store.selectedId && !showTemplates }"
+          role="tab"
+          :aria-selected="workflow.id === store.selectedId && !showTemplates"
+          :data-testid="`workflow-tab-${workflow.id}`"
+          @click="selectWorkflow(workflow.id)"
+        >
+          <span class="workflow-tab-name" dir="auto">{{ workflow.name }}</span>
+          <span class="workflow-tab-state" :class="`state-${workflow.state}`" />
+        </button>
+      </nav>
+      <div class="workflow-tab-actions">
         <button
           class="new-btn"
           type="button"
@@ -14,27 +27,20 @@
         >
           <Plus :size="14" />
         </button>
-      </header>
-
-      <div class="list-scroll">
         <button
-          v-for="workflow in store.workflows"
-          :key="workflow.id"
-          class="list-item"
-          :class="{ active: workflow.id === store.selectedId }"
-          :data-testid="`workflow-item-${workflow.id}`"
-          @click="selectWorkflow(workflow.id)"
+          v-if="store.selected && !showTemplates"
+          class="tab-run-btn"
+          type="button"
+          :disabled="!canRun"
+          data-testid="workflow-run-btn"
+          @click="() => handleRun()"
         >
-          <span class="list-item-name" dir="auto">{{ workflow.name }}</span>
-          <span class="list-item-state" :class="`state-${workflow.state}`">
-            {{ workflow.state === 'active' ? t('team.workflowStateActive') : t('team.workflowStatePaused') }}
-          </span>
+          <Play :size="12" aria-hidden="true" />
+          <span>{{ t('team.workflowRunNow') }}</span>
         </button>
-        <p v-if="store.workflows.length === 0" class="list-empty">{{ t('team.workflowEmpty') }}</p>
       </div>
-    </aside>
+    </header>
 
-    <!-- 右栏：详情 / 编辑器 -->
     <section class="workflow-detail">
       <template v-if="creating || editing">
         <WorkflowDefinitionEditor
@@ -94,16 +100,6 @@
             </span>
           </div>
           <div class="detail-actions">
-            <button
-              class="action-btn primary"
-              type="button"
-              :disabled="!canRun"
-              data-testid="workflow-run-btn"
-              @click="handleRun"
-            >
-              <Play :size="12" aria-hidden="true" />
-              <span>{{ t('team.workflowRunNow') }}</span>
-            </button>
             <button class="action-btn" type="button" data-testid="workflow-edit-btn" @click="startEdit">
               <Pencil :size="12" aria-hidden="true" />
               <span>{{ t('team.workflowEdit') }}</span>
@@ -142,6 +138,8 @@
             :graph="store.selected.graph"
             :teammates="teamStore.teammates.filter((teammate) => teammate.archivedAt === null)"
             :channels="channelStore.channels.map(({ channel }) => ({ id: channel.id, name: channel.name }))"
+            :github-running-node="githubRunningNode"
+            @run-github="handleRunGithub"
             @change="saveGraph"
           />
 
@@ -197,6 +195,7 @@ import { useTeamStore } from '@/stores/team'
 import { useChannelStore } from '@/stores/channel'
 import { useTeamWorkflowStore } from '@/stores/teamWorkflow'
 import { useWorkflowRunStore } from '@/stores/workflowRun'
+import { useWorkflowGithubStore } from '@/stores/workflowGithub'
 import WorkflowDefinitionEditor from './WorkflowDefinitionEditor.vue'
 import WorkflowRunView from './WorkflowRunView.vue'
 import WorkflowSchedulePanel from './WorkflowSchedulePanel.vue'
@@ -218,6 +217,7 @@ const creating = ref(false)
 const editing = ref(false)
 const showTemplates = ref(false)
 const activeTab = ref<DetailTab>('run')
+const githubRunningNode = ref<string | null>(null)
 const defaultTeammateId = computed(() => teamStore.teammates.find((teammate) => teammate.archivedAt === null)?.id ?? '')
 const templateCards = WORKFLOW_TEMPLATES
 
@@ -328,6 +328,7 @@ function localTimeZone(): string {
 
 async function selectWorkflow(workflowId: string): Promise<void> {
   if (creating.value || editing.value) closeEditor()
+  showTemplates.value = false
   store.select(workflowId)
   runStore.selectRun(null)
   await runStore.loadSchedule(workflowId)
@@ -346,7 +347,15 @@ function startCreate(): void {
 }
 
 async function startFromTemplate(template: WorkflowTemplate): Promise<void> {
-  const workflow = await store.create(t(`team.${template.titleKey}`), [], template.graph(defaultTeammateId.value))
+  const graph = template.graph(defaultTeammateId.value)
+  if (template.id === 'weeklyReport' && channelStore.channels[0]) {
+    const output = graph.nodes.find((node) => node.id === 'post')
+    if (output) {
+      output.fields.target = 'chat-channel'
+      output.fields.channelId = channelStore.channels[0].channel.id
+    }
+  }
+  const workflow = await store.create(t(`team.${template.titleKey}`), [], graph)
   if (!workflow) return
   if (template.schedule) {
     await runStore.setSchedule(workflow.id, template.schedule.cron, localTimeZone())
@@ -419,13 +428,30 @@ function sleep(ms: number): Promise<void> {
  * 手动运行：start IPC 会一直等到 Run 收口（完成/待审批），
  * 轮询让运行中的 Run 在 IPC 返回前就能出现在详情里并可停止。
  */
-async function handleRun(): Promise<void> {
+async function handleRun(githubNodeId?: string): Promise<void> {
   const workflow = store.selected
   if (!workflow || !canRun.value) return
+  let payload: string | undefined
+  const githubNode = githubNodeId
+    ? workflow.graph.nodes.find((node) => node.id === githubNodeId)
+    : workflow.graph.nodes.find((node) => node.kind === 'trigger' && node.fields.trigger === 'github')
+  if (githubNode && typeof githubNode.fields.repository === 'string' && githubNode.fields.repository) {
+    githubRunningNode.value = githubNode.id
+    try {
+      payload = await useWorkflowGithubStore().latestEvent(
+        githubNode.fields.repository,
+        typeof githubNode.fields.event === 'string' ? githubNode.fields.event : undefined,
+      )
+    } catch (error) {
+      console.warn('[workflow] failed to fetch latest GitHub event:', error)
+      githubRunningNode.value = null
+      return
+    }
+  }
   activeTab.value = 'run'
   runStore.selectRun(null)
   let polling = true
-  const startPromise = runStore.startRun(workflow.id)
+  const startPromise = runStore.startRun(workflow.id, payload)
   void (async () => {
     while (polling) {
       await sleep(1200)
@@ -440,6 +466,7 @@ async function handleRun(): Promise<void> {
     }
   })()
   const started = await startPromise
+  githubRunningNode.value = null
   polling = false
   await runStore.loadHistory(workflow.id)
   if (started && runStore.currentRun) {
@@ -448,6 +475,10 @@ async function handleRun(): Promise<void> {
     const latest = runStore.runs.find((run) => run.workflowId === workflow.id)
     if (latest) await runStore.loadDetail(latest.id)
   }
+}
+
+function handleRunGithub(nodeId: string): void {
+  void handleRun(nodeId)
 }
 
 watch(() => store.selectedId, (workflowId) => {
@@ -471,43 +502,102 @@ onMounted(async () => {
 <style scoped lang="scss">
 .workflow-view {
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   height: 100%;
   overflow: hidden;
 }
 
-// ── 左栏列表 ──
-.workflow-list {
-  display: flex;
-  flex-direction: column;
-  width: 232px;
-  flex-shrink: 0;
-  min-height: 0;
-  border-right: 1px solid var(--border-subtle);
-}
-
-.list-header {
+.workflow-tabbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  height: 40px;
-  padding: 0 10px 0 14px;
-  flex-shrink: 0;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
 }
 
-.list-title {
+.workflow-tabs {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  height: 48px;
+  overflow-x: auto;
+  @include scrollbar-hidden;
+}
+
+.workflow-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  max-width: 220px;
+  min-width: 100px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
   font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-primary);
+    background: var(--surface-glass-hover);
+  }
+
+  &.active {
+    color: var(--text-primary);
+    background: var(--surface-glass);
+  }
+
+  &.active::after {
+    position: absolute;
+    right: 10px;
+    bottom: 0;
+    left: 10px;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent-primary);
+    content: '';
+  }
+}
+
+.workflow-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-tab-state {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--text-muted);
+
+  &.state-active {
+    background: #22c55e;
+  }
+}
+
+.workflow-tab-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .new-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -520,68 +610,28 @@ onMounted(async () => {
   }
 }
 
-.list-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 8px 12px;
-  @include scrollbar-overlay;
-}
-
-.list-item {
+.tab-run-btn {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  padding: 7px 9px;
-  margin-bottom: 2px;
-  border: 1px solid transparent;
+  padding: 7px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent);
   border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--accent-primary) 9%, transparent);
+  color: var(--accent-primary);
   font: inherit;
-  font-size: 12.5px;
-  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 
-  &:hover {
-    background: var(--surface-glass-hover);
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-primary) 15%, transparent);
   }
 
-  &.active {
-    background: var(--surface-glass-active);
-    border-color: var(--surface-border);
-    color: var(--text-primary);
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
-}
-
-.list-item-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.list-item-state,
-.detail-state {
-  flex-shrink: 0;
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: var(--radius-full);
-  color: var(--text-muted);
-  background: color-mix(in srgb, var(--text-muted) 10%, transparent);
-
-  &.state-active {
-    color: #22c55e;
-    background: color-mix(in srgb, #22c55e 12%, transparent);
-  }
-}
-
-.list-empty {
-  margin: 12px 6px;
-  font-size: 12px;
-  color: var(--text-muted);
 }
 
 // ── 右栏详情 ──
@@ -591,8 +641,8 @@ onMounted(async () => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
-  padding: 14px 18px 20px;
+  overflow: hidden;
+  padding: 0;
   @include scrollbar-overlay;
 }
 
@@ -602,6 +652,7 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  padding: 14px 18px 0;
 }
 
 .detail-title-row {
@@ -661,7 +712,7 @@ onMounted(async () => {
 .detail-tabs {
   display: flex;
   gap: 4px;
-  margin: 12px 0 10px;
+  margin: 12px 18px 10px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -688,6 +739,8 @@ onMounted(async () => {
 .detail-body {
   flex: 1;
   min-height: 0;
+  overflow: auto;
+  @include scrollbar-overlay;
 }
 
 .steps-preview {
@@ -836,6 +889,8 @@ onMounted(async () => {
   }
 
   rect {
+    fill: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-elevated));
+    stroke: var(--accent-primary);
     stroke-width: 1.5;
   }
 
@@ -847,6 +902,18 @@ onMounted(async () => {
   .preview-node-agent {
     fill: color-mix(in srgb, var(--success) 22%, var(--bg-elevated));
     stroke: var(--success);
+  }
+
+  .preview-node-llm,
+  .preview-node-image {
+    fill: color-mix(in srgb, var(--info) 22%, var(--bg-elevated));
+    stroke: var(--info);
+  }
+
+  .preview-node-condition,
+  .preview-node-approval {
+    fill: color-mix(in srgb, var(--warning) 24%, var(--bg-elevated));
+    stroke: var(--warning);
   }
 
   .preview-node-output {
@@ -886,13 +953,6 @@ onMounted(async () => {
 @media (max-width: 620px) {
   .workflow-view {
     flex-direction: column;
-  }
-
-  .workflow-list {
-    width: auto;
-    max-height: 180px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border-subtle);
   }
 
   .template-page {

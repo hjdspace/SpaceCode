@@ -68,12 +68,14 @@
         <!-- 队友选择（审批步骤不需要） -->
         <label v-if="step.kind === 'teammate'" class="field">
           <span class="field-label">{{ t('team.workflowStepTeammate') }}</span>
-          <select v-model="step.teammateId" class="field-input" data-testid="workflow-step-teammate">
-            <option value="">{{ t('team.workflowStepTeammatePlaceholder') }}</option>
-            <option v-for="teammate in teammates" :key="teammate.id" :value="teammate.id">
-              {{ teammate.name }}
-            </option>
-          </select>
+          <SearchableSelect
+            :model-value="step.teammateId"
+            :options="[{ id: '', name: t('team.workflowStepTeammatePlaceholder') }, ...teammates]"
+            :placeholder="t('team.workflowStepTeammatePlaceholder')"
+            :search-placeholder="t('team.workflowSelectSearch')"
+            data-testid="workflow-step-teammate"
+            @update:model-value="step.teammateId = $event"
+          />
         </label>
 
         <!-- 指令 / 审批提示 -->
@@ -137,6 +139,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp, Plus, ShieldCheck, Trash2 } from 'lucide-vue-next'
+import SearchableSelect from '@/components/settings/SearchableSelect.vue'
 import { useTeamStore } from '@/stores/team'
 import { useTeamWorkflowStore } from '@/stores/teamWorkflow'
 import type { WorkflowStepDraft, WorkflowSummary } from '@/shared/channels/team'
@@ -281,6 +284,13 @@ void teamStore.ensureLoaded()
     outline: none;
     border-color: var(--accent-primary);
   }
+}
+
+.field :deep(.searchable-select .select-trigger) {
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
 }
 
 .field-textarea {

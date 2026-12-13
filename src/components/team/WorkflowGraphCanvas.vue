@@ -16,9 +16,7 @@
       <button type="button" :title="t('team.workflowCanvasAddNote')" @click="addNode('note')"><StickyNote :size="15" /></button>
       <button type="button" :title="t('team.workflowCanvasAddShape')" @click="addNode('shape')"><Square :size="15" /></button>
       <span class="toolbar-separator" />
-      <select v-model="newNodeKind" :aria-label="t('team.workflowCanvasAddNode')">
-        <option v-for="kind in nodeKinds" :key="kind" :value="kind">{{ nodeLabel(kind) }}</option>
-      </select>
+      <SearchableSelect v-model="newNodeKind" :options="nodeKinds.map((kind) => ({ id: kind, name: nodeLabel(kind) }))" :placeholder="t('team.workflowCanvasAddNode')" :search-placeholder="t('team.workflowSelectSearch')" :aria-label="t('team.workflowCanvasAddNode')" />
       <button type="button" class="add-node" @click="() => addNode()">
         <Plus :size="14" />
         {{ t('team.workflowCanvasAddNode') }}
@@ -86,30 +84,80 @@
             </label>
             <label v-if="data.kind === 'agent'" class="node-field">
               <span>{{ t('team.workflowStepTeammate') }}</span>
-              <select v-model="data.fields.agentId" @pointerdown.stop>
-                <option value="">{{ t('team.workflowStepTeammatePlaceholder') }}</option>
-                <option v-for="mate in teammates" :key="mate.id" :value="mate.id">{{ mate.name }}</option>
-              </select>
+              <SearchableSelect
+                :model-value="String(data.fields.agentId ?? '')"
+                :options="[{ id: '', name: t('team.workflowStepTeammatePlaceholder') }, ...teammates]"
+                :placeholder="t('team.workflowStepTeammatePlaceholder')"
+                :search-placeholder="t('team.workflowSelectSearch')"
+                @update:model-value="data.fields.agentId = $event"
+                @pointerdown.stop
+              />
             </label>
             <label v-if="data.kind === 'trigger' && data.fields.trigger === 'schedule'" class="node-field">
               <span>{{ t('team.workflowNodeFieldSchedule') }}</span>
-              <select v-model="data.schedule!.kind" @pointerdown.stop>
-                <option value="daily">{{ t('team.workflowScheduleFreqDaily') }}</option>
-                <option value="weekly">{{ t('team.workflowScheduleFreqWeekly') }}</option>
-                <option value="weekdays">{{ t('team.workflowScheduleFreqWeekdays') }}</option>
-                <option value="monthly">{{ t('team.workflowScheduleFreqMonthly') }}</option>
-              </select>
+              <SearchableSelect
+                :model-value="String(data.schedule!.kind ?? '')"
+                :options="scheduleOptions"
+                :search-placeholder="t('team.workflowSelectSearch')"
+                @update:model-value="data.schedule!.kind = $event"
+                @pointerdown.stop
+              />
               <input v-model="data.schedule!.time" type="time" @pointerdown.stop />
             </label>
             <label v-if="data.kind === 'trigger' && data.fields.trigger === 'github'" class="node-field">
-              <span>{{ t('team.workflowNodeFieldEvent') }}</span>
-              <input v-model="data.fields.event" placeholder="issues.opened" @pointerdown.stop />
+              <div v-if="!githubStore.state.connected" class="github-connect-panel">
+                <div class="github-connect-title">
+                  <span class="github-connect-icon"><Github :size="18" /></span>
+                  <span>GitHub</span>
+                  <ChevronDown :size="15" class="github-connect-chevron" />
+                </div>
+                <button type="button" class="github-connect-button" :disabled="githubStore.loading" @click.stop="githubStore.connect()">
+                  <Github :size="16" />
+                  <span>{{ t('team.workflowGithubConnect') }}</span>
+                </button>
+              </div>
+              <template v-else>
+                <div class="github-connected-row">
+                  <span><Github :size="14" /> {{ githubStore.state.login }}</span>
+                  <button type="button" @click.stop="githubStore.disconnect()">{{ t('team.workflowGithubDisconnect') }}</button>
+                </div>
+                <span>{{ t('team.workflowGithubRepository') }}</span>
+                <SearchableSelect
+                  :model-value="String(data.fields.repository ?? '')"
+                  :options="githubRepositoryOptions"
+                  :placeholder="t('team.workflowGithubChooseRepository')"
+                  :search-placeholder="t('team.workflowSelectSearch')"
+                  @update:model-value="data.fields.repository = $event"
+                  @pointerdown.stop
+                />
+                <span>{{ t('team.workflowNodeFieldEvent') }}</span>
+                <SearchableSelect
+                  :model-value="String(data.fields.event ?? 'issue.opened')"
+                  :options="githubEventOptions"
+                  :search-placeholder="t('team.workflowSelectSearch')"
+                  @update:model-value="data.fields.event = $event"
+                  @pointerdown.stop
+                />
+                <button
+                  type="button"
+                  class="github-run-event"
+                  :disabled="!data.fields.repository || githubRunningNode === id"
+                  @click.stop="emit('runGithub', id)"
+                >
+                  <Play :size="13" />
+                  {{ t('team.workflowGithubRunLastEvent') }}
+                </button>
+              </template>
             </label>
             <label v-if="fieldOptions(data.kind).length" class="node-field">
               <span>{{ fieldLabel(data.kind) }}</span>
-              <select v-model="data.fields[fieldName(data.kind)]" @pointerdown.stop @change="onNodeFieldChange(data)">
-                <option v-for="option in fieldOptions(data.kind)" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
+              <SearchableSelect
+                :model-value="String(data.fields[fieldName(data.kind)] ?? '')"
+                :options="fieldOptions(data.kind).map(({ value, label }) => ({ id: value, name: label }))"
+                :search-placeholder="t('team.workflowSelectSearch')"
+                @update:model-value="(value) => { data.fields[fieldName(data.kind)] = value; onNodeFieldChange(data) }"
+                @pointerdown.stop
+              />
             </label>
             <label v-else class="node-field">
               <span>{{ fieldLabel(data.kind) }}</span>
@@ -120,20 +168,41 @@
                 @pointerdown.stop
               />
             </label>
-            <label v-if="data.kind === 'output'" class="node-field">
+            <label
+              v-if="data.kind === 'output' && !(data.fields.target === 'github' && ['label.add', 'label.remove', 'close', 'reopen'].includes(String(data.fields.action)))"
+              class="node-field"
+            >
               <span>{{ t('team.workflowNodeFieldMessage') }}</span>
               <textarea v-model="data.fields.message" :placeholder="fieldPlaceholder(data.kind)" @pointerdown.stop />
             </label>
-            <label v-for="name in extraFields(data.kind)" :key="name" class="node-field">
+            <button
+              v-if="data.kind === 'output' && data.fields.target === 'github' && !githubStore.state.connected"
+              type="button"
+              class="github-output-connect"
+              :disabled="githubStore.loading"
+              @click.stop="githubStore.connect()"
+            >
+              <Github :size="14" /> {{ t('team.workflowGithubConnect') }}
+            </button>
+            <label v-for="name in extraFields(data)" :key="name" class="node-field">
               <span>{{ extraFieldLabel(name) }}</span>
-              <select
-                v-if="data.kind === 'output' && name === 'channelId' && data.fields.target === 'chat-channel'"
-                v-model="data.fields[name]"
+              <SearchableSelect
+                v-if="extraFieldOptions(data, name)"
+                :model-value="String(data.fields[name] ?? '')"
+                :options="extraFieldOptions(data, name) ?? []"
+                :search-placeholder="t('team.workflowSelectSearch')"
+                @update:model-value="data.fields[name] = $event"
                 @pointerdown.stop
-              >
-                <option value="">{{ t('team.workflowOutputChannelPlaceholder') }}</option>
-                <option v-for="channel in channels" :key="channel.id" :value="channel.id">{{ channel.name }}</option>
-              </select>
+              />
+              <SearchableSelect
+                v-else-if="data.kind === 'output' && name === 'channelId' && ['chat-channel', 'channel'].includes(String(data.fields.target))"
+                :model-value="String(data.fields[name] ?? '')"
+                :options="[{ id: '', name: t('team.workflowOutputChannelPlaceholder') }, ...channels]"
+                :placeholder="t('team.workflowOutputChannelPlaceholder')"
+                :search-placeholder="t('team.workflowSelectSearch')"
+                @update:model-value="data.fields[name] = $event"
+                @pointerdown.stop
+              />
               <textarea v-else v-model="data.fields[name]" :rows="name === 'system' || name === 'task' ? 3 : 1" @pointerdown.stop />
             </label>
             <template v-if="data.kind === 'condition'">
@@ -157,11 +226,29 @@
         <button type="button" @click="() => addNode()">{{ t('team.workflowCanvasAddFirstNode') }}</button>
       </div>
     </div>
+    <Teleport to="body">
+      <div v-if="githubStore.state.userCode" class="github-auth-backdrop" data-testid="workflow-github-auth">
+        <section class="github-auth-dialog" role="dialog" aria-modal="true" :aria-label="t('team.workflowGithubAuthTitle')">
+          <button class="github-auth-close" type="button" :aria-label="t('common.close')" @click="dismissGithubCode"><X :size="20" /></button>
+          <div class="github-auth-logos"><span class="github-auth-logo spacecode-logo">✳</span><span class="github-auth-dots">·····</span><span class="github-auth-logo github-logo"><Github :size="34" /></span></div>
+          <div class="github-auth-steps"><b>1</b><span /><i>2</i></div>
+          <h2>{{ t('team.workflowGithubAuthTitle') }}</h2>
+          <p>{{ t('team.workflowGithubAuthDescription') }}</p>
+          <code class="github-auth-code">{{ githubStore.state.userCode }}</code>
+          <div class="github-auth-waiting"><span class="github-wait-dot" /><span>{{ t('team.workflowGithubWaiting') }}</span></div>
+          <div class="github-auth-actions">
+            <button type="button" class="github-auth-copy" @click="copyGithubCode">{{ copiedGithubCode ? t('team.workflowGithubCopied') : t('team.workflowGithubCopyCode') }}</button>
+            <button type="button" class="github-auth-open" @click="openGithubVerification">{{ t('team.workflowGithubOpen') }} <ExternalLink :size="15" /></button>
+          </div>
+          <p v-if="githubStore.state.error" class="github-auth-error">{{ githubStore.state.error }}</p>
+        </section>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Handle,
@@ -174,12 +261,15 @@ import {
 } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { MiniMap } from '@vue-flow/minimap'
+import SearchableSelect from '@/components/settings/SearchableSelect.vue'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import {
-  Eraser, Hand, Map as MapIcon, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Search, Square, StickyNote, Undo2, X,
+  ChevronDown, Eraser, ExternalLink, Github, Hand, Map as MapIcon, Maximize, Minus, MousePointer2, Pencil, Play, Plus, Redo2, Search, Square, StickyNote, Undo2, X,
 } from 'lucide-vue-next'
 import type { WorkflowFieldValue, WorkflowGraph, WorkflowNodeKind, WorkflowStroke } from '@/shared/channels/team'
+import { useWorkflowGithubStore } from '@/stores/workflowGithub'
+import { api } from '@/services/electronAPI'
 
 interface WorkflowTeammateOption {
   id: string
@@ -195,10 +285,14 @@ const props = defineProps<{
   graph: WorkflowGraph
   teammates: WorkflowTeammateOption[]
   channels: WorkflowChannelOption[]
+  githubRunningNode?: string | null
 }>()
 
-const emit = defineEmits<{ change: [graph: WorkflowGraph] }>()
+const emit = defineEmits<{ change: [graph: WorkflowGraph]; runGithub: [nodeId: string] }>()
 const { t } = useI18n()
+const githubStore = useWorkflowGithubStore()
+const copiedGithubCode = ref(false)
+let githubPollTimer: ReturnType<typeof setInterval> | undefined
 type NodeData = {
   kind: WorkflowNodeKind
   fields: Record<string, WorkflowFieldValue>
@@ -208,6 +302,23 @@ type NodeData = {
 const nodeKinds: WorkflowNodeKind[] = [
   'trigger', 'prompt', 'agent', 'llm', 'condition', 'approval', 'output', 'image', 'asset', 'text', 'note', 'shape',
 ]
+const scheduleOptions = [
+  { id: 'daily', name: t('team.workflowScheduleFreqDaily') },
+  { id: 'weekly', name: t('team.workflowScheduleFreqWeekly') },
+  { id: 'weekdays', name: t('team.workflowScheduleFreqWeekdays') },
+  { id: 'monthly', name: t('team.workflowScheduleFreqMonthly') },
+]
+const githubRepositoryOptions = computed(() => githubStore.state.repositories.map((repository) => ({
+  id: repository.fullName,
+  name: repository.fullName,
+})))
+const githubEventOptions = computed(() => [
+  { id: 'issue.opened', name: t('team.workflowGithubEventIssueOpened') },
+  { id: 'issue.closed', name: t('team.workflowGithubEventIssueClosed') },
+  { id: 'pr.opened', name: t('team.workflowGithubEventPullRequestOpened') },
+  { id: 'pr.merged', name: t('team.workflowGithubEventPullRequestMerged') },
+  { id: 'comment', name: t('team.workflowGithubEventComment') },
+])
 const flowNodes = ref<FlowNode<NodeData>[]>([])
 const flowEdges = ref<FlowEdge[]>([])
 const flowRef = ref<InstanceType<typeof VueFlow> | null>(null)
@@ -385,30 +496,15 @@ function fieldOptions(kind: WorkflowNodeKind): Array<{ value: string; label: str
     { value: 'manual', label: t('team.workflowTriggerManual') },
     { value: 'schedule', label: t('team.workflowTriggerSchedule') },
     { value: 'webhook', label: t('team.workflowTriggerWebhook') },
-    { value: 'message', label: t('team.workflowTriggerMessage') },
     { value: 'github', label: t('team.workflowTriggerGitHub') },
-    { value: 'discord', label: t('team.workflowTriggerDiscord') },
-    { value: 'telegram', label: t('team.workflowTriggerTelegram') },
-    { value: 'slack', label: t('team.workflowTriggerSlack') },
-    { value: 'channel_mention', label: t('team.workflowTriggerChannelMention') },
-    { value: 'run_completion', label: t('team.workflowTriggerRunCompletion') },
-    { value: 'external_message', label: t('team.workflowTriggerExternalMessage') },
-    { value: 'file_change', label: t('team.workflowTriggerFileChange') },
   ]
   if (kind === 'output') return [
     { value: 'notify', label: t('team.workflowOutputNotify') },
-    { value: 'channel', label: t('team.workflowOutputChannel') },
     { value: 'file', label: t('team.workflowOutputFile') },
     { value: 'github', label: t('team.workflowOutputGitHub') },
-    { value: 'discord', label: t('team.workflowOutputDiscord') },
-    { value: 'telegram', label: t('team.workflowOutputTelegram') },
-    { value: 'slack', label: t('team.workflowOutputSlack') },
     { value: 'chat-channel', label: t('team.workflowOutputTeamChannel') },
   ]
-  if (kind === 'image') return [
-    { value: 'image', label: t('team.workflowImageKindImage') },
-    { value: 'video', label: t('team.workflowImageKindVideo') },
-  ]
+  if (kind === 'image') return [{ value: 'image', label: t('team.workflowImageKindImage') }]
   return []
 }
 
@@ -418,12 +514,52 @@ function onNodeFieldChange(data: NodeData): void {
   else delete data.schedule
 }
 
-function extraFields(kind: WorkflowNodeKind): string[] {
-  if (kind === 'llm') return ['provider', 'model', 'system', 'effort']
-  if (kind === 'condition') return ['provider', 'model']
-  if (kind === 'output') return ['action', 'repository', 'item', 'title', 'labels', 'person', 'reason', 'emoji', 'channelId']
-  if (kind === 'image') return ['prompt', 'model', 'aspect', 'duration', 'resolution', 'background', 'voice']
+function extraFields(data: NodeData): string[] {
+  if (data.kind === 'llm') return ['provider', 'model', 'system', 'effort']
+  if (data.kind === 'condition') return ['provider', 'model']
+  if (data.kind === 'output') {
+    if (data.fields.target === 'github') {
+      const action = data.fields.action
+      if (action === 'label.add' || action === 'label.remove') return ['action', 'repository', 'item', 'labels']
+      if (action === 'issue.create') return ['action', 'repository', 'title']
+      return ['action', 'repository', 'item']
+    }
+    if (data.fields.target === 'file') return ['path']
+    if (data.fields.target === 'notify') return ['title']
+    if (data.fields.target === 'chat-channel' || data.fields.target === 'channel') return ['channelId']
+    return []
+  }
+  if (data.kind === 'image') return ['prompt', 'aspect', 'resolution']
   return []
+}
+
+function extraFieldOptions(data: NodeData, name: string): Array<{ id: string; name: string }> | null {
+  if (data.kind === 'image' && name === 'aspect') {
+    return ['1:1', '4:3', '16:9', '9:16', '4:5', '5:4', '21:9', '3:4'].map((value) => ({ id: value, name: value }))
+  }
+  if (data.kind === 'image' && name === 'resolution') {
+    return ['1024x1024', '1024x1536', '1536x1024'].map((value) => ({ id: value, name: value }))
+  }
+  if (data.kind === 'output' && data.fields.target === 'github' && name === 'action') {
+    return [
+      { id: 'comment', name: t('team.workflowGithubActionComment') },
+      { id: 'label.add', name: t('team.workflowGithubActionLabelAdd') },
+      { id: 'label.remove', name: t('team.workflowGithubActionLabelRemove') },
+      { id: 'close', name: t('team.workflowGithubActionClose') },
+      { id: 'reopen', name: t('team.workflowGithubActionReopen') },
+      { id: 'issue.create', name: t('team.workflowGithubActionIssueCreate') },
+    ]
+  }
+  if (data.kind === 'output' && data.fields.target === 'github' && name === 'repository') {
+    return [
+      { id: 'trigger', name: t('team.workflowGithubUseTriggerRepository') },
+      ...githubRepositoryOptions.value,
+    ]
+  }
+  if (data.kind === 'output' && name === 'item') {
+    return [{ id: 'event', name: t('team.workflowGithubItemEvent') }]
+  }
+  return null
 }
 
 function extraFieldLabel(name: string): string {
@@ -662,7 +798,42 @@ function fitView(): void {
   void flowRef.value?.fitView()
 }
 
+async function copyGithubCode(): Promise<void> {
+  const code = githubStore.state.userCode
+  if (!code) return
+  await navigator.clipboard.writeText(code)
+  copiedGithubCode.value = true
+  setTimeout(() => { copiedGithubCode.value = false }, 1800)
+}
+
+function openGithubVerification(): void {
+  const url = githubStore.state.verificationUri
+  if (url) void api.shell.openExternal(url)
+}
+
+function dismissGithubCode(): void {
+  void githubStore.disconnect()
+}
+
+onMounted(() => {
+  void githubStore.load()
+})
+
+watch(() => githubStore.state.userCode, (code) => {
+  if (githubPollTimer) clearInterval(githubPollTimer)
+  if (!code) return
+  githubPollTimer = setInterval(() => {
+    void githubStore.refreshStatus().then(() => {
+      if (githubStore.state.connected || !githubStore.state.userCode) {
+        if (githubPollTimer) clearInterval(githubPollTimer)
+        githubPollTimer = undefined
+      }
+    })
+  }, 2000)
+})
+
 onBeforeUnmount(() => {
+  if (githubPollTimer) clearInterval(githubPollTimer)
   if (historyTimer) clearTimeout(historyTimer)
   window.removeEventListener('pointermove', onDrawMove)
   window.removeEventListener('pointermove', eraseAt)
@@ -750,6 +921,21 @@ onBeforeUnmount(() => {
   }
 }
 
+.graph-toolbar :deep(.searchable-select) {
+  width: 160px;
+  flex: 0 0 auto;
+}
+
+.graph-toolbar :deep(.select-trigger) {
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+}
+
+.graph-toolbar :deep(.selected-text) {
+  font-size: 11px;
+}
+
 .toolbar-separator {
   width: 1px;
   height: 20px;
@@ -831,7 +1017,159 @@ onBeforeUnmount(() => {
 .workflow-node.selected .node-resize-handle { opacity: .75; }
 .node-field, .node-name-label { display: flex; flex-direction: column; gap: 4px; margin-top: 7px; color: var(--text-secondary); font-size: 11px; }
 .node-field textarea, .node-field select, .node-name-label input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-primary); color: var(--text-primary); font: inherit; font-size: 12px; }
+.node-field :deep(.select-trigger) { min-height: 30px; padding: 5px 8px; border-radius: var(--radius-sm); background: var(--bg-primary); }
+.node-field :deep(.selected-text) { font-size: 12px; }
 .node-field textarea { resize: vertical; min-height: 54px; }
+.github-connect-panel {
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.github-connect-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 2px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.github-connect-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, #f0883e 18%, transparent);
+  color: #f0883e;
+}
+
+.github-connect-chevron { margin-left: auto; color: var(--text-muted); }
+
+.github-connect-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 8px 3px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:disabled { opacity: .55; cursor: progress; }
+}
+
+.github-output-connect {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:disabled { opacity: .5; cursor: progress; }
+}
+
+.github-connected-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0 7px;
+
+  > span { display: flex; align-items: center; gap: 6px; color: var(--text-primary); }
+  button { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 10px; cursor: pointer; }
+}
+
+.github-run-event {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:disabled { opacity: .45; cursor: not-allowed; }
+}
+
+.github-auth-backdrop {
+  position: fixed;
+  z-index: 10000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg-primary) 54%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.github-auth-dialog {
+  position: relative;
+  width: min(100%, 560px);
+  padding: 34px 36px 30px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 28px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-xl);
+  text-align: center;
+
+  h2 { margin: 26px 0 8px; color: var(--text-primary); font-size: 21px; }
+  p { margin: 0; color: var(--text-secondary); font-size: 14px; line-height: 1.55; }
+}
+
+.github-auth-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.github-auth-logos { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.github-auth-logo { display: grid; width: 52px; height: 52px; place-items: center; border-radius: 14px; }
+.spacecode-logo { background: #d9b3f2; color: #241735; font-size: 30px; }
+.github-logo { border: 1px solid var(--border-default); color: var(--text-primary); }
+.github-auth-dots { color: var(--accent-primary); font-size: 23px; letter-spacing: 5px; }
+.github-auth-steps { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 22px 0 0; }
+.github-auth-steps b, .github-auth-steps i { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; font-style: normal; }
+.github-auth-steps b { background: var(--accent-primary); color: var(--bg-primary); }
+.github-auth-steps i { border: 1px solid var(--border-default); color: var(--text-muted); }
+.github-auth-steps span { width: 42px; height: 1px; background: var(--border-default); }
+.github-auth-code { display: inline-block; margin: 24px 0 16px; padding: 14px 24px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-secondary); color: var(--text-primary); font-family: var(--font-mono); font-size: 27px; font-weight: 700; letter-spacing: .16em; }
+.github-auth-waiting { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 0 0 25px; color: var(--text-secondary); font-size: 13px; }
+.github-wait-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-primary); animation: github-wait 1s ease-in-out infinite alternate; }
+.github-auth-actions { display: flex; justify-content: center; gap: 10px; }
+.github-auth-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.github-auth-copy { background: var(--bg-secondary); color: var(--text-primary); }
+.github-auth-open { background: var(--text-primary); color: var(--bg-primary); }
+.github-auth-error { margin-top: 14px !important; color: var(--danger) !important; }
+
+@keyframes github-wait { from { opacity: .4; } to { opacity: 1; } }
 .node-empty { padding: 7px 9px; color: var(--text-muted); }
 .graph-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-secondary); pointer-events: none; }
 .graph-empty p { margin: 0; }
@@ -839,6 +1177,6 @@ onBeforeUnmount(() => {
 
 @media (max-width: 700px) {
   .graph-toolbar { flex-wrap: wrap; }
-  .graph-toolbar select { flex: 1; max-width: none; }
+  .graph-toolbar :deep(.searchable-select) { flex: 1; max-width: none; }
 }
 </style>

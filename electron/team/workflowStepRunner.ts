@@ -243,8 +243,12 @@ export function createWorkflowGraphNodeRunner(
       })
     }
 
-    if (node.kind !== 'llm' && node.kind !== 'condition') {
+    if (node.kind !== 'llm' && node.kind !== 'condition' && node.kind !== 'image') {
       return { status: 'failed', failReason: `Node ${node.kind} does not have an AI runner` }
+    }
+
+    if (node.kind === 'image' && node.fields.media === 'video') {
+      return { status: 'failed', failReason: 'Video generation is not available in the configured image generation tool' }
     }
 
     const task = String(node.fields.prompt ?? node.fields.task ?? node.fields.rule ?? '')
@@ -300,9 +304,15 @@ export function createWorkflowGraphNodeRunner(
         await deps.startSession(sessionId, config)
         if (settled) return
         const lines = [
-          node.kind === 'condition' ? 'Evaluate the condition and reply with exactly YES or NO first.' : 'Complete this workflow language model step.',
+          node.kind === 'condition'
+            ? 'Evaluate the condition and reply with exactly YES or NO first.'
+            : node.kind === 'image'
+              ? 'Generate one image with the configured image generation tool. The tool will ask for user authorization before a paid request. Return the saved image path and a short description.'
+              : 'Complete this workflow language model step.',
           '',
-          task,
+          node.kind === 'image'
+            ? [task, `Aspect ratio: ${String(node.fields.aspect ?? '1:1')}.`, `Resolution: ${String(node.fields.resolution ?? 'provider default')}.`].join('\n')
+            : task,
           ...(previousSummary ? ['', `Previous node result: ${previousSummary}`] : []),
           ...(previousRef ? [`Previous output file: ${previousRef}`] : []),
         ]

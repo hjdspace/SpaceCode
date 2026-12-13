@@ -22,8 +22,8 @@
             ref="searchInput"
             v-model="searchQuery"
             type="text"
-            :placeholder="t('model.selectModel')"
-            aria-label="Search models"
+            :placeholder="searchPlaceholder || t('model.selectModel')"
+            :aria-label="searchPlaceholder || t('model.selectModel')"
             :aria-describedby="filteredOptions.length === 0 ? 'no-results' : undefined"
             @click.stop
             @keydown.stop
@@ -94,6 +94,7 @@ const props = defineProps<{
   modelValue: string
   options: Option[]
   placeholder?: string
+  searchPlaceholder?: string
   /** 弹层挂在 body 上，被更高栈的浮层（如引导卡 z-index:1000）盖住时由调用方抬高。 */
   zIndex?: number
 }>()

@@ -73,7 +73,14 @@ export interface WorkflowExecutorHooks {
     previousSummary: string | null
     previousRef: string | null
   }): Promise<StepRunResult>
-  runOutput?(params: { runId: string; node: WorkflowGraphNode; previousSummary: string | null; previousRef: string | null }): Promise<StepRunResult>
+  runOutput?(params: {
+    runId: string
+    node: WorkflowGraphNode
+    graph: WorkflowGraph
+    workflowInput: string | null
+    previousSummary: string | null
+    previousRef: string | null
+  }): Promise<StepRunResult>
 }
 
 export interface WorkflowExecutorOptions {
@@ -127,6 +134,15 @@ export function createWorkflowExecutor(options: WorkflowExecutorOptions): Workfl
     try {
       const graph = (JSON.parse(run.snapshotJson) as { graph?: WorkflowGraph }).graph
       return graph && Array.isArray(graph.nodes) && Array.isArray(graph.edges) ? graph : null
+    } catch {
+      return null
+    }
+  }
+
+  function workflowInput(run: WorkflowRunSummary): string | null {
+    try {
+      const input = (JSON.parse(run.snapshotJson) as { workflowInput?: unknown }).workflowInput
+      return typeof input === 'string' ? input : null
     } catch {
       return null
     }
@@ -250,7 +266,9 @@ export function createWorkflowExecutor(options: WorkflowExecutorOptions): Workfl
       }
 
       if (node.kind === 'trigger' || node.kind === 'prompt' || node.kind === 'text' || node.kind === 'note' || node.kind === 'shape' || node.kind === 'asset') {
-        const content = String(node.fields.task ?? node.fields.text ?? node.fields.prompt ?? node.fields.message ?? '')
+        const content = node.kind === 'trigger' && node.fields.trigger === 'github'
+          ? workflowInput(run) ?? String(node.fields.event ?? '')
+          : String(node.fields.task ?? node.fields.text ?? node.fields.prompt ?? node.fields.message ?? '')
         updateWorkflowRunNodeRow(db, { runId, nodeId: node.id, state: 'completed', outputSummary: content || null, endedAt: at(), at: at() })
         state.set(node.id, 'completed')
         output.set(node.id, content || null)
@@ -284,7 +302,14 @@ export function createWorkflowExecutor(options: WorkflowExecutorOptions): Workfl
         if (node.kind === 'condition' && !hooks.runNode) {
           result = { status: 'completed', outputSummary: 'yes' }
         } else if (node.kind === 'output' && hooks.runOutput) {
-          result = await hooks.runOutput({ runId, node, previousSummary: previous.summary, previousRef: previous.ref })
+          result = await hooks.runOutput({
+            runId,
+            node,
+            graph,
+            workflowInput: workflowInput(run),
+            previousSummary: previous.summary,
+            previousRef: previous.ref,
+          })
         } else if (hook) {
           result = await hook({ runId, node, stepPosition: position, previousSummary: previous.summary, previousRef: previous.ref })
         } else {

@@ -1009,6 +1009,26 @@ export interface TeamWorkflowRunStartCommand {
   payload?: string
 }
 
+export interface TeamWorkflowGithubStartCommand { type: 'team.workflow.github.start' }
+export interface TeamWorkflowGithubStatusCommand { type: 'team.workflow.github.status' }
+export interface TeamWorkflowGithubDisconnectCommand { type: 'team.workflow.github.disconnect' }
+export interface TeamWorkflowGithubLatestEventCommand {
+  type: 'team.workflow.github.latestEvent'
+  repository: string
+  event?: string
+}
+
+export interface WorkflowGithubRepository { fullName: string; private: boolean }
+export interface WorkflowGithubState {
+  connected: boolean
+  login: string | null
+  repositories: WorkflowGithubRepository[]
+  userCode: string | null
+  verificationUri: string | null
+  expiresAt: number | null
+  error: string | null
+}
+
 /** 停止工作流运行。 */
 export interface TeamWorkflowRunStopCommand {
   type: 'team.workflow.run.stop'
@@ -1606,6 +1626,10 @@ export type TeamCommand =
   | TeamWorkflowDetailCommand
   | TeamWorkflowDeleteCommand
   | TeamWorkflowRunStartCommand
+  | TeamWorkflowGithubStartCommand
+  | TeamWorkflowGithubStatusCommand
+  | TeamWorkflowGithubDisconnectCommand
+  | TeamWorkflowGithubLatestEventCommand
   | TeamWorkflowRunStopCommand
   | TeamWorkflowRunRetryCommand
   | TeamWorkflowRunApproveCommand
@@ -1681,6 +1705,8 @@ export type TeamCommandValue =
   | { deleted: boolean }
   | { discarded: boolean }
   | AutomationAgentState
+  | WorkflowGithubState
+  | string
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

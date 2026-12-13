@@ -161,6 +161,7 @@ import {
   type WorkflowWebhookRow,
 } from './webhookStore'
 import type { WebhookSecretCipher } from './webhookSecretCipher'
+import type { WorkflowGithubConnector } from './workflowGithub'
 import {
   createWorkflowExecutor,
   type WorkflowExecutor,
@@ -243,6 +244,7 @@ export interface CreateTeamServiceOptions {
   webhookBaseUrl?: () => string | null
   /** Webhook secret 的加解密；未注入时 webhook 命令返回 unavailable。 */
   webhookSecretCipher?: WebhookSecretCipher
+  workflowGithub?: WorkflowGithubConnector
   /**
    * PA-22 #151：Workflow 执行器的 teammate 步骤运行器。
    * 生产由上层注入真实引擎桥接；测试注入假。
@@ -376,6 +378,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const stepRunner = options.stepRunner
   const graphNodeRunner = options.graphNodeRunner
   const outputRunner = options.outputRunner
+  const workflowGithub = options.workflowGithub
   const deliveryListener = options.onMailboxDelivered
   const onWorkflowRunSettled = options.onWorkflowRunSettled
   const onChannelMessageSent = options.onChannelMessageSent
@@ -1820,7 +1823,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         runStep: stepRunner,
         runNode: graphNodeRunner,
         runOutput: async (params) => {
-          if (params.node.fields.target === 'chat-channel') {
+          if (params.node.fields.target === 'chat-channel' || params.node.fields.target === 'channel') {
             const channelId = params.node.fields.channelId
             if (typeof channelId !== 'string' || !channelId.trim()) {
               return { status: 'failed', failReason: 'A team channel must be selected' }
@@ -1871,6 +1874,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     // 冻结定义快照（与 scheduler / dispatcher / webhook 共用同一构造）。
     const { snapshotJson, steps, hasTeammateStep } = buildWorkflowRunSnapshot(workflow, {
       appendInstruction: typeof payload === 'string' ? payload : undefined,
+      inputData: typeof payload === 'string' ? payload : undefined,
     })
     if (typeof payload === 'string' && !hasTeammateStep) throw teamError('invalidCommand')
 
@@ -2530,6 +2534,18 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
     switch (type) {
+      case 'team.workflow.github.start':
+        if (!workflowGithub) throw teamError('invalidCommand')
+        return workflowGithub.start()
+      case 'team.workflow.github.status':
+        if (!workflowGithub) throw teamError('invalidCommand')
+        return workflowGithub.state()
+      case 'team.workflow.github.disconnect':
+        if (!workflowGithub) throw teamError('invalidCommand')
+        return workflowGithub.disconnect()
+      case 'team.workflow.github.latestEvent':
+        if (!workflowGithub || typeof record.repository !== 'string' || !record.repository.trim()) throw teamError('invalidCommand')
+        return workflowGithub.latestEvent(record.repository, typeof record.event === 'string' ? record.event : undefined)
       case 'team.workflow.run':
         return startWorkflowRunCommand(record)
       case 'team.workflow.run.scheduled':
