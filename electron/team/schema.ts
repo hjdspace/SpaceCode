@@ -641,6 +641,37 @@ CREATE INDEX IF NOT EXISTS idx_channel_task_approvals_channel
   ON channel_task_approvals(channel_id, state);
 `
 
+/**
+ * v19（#165）：频道上下文包 —— 版本化摘要与成员事实指纹。
+ *
+ * - `channel_summaries`：版本的 (sequence, through_seq, source_message_ids)，
+ *   摘要与转录互斥的边界由 through_seq 表达；同一频道 sequence 单调递增。
+ * - `channel_context_state`：每个成员上一次拿到的频道事实指纹，
+ *   事实没变时不再重发事实块。
+ */
+const MIGRATION_V19 = `
+CREATE TABLE IF NOT EXISTS channel_summaries (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  sequence INTEGER NOT NULL,
+  through_seq INTEGER NOT NULL,
+  source_message_ids TEXT NOT NULL CHECK(json_valid(source_message_ids)),
+  summary TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(channel_id, sequence)
+);
+CREATE INDEX IF NOT EXISTS idx_channel_summaries_channel
+  ON channel_summaries(channel_id, sequence);
+
+CREATE TABLE IF NOT EXISTS channel_context_state (
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  member_id TEXT NOT NULL,
+  facts_fingerprint TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(channel_id, member_id)
+);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -713,6 +744,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 18,
     up: (db) => db.exec(MIGRATION_V18),
+  },
+  {
+    version: 19,
+    up: (db) => db.exec(MIGRATION_V19),
   },
 ]
 

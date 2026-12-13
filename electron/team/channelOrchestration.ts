@@ -48,6 +48,28 @@ import { findChannelTaskReceipt, saveChannelTaskReceipt } from './channelTaskRec
 import { assertChannelTaskTransition } from './channelTaskState'
 import { randomUUID } from 'crypto'
 import { teamError } from './errors'
+import {
+  countChannelMessagesInRangeRow,
+  getChannelReadThroughSeqRow,
+  listChannelMessagesInRangeRow,
+  listRecentChannelMessagesRow,
+} from './channels'
+import {
+  CHANNEL_CONTEXT_SUMMARY_MAX_SOURCE_MESSAGES,
+  CHANNEL_CONTEXT_SUMMARY_MIN_MESSAGES,
+  CHANNEL_CONTEXT_WINDOW_MESSAGES,
+  buildChannelContextPackage,
+  type ChannelContextFacts,
+  type ChannelContextSummaryRange,
+} from './channelContextPackage'
+import {
+  buildChannelSummaryPrompt,
+  getChannelContextFactsFingerprintRow,
+  insertChannelSummaryRow,
+  latestChannelSummaryRow,
+  listChannelSummariesRow,
+  saveChannelContextFactsFingerprintRow,
+} from './channelSummaries'
 
 // ── 注入接缝 ─────────────────────────────────────────────────────────
 
@@ -83,6 +105,8 @@ export interface ChannelExecutorTask {
   executionSessionId: string
   revision: number
   requestMessageId: string | null
+  /** 编排层构建好的上下文包 prompt；缺省时执行器退回最小任务提示词。 */
+  prompt?: string
 }
 
 /** 引擎挂住的工具审批。 */
@@ -115,6 +139,8 @@ export interface ChannelExecutor {
   ): Promise<void>
   /** 协调者路由：单次只读回合，返回原始文本。 */
   route(input: { channelId: string; sessionId: string; prompt: string }): Promise<string>
+  /** 频道摘要：单次只读回合，返回摘要文本；不可用时返回空串。 */
+  summarize(input: { channelId: string; sessionId: string; prompt: string }): Promise<string>
 }
 
 export interface ChannelOrchestratorDeps {
@@ -175,6 +201,15 @@ export function channelCoordinatorSessionId(channelId: string): string {
   return `channel-coordinator-${channelId}`
 }
 
+/** 频道摘要生成的会话 id：一条频道一条摘要会话，按区间隔离避免并发串话。 */
+export function channelSummarySessionId(
+  channelId: string,
+  fromSeq: number,
+  toSeq: number,
+): string {
+  return `channel-summary-${channelId}-${fromSeq}-${toSeq}`
+}
+
 /** 协调者提示词：一次只读路由，不允许提问。 */
 export function buildChannelCoordinatorPrompt(input: {
   channelName: string
@@ -227,6 +262,8 @@ export function createChannelOrchestrator(
   const newTaskId = deps.newTaskId ?? (() => randomUUID())
   const newApprovalId = deps.newApprovalId ?? (() => randomUUID())
   const executor = deps.executor
+  /** 正在后台生成摘要的区间键：同一区间只跑一次模型。 */
+  const summarizing = new Set<string>()
 
   function emitTask(task: ChannelTaskSummary): void {
     deps.emitTask?.(task)
@@ -275,6 +312,120 @@ export function createChannelOrchestrator(
     }
   }
 
+  /**
+   * 为一次任务准备上下文包（#165）。
+   *
+   * 成员的已读游标决定「哪些是新消息」；频道事实指纹按成员记住，
+   * 事实没变时不重发事实块。返回 null 表示频道上下文不可用。
+   */
+  function prepareTaskContext(
+    task: ChannelTaskSummary,
+  ): { prompt: string; factsFingerprint: string } | null {
+    const context = deps.loadChannel(task.channelId)
+    if (!context) return null
+    const facts: ChannelContextFacts = {
+      id: context.id,
+      name: context.name,
+      purpose: context.purpose,
+      instructions: context.instructions,
+      coordinatorId: context.coordinatorId,
+      members: context.members.map((member) => ({
+        id: member.id,
+        name: member.name,
+        title: member.title,
+        role: member.role,
+        archivedAt: member.archivedAt,
+      })),
+    }
+    const member = context.members.find((entry) => entry.id === task.assigneeId)
+    const pkg = buildChannelContextPackage({
+      facts,
+      task: {
+        id: task.id,
+        title: task.title,
+        body: task.body,
+        assigneeId: task.assigneeId,
+        requestMessageId: task.requestMessageId,
+      },
+      member: { id: task.assigneeId, name: member?.name ?? task.assigneeId },
+      cursor: getChannelReadThroughSeqRow(db, task.channelId, task.assigneeId),
+      messages: listRecentChannelMessagesRow(db, task.channelId, CHANNEL_CONTEXT_WINDOW_MESSAGES),
+      summaries: listChannelSummariesRow(db, task.channelId),
+      lastFactsFingerprint: getChannelContextFactsFingerprintRow(
+        db,
+        task.channelId,
+        task.assigneeId,
+      ),
+    })
+    scheduleChannelSummary(task.channelId, pkg.summaryRange)
+    return { prompt: pkg.text, factsFingerprint: pkg.factsFingerprint }
+  }
+
+  /**
+   * 后台补摘要（#165）：把转录之外的旧消息区间压缩成新版本。
+   *
+   * 不阻塞任务；失败只放弃这一版，下一次任务会重新触发。
+   * 同一区间并发触发只跑一次，且已被更新摘要覆盖的区间不再重复生成。
+   */
+  function scheduleChannelSummary(
+    channelId: string,
+    range: ChannelContextSummaryRange | null,
+  ): void {
+    if (!executor || !range) return
+    const latest = latestChannelSummaryRow(db, channelId)
+    if (latest && latest.throughSeq >= range.toSeq) return
+    const key = `${channelId}:${range.fromSeq}:${range.toSeq}`
+    if (summarizing.has(key)) return
+    const uncovered = countChannelMessagesInRangeRow(db, {
+      channelId,
+      fromSeq: range.fromSeq,
+      toSeq: range.toSeq,
+    })
+    if (uncovered < CHANNEL_CONTEXT_SUMMARY_MIN_MESSAGES) return
+    summarizing.add(key)
+    void generateChannelSummary(channelId, range)
+      .catch(() => {})
+      .finally(() => summarizing.delete(key))
+  }
+
+  async function generateChannelSummary(
+    channelId: string,
+    range: ChannelContextSummaryRange,
+  ): Promise<void> {
+    if (!executor) return
+    const context = deps.loadChannel(channelId)
+    if (!context) return
+    const messages = listChannelMessagesInRangeRow(db, {
+      channelId,
+      fromSeq: range.fromSeq,
+      toSeq: range.toSeq,
+      limit: CHANNEL_CONTEXT_SUMMARY_MAX_SOURCE_MESSAGES,
+    })
+    if (messages.length === 0) return
+    const text = await executor.summarize({
+      channelId,
+      sessionId: channelSummarySessionId(channelId, range.fromSeq, range.toSeq),
+      prompt: buildChannelSummaryPrompt({
+        channelName: context.name,
+        purpose: context.purpose,
+        previous: latestChannelSummaryRow(db, channelId),
+        messages,
+      }),
+    })
+    const summary = text.trim()
+    if (!summary) return
+    // 摘要期间可能已有更新的版本覆盖同一区间，避免重复落库。
+    const latest = latestChannelSummaryRow(db, channelId)
+    if (latest && latest.throughSeq >= range.toSeq) return
+    insertChannelSummaryRow(db, {
+      channelId,
+      throughSeq: messages[messages.length - 1].seq,
+      sourceMessageIds: messages.map((message) => message.id),
+      summary,
+      at: now().toISOString(),
+    })
+  }
+
   function startTask(task: ChannelTaskSummary): void {
     if (!executor) return
     const sessionId = channelTaskSessionId(task.id, task.revision)
@@ -291,6 +442,14 @@ export function createChannelOrchestrator(
     if (!executor) return
     const sessionId = task.executionSessionId ?? channelTaskSessionId(task.id, task.revision)
 
+    // 上下文包构建失败不能拖垮任务：退回执行器的最小提示词。
+    let context: { prompt: string; factsFingerprint: string } | null = null
+    try {
+      context = prepareTaskContext(task)
+    } catch {
+      context = null
+    }
+
     const outcome = await executor
       .dispatch(
         {
@@ -302,6 +461,7 @@ export function createChannelOrchestrator(
           executionSessionId: sessionId,
           revision: task.revision,
           requestMessageId: task.requestMessageId,
+          prompt: context?.prompt,
         },
         {
           onApproval: (request) => {
@@ -313,6 +473,20 @@ export function createChannelOrchestrator(
         state: 'failed',
         reason: err instanceof Error ? err.message : String(err),
       }))
+
+    // 事实块确实随回合下发后才记账：构建成功但派发失败时下一轮仍会重发。
+    if (context) {
+      try {
+        saveChannelContextFactsFingerprintRow(db, {
+          channelId: task.channelId,
+          memberId: task.assigneeId,
+          fingerprint: context.factsFingerprint,
+          at: now().toISOString(),
+        })
+      } catch {
+        // 指纹只是「是否重发事实块」的优化，写失败不影响任务收口。
+      }
+    }
 
     // 停止 / 取消 / 改派已经把状态改掉了：迟到的回合结果不得覆盖人的操作。
     const latest = findChannelTaskRow(db, task.channelId, task.id)

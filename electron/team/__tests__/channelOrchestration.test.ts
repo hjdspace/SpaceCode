@@ -9,8 +9,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type Database from 'better-sqlite3'
 import DatabaseConstructor from 'better-sqlite3'
 import { TEAM_MIGRATIONS } from '../schema'
-import { createChannelRow } from '../channels'
+import { createChannelRow, loadChannelMessagesRow, sendChannelMessageRow } from '../channels'
 import { TEAM_CHANNEL_PARALLEL_LIMIT, type ChannelTaskSummary } from '@/shared/channels/team'
+import { listChannelSummariesRow } from '../channelSummaries'
+import {
+  CHANNEL_CONTEXT_BUDGET_CHARS,
+  CHANNEL_CONTEXT_MESSAGE_TRUNCATE_CHARS,
+} from '../channelContextPackage'
 import {
   createChannelOrchestrator,
   type ChannelContext,
@@ -52,17 +57,25 @@ interface FakeExecutor extends ChannelExecutor {
   stopped: string[]
   routed: string[]
   approvals: { sessionId: string; requestId: string; decision: 'allow' | 'deny' }[]
+  /** 每次 dispatch 收到的上下文包 prompt（#165）。 */
+  prompts: (string | undefined)[]
+  /** 摘要请求次数。 */
+  summarized: number
   finish(taskId: string, outcome: ChannelExecutionOutcome): void
   requestApproval(taskId: string, requestId?: string): void
   setRouteResponse(text: string): void
+  setSummarizeResponse(text: string): void
 }
 
 function createFakeExecutor(): FakeExecutor {
   const dispatched: string[] = []
   const stopped: string[] = []
   const routed: string[] = []
+  const prompts: (string | undefined)[] = []
   const approvals: FakeExecutor['approvals'] = []
   let routeResponse = '{}'
+  let summarizeResponse = 'SUMMARY_FAKE 频道已形成的决定'
+  let summarized = 0
   const pending = new Map<
     string,
     {
@@ -77,11 +90,19 @@ function createFakeExecutor(): FakeExecutor {
     stopped,
     routed,
     approvals,
+    prompts,
+    get summarized() {
+      return summarized
+    },
     setRouteResponse(text) {
       routeResponse = text
     },
+    setSummarizeResponse(text) {
+      summarizeResponse = text
+    },
     dispatch(task, hooks) {
       dispatched.push(task.id)
+      prompts.push(task.prompt)
       return new Promise<ChannelExecutionOutcome>((resolve) => {
         pending.set(task.id, { sessionId: task.executionSessionId, hooks, resolve })
       })
@@ -100,6 +121,10 @@ function createFakeExecutor(): FakeExecutor {
     async route() {
       routed.push('route')
       return routeResponse
+    },
+    async summarize() {
+      summarized += 1
+      return summarizeResponse
     },
     finish(taskId, outcome) {
       const entry = pending.get(taskId)
@@ -503,5 +528,162 @@ describe('channel approvals', () => {
     expect(readTask(task.id).state).toBe('completed')
     expect(events.messages).toEqual([{ authorId: 'tm-a', body: '跑完了' }])
     expect(readTask(task.id).resultMessageId).toBe('msg-out-1')
+  })
+})
+
+describe('channel context package (#165)', () => {
+  let seeded = 0
+
+  function seedMessage(
+    body: string,
+    options: { authorId?: string; authorKind?: 'human' | 'agent' | 'coordinator' } = {},
+  ) {
+    seeded += 1
+    return sendChannelMessageRow(db, {
+      channelId: 'ch-1',
+      messageId: `seed-${seeded}`,
+      authorId: options.authorId ?? 'tm-b',
+      authorKind: options.authorKind ?? 'agent',
+      body,
+      replyToMessageId: null,
+      at: '2026-12-05T09:00:00.000Z',
+    })
+  }
+
+  it('交给执行器的是带任务与最近消息的上下文包', async () => {
+    seedMessage('第一版设计已经确认')
+    seedMessage('第二版设计需要复核')
+
+    const executor = createFakeExecutor()
+    const events = { tasks: [] as ChannelTaskSummary[], messages: [] as { authorId: string; body: string }[] }
+    const orchestrator = makeOrchestrator(executor, context(['tm-a', 'tm-b']), events)
+
+    await orchestrator.respond({
+      channelId: 'ch-1',
+      messageId: 'msg-1',
+      body: '@Alice 复核设计',
+      authorId: 'local-user',
+    })
+
+    const prompt = executor.prompts[0] ?? ''
+    expect(prompt).toContain('## 当前任务')
+    expect(prompt).toContain('复核设计')
+    expect(prompt).toContain('## 最近消息')
+    expect(prompt).toContain('第二版设计需要复核')
+    expect(prompt.length).toBeLessThanOrEqual(CHANNEL_CONTEXT_BUDGET_CHARS)
+  })
+
+  it('成员自己的上一条回复不重复注入', async () => {
+    seedMessage('OWN_LAST_REPLY 我已经看完', { authorId: 'tm-a' })
+    seedMessage('别人的新消息')
+
+    const executor = createFakeExecutor()
+    const events = { tasks: [] as ChannelTaskSummary[], messages: [] as { authorId: string; body: string }[] }
+    const orchestrator = makeOrchestrator(executor, context(['tm-a', 'tm-b']), events)
+
+    await orchestrator.respond({
+      channelId: 'ch-1',
+      messageId: 'msg-1',
+      body: '@Alice 继续',
+      authorId: 'local-user',
+    })
+
+    const prompt = executor.prompts[0] ?? ''
+    expect(prompt).not.toContain('OWN_LAST_REPLY')
+    expect(prompt).toContain('别人的新消息')
+  })
+
+  it('超长消息按 messageId + offset 引用，可回读到原文', async () => {
+    const longBody = 'L'.repeat(CHANNEL_CONTEXT_MESSAGE_TRUNCATE_CHARS + 3_000)
+    const seededMessage = seedMessage(longBody)
+
+    const executor = createFakeExecutor()
+    const events = { tasks: [] as ChannelTaskSummary[], messages: [] as { authorId: string; body: string }[] }
+    const orchestrator = makeOrchestrator(executor, context(['tm-a']), events)
+
+    await orchestrator.respond({
+      channelId: 'ch-1',
+      messageId: 'msg-1',
+      body: '@Alice 看看这条',
+      authorId: 'local-user',
+    })
+
+    const prompt = executor.prompts[0] ?? ''
+    expect(prompt).toContain(`messageId=${seededMessage.id}`)
+    expect(prompt).toContain(`offset=${CHANNEL_CONTEXT_MESSAGE_TRUNCATE_CHARS}`)
+
+    const page = loadChannelMessagesRow(db, {
+      channelId: 'ch-1',
+      beforeSeq: seededMessage.seq + 1,
+      limit: 1,
+    })
+    expect(page.messages[0].body).toBe(longBody)
+  })
+
+  it('转录溢出时后台生成摘要，下一轮摘要与转录不重复', async () => {
+    const firstBody = `FIRST_${'x'.repeat(4_990)}`
+    seedMessage(firstBody)
+    for (let index = 0; index < 39; index += 1) {
+      seedMessage(`后续消息 ${index} ${'y'.repeat(4_990)}`)
+    }
+
+    const executor = createFakeExecutor()
+    const events = { tasks: [] as ChannelTaskSummary[], messages: [] as { authorId: string; body: string }[] }
+    const orchestrator = makeOrchestrator(executor, context(['tm-a']), events)
+
+    const first = await orchestrator.respond({
+      channelId: 'ch-1',
+      messageId: 'msg-1',
+      body: '@Alice 汇总一下',
+      authorId: 'local-user',
+    })
+    await settle()
+
+    expect(executor.summarized).toBe(1)
+    const summaries = listChannelSummariesRow(db, 'ch-1')
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0].throughSeq).toBeGreaterThanOrEqual(1)
+
+    executor.finish(first.tasks[0].id, { state: 'completed', body: '第一轮完成' })
+    await settle()
+
+    await orchestrator.respond({
+      channelId: 'ch-1',
+      messageId: 'msg-2',
+      body: '@Alice 继续跟进',
+      authorId: 'local-user',
+    })
+
+    const secondPrompt = executor.prompts[1] ?? ''
+    expect(secondPrompt).toContain('SUMMARY_FAKE')
+    expect(secondPrompt).not.toContain('FIRST_')
+  })
+
+  it('500 条消息的频道：上下文不超预算，最新 10 条与任务指派都在', async () => {
+    const bodies: string[] = []
+    for (let index = 0; index < 500; index += 1) {
+      const body = `消息 ${index} ${'z'.repeat(180)}`
+      bodies.push(body)
+      seedMessage(body)
+    }
+
+    const executor = createFakeExecutor()
+    const events = { tasks: [] as ChannelTaskSummary[], messages: [] as { authorId: string; body: string }[] }
+    const orchestrator = makeOrchestrator(executor, context(['tm-a']), events)
+
+    await orchestrator.respond({
+      channelId: 'ch-1',
+      messageId: 'msg-1',
+      body: '@Alice 给个结论',
+      authorId: 'local-user',
+    })
+
+    const prompt = executor.prompts[0] ?? ''
+    expect(prompt.length).toBeLessThanOrEqual(CHANNEL_CONTEXT_BUDGET_CHARS)
+    expect(prompt).toContain('指派给：tm-a（Alice）')
+    expect(prompt).toContain('给个结论')
+    for (const body of bodies.slice(-10)) {
+      expect(prompt).toContain(body)
+    }
   })
 })

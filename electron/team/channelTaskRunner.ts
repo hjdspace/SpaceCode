@@ -198,7 +198,8 @@ export function createChannelTaskRunner(deps: ChannelTaskRunnerDeps): ChannelExe
     return runTurn({
       sessionId: task.executionSessionId,
       config,
-      prompt: composeChannelTaskPrompt({
+      // 编排层已构建好自包含的上下文包（#165）；缺省退回最小任务提示词。
+      prompt: task.prompt ?? composeChannelTaskPrompt({
         channelName: channel?.name ?? task.channelId,
         taskTitle: task.title,
         taskBody: task.body,
@@ -207,7 +208,12 @@ export function createChannelTaskRunner(deps: ChannelTaskRunnerDeps): ChannelExe
     })
   }
 
-  async function route(input: {
+  /**
+   * 频道侧的只读回合：路由与摘要共用。
+   *
+   * 只做一次只读决策/压缩：不问人、不执行工具、权限全放行。
+   */
+  async function readOnlyTurn(input: {
     channelId: string
     sessionId: string
     prompt: string
@@ -222,7 +228,7 @@ export function createChannelTaskRunner(deps: ChannelTaskRunnerDeps): ChannelExe
       ...base,
       cwd,
       systemPrompt: coordinator?.instructions,
-      // 路由只做一次只读决策，不问人、不执行工具。
+      // 路由/摘要只做一次只读决策，不问人、不执行工具。
       permissionMode: 'bypassPermissions',
       askUserQuestionGuidance: false,
     }
@@ -235,6 +241,22 @@ export function createChannelTaskRunner(deps: ChannelTaskRunnerDeps): ChannelExe
       prompt: input.prompt,
     })
     return outcome.state === 'completed' ? outcome.body : ''
+  }
+
+  async function route(input: {
+    channelId: string
+    sessionId: string
+    prompt: string
+  }): Promise<string> {
+    return readOnlyTurn(input)
+  }
+
+  async function summarize(input: {
+    channelId: string
+    sessionId: string
+    prompt: string
+  }): Promise<string> {
+    return readOnlyTurn(input)
   }
 
   async function stop(sessionId: string): Promise<void> {
@@ -250,5 +272,5 @@ export function createChannelTaskRunner(deps: ChannelTaskRunnerDeps): ChannelExe
     await deps.respondPermission(sessionId, requestId, decision, input)
   }
 
-  return { dispatch, stop, resolveApproval, route }
+  return { dispatch, stop, resolveApproval, route, summarize }
 }

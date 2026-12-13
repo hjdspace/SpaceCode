@@ -629,10 +629,7 @@ export function getChannelUnreadCountRow(
   channelId: string,
   memberId: string,
 ): number {
-  const readRow = db
-    .prepare('SELECT through_sequence FROM channel_reads WHERE channel_id = ? AND member_id = ?')
-    .get(channelId, memberId) as ChannelReadRow | undefined
-  const throughSeq = readRow?.through_sequence ?? 0
+  const throughSeq = getChannelReadThroughSeqRow(db, channelId, memberId)
   const row = db
     .prepare('SELECT COUNT(*) AS count FROM channel_messages WHERE channel_id = ? AND seq > ?')
     .get(channelId, throughSeq) as { count: number }
@@ -640,3 +637,65 @@ export function getChannelUnreadCountRow(
 }
 
 // 校验函数已在各自定义处 export，service 层直接 import。
+
+// ── 上下文包读取（#165） ─────────────────────────────────────────────────
+
+/**
+ * 读取最近 N 条消息（按 seq 升序）。
+ *
+ * 上下文包的候选窗口：不受分页上限约束（分页上限是渲染层请求大小校验，
+ * 这里由调用方给出明确窗口），预算与截断交给纯函数构建器。
+ */
+export function listRecentChannelMessagesRow(
+  db: DatabaseType,
+  channelId: string,
+  limit: number,
+): ChannelMessageSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM channel_messages WHERE channel_id = ?
+       ORDER BY seq DESC LIMIT ?`,
+    )
+    .all(channelId, limit) as ChannelMessageRow[]
+  return rows.reverse().map(rowToMessageSummary)
+}
+
+/** 读取 seq ∈ [fromSeq, toSeq] 的消息（按 seq 升序，最多 limit 条）。 */
+export function listChannelMessagesInRangeRow(
+  db: DatabaseType,
+  options: { channelId: string; fromSeq: number; toSeq: number; limit: number },
+): ChannelMessageSummary[] {
+  const { channelId, fromSeq, toSeq, limit } = options
+  const rows = db
+    .prepare(
+      `SELECT * FROM channel_messages WHERE channel_id = ? AND seq >= ? AND seq <= ?
+       ORDER BY seq ASC LIMIT ?`,
+    )
+    .all(channelId, fromSeq, toSeq, limit) as ChannelMessageRow[]
+  return rows.map(rowToMessageSummary)
+}
+
+/** 统计 seq ∈ [fromSeq, toSeq] 的消息数（摘要阈值判断用）。 */
+export function countChannelMessagesInRangeRow(
+  db: DatabaseType,
+  options: { channelId: string; fromSeq: number; toSeq: number },
+): number {
+  const row = db
+    .prepare(
+      'SELECT COUNT(*) AS count FROM channel_messages WHERE channel_id = ? AND seq >= ? AND seq <= ?',
+    )
+    .get(options.channelId, options.fromSeq, options.toSeq) as { count: number }
+  return row.count
+}
+
+/** 成员在频道里的已读游标（seq）；没有读位返回 0。 */
+export function getChannelReadThroughSeqRow(
+  db: DatabaseType,
+  channelId: string,
+  memberId: string,
+): number {
+  const row = db
+    .prepare('SELECT through_sequence FROM channel_reads WHERE channel_id = ? AND member_id = ?')
+    .get(channelId, memberId) as { through_sequence: number } | undefined
+  return row?.through_sequence ?? 0
+}
