@@ -39,6 +39,8 @@ export type TeamErrorCode =
   | 'invalidChannelMember'
   | 'invalidChannelInput'
   | 'channelNotFound'
+  // refused：频道编排限额（#164）：每根请求的自动指派次数用尽
+  | 'channelAssignmentLimit'
   // refused：spec 预留的领域状态错误（PA-04 起由队友/频道/工作流命令产生）
   | 'teammateArchived'
   | 'channelArchived'
@@ -110,6 +112,7 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidChannelMember: 'refused',
   invalidChannelInput: 'refused',
   channelNotFound: 'missing',
+  channelAssignmentLimit: 'refused',
   teammateArchived: 'refused',
   channelArchived: 'refused',
   notChannelMember: 'refused',

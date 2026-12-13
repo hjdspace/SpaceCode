@@ -559,6 +559,88 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_deliveries_idempotency
   ON deliveries(idempotency_key) WHERE idempotency_key IS NOT NULL;
 `
 
+/**
+ * v18（#164）：频道编排下沉主进程。
+ *
+ * - `channel_tasks` 重建：状态换成 queued|running|waiting|paused|completed|failed|cancelled，
+ *   补 parent/root 任务、revision、assignmentCount、执行会话、结果消息、归档位；
+ *   旧的 pending/assigned 折叠进 queued（旧数据没有权威调度者）。
+ * - `channel_task_receipts`：生命周期命令的 operation receipt，重试幂等。
+ * - `channel_task_approvals`：频道回合里挂住的工具审批，原地回答后引擎继续。
+ */
+const MIGRATION_V18 = `
+CREATE TABLE IF NOT EXISTS channel_tasks_v18 (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  assigner_id TEXT NOT NULL,
+  assignee_id TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('queued','running','waiting','paused','completed','failed','cancelled')),
+  path TEXT NOT NULL CHECK(path IN ('lightweight','escalate')),
+  ticket_id TEXT,
+  request_message_id TEXT,
+  parent_task_id TEXT,
+  root_task_id TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  assignment_count INTEGER NOT NULL DEFAULT 1,
+  execution_session_id TEXT,
+  result_message_id TEXT,
+  archived_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+INSERT INTO channel_tasks_v18(
+  id, channel_id, title, body, assigner_id, assignee_id, state, path, ticket_id,
+  request_message_id, parent_task_id, root_task_id, revision, assignment_count,
+  execution_session_id, result_message_id, archived_at, created_at, updated_at
+)
+SELECT
+  id, channel_id, title, body, assigner_id, assignee_id,
+  CASE status
+    WHEN 'pending' THEN 'queued'
+    WHEN 'assigned' THEN 'queued'
+    ELSE status
+  END,
+  path, ticket_id, source_message_id, NULL, id, 0, 1, NULL, NULL, NULL, created_at, updated_at
+FROM channel_tasks;
+
+DROP TABLE channel_tasks;
+ALTER TABLE channel_tasks_v18 RENAME TO channel_tasks;
+
+CREATE INDEX IF NOT EXISTS idx_channel_tasks_channel ON channel_tasks(channel_id);
+CREATE INDEX IF NOT EXISTS idx_channel_tasks_assignee ON channel_tasks(assignee_id, state);
+CREATE INDEX IF NOT EXISTS idx_channel_tasks_ticket ON channel_tasks(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_channel_tasks_root ON channel_tasks(root_task_id, state);
+
+CREATE TABLE IF NOT EXISTS channel_task_receipts (
+  operation_id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  command TEXT NOT NULL,
+  result_json TEXT NOT NULL CHECK(json_valid(result_json)),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_channel_task_receipts_channel ON channel_task_receipts(channel_id);
+
+CREATE TABLE IF NOT EXISTS channel_task_approvals (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  tool_use_id TEXT,
+  tool_name TEXT NOT NULL,
+  payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+  state TEXT NOT NULL CHECK(state IN ('pending','allowed','denied')),
+  created_at TEXT NOT NULL,
+  resolved_at TEXT,
+  UNIQUE(session_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS idx_channel_task_approvals_channel
+  ON channel_task_approvals(channel_id, state);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -627,6 +709,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 17,
     up: (db) => db.exec(MIGRATION_V17),
+  },
+  {
+    version: 18,
+    up: (db) => db.exec(MIGRATION_V18),
   },
 ]
 

@@ -12,6 +12,9 @@
  */
 import type { TeammateSummary } from '@/shared/channels/team'
 
+/** 解析 @ 提及只需要这三个字段，主进程与渲染层共用同一实现。 */
+export type MentionableTeammate = Pick<TeammateSummary, 'id' | 'name' | 'archivedAt'>
+
 /**
  * 从文本中解析被 @ 提及的队友 ID 列表。
  *
@@ -21,7 +24,7 @@ import type { TeammateSummary } from '@/shared/channels/team'
  */
 export function parseMentions(
   text: string,
-  teammates: TeammateSummary[],
+  teammates: MentionableTeammate[],
 ): string[] {
   if (!text || text.trim().length === 0) return []
 

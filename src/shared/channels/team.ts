@@ -525,19 +525,32 @@ export const TEAM_CHANNEL_TASK_ID_MAX_LENGTH = 128
 export const TEAM_CHANNEL_TASK_TITLE_MAX_LENGTH = 200
 /** 频道任务正文的最大长度。 */
 export const TEAM_CHANNEL_TASK_BODY_MAX_LENGTH = 100_000
-/** 频道任务状态枚举。 */
-export const TEAM_CHANNEL_TASK_STATUSES = [
-  'pending',
-  'assigned',
+/**
+ * 频道任务状态（#164）。
+ *
+ * 旧的 pending/assigned 由迁移折叠进 queued：状态只由主进程权威推进，
+ * 渲染层不再自行 patch。
+ */
+export const TEAM_CHANNEL_TASK_STATES = [
+  'queued',
   'running',
+  'waiting',
+  'paused',
   'completed',
   'failed',
   'cancelled',
 ] as const
-export type ChannelTaskStatus = (typeof TEAM_CHANNEL_TASK_STATUSES)[number]
+export type ChannelTaskState = (typeof TEAM_CHANNEL_TASK_STATES)[number]
+/** 兼容旧命名；语义等同状态。 */
+export type ChannelTaskStatus = ChannelTaskState
 /** 频道任务分配路径。 */
 export const TEAM_CHANNEL_TASK_PATHS = ['lightweight', 'escalate'] as const
 export type ChannelTaskPath = (typeof TEAM_CHANNEL_TASK_PATHS)[number]
+
+/** 每个根请求允许的自动指派上限（#164，对齐 OpenBot `CHANNEL_ASSIGNMENT_LIMIT`）。 */
+export const TEAM_CHANNEL_ASSIGNMENT_LIMIT = 8
+/** 每个频道同时活跃（running / waiting）的任务上限（#164）。 */
+export const TEAM_CHANNEL_PARALLEL_LIMIT = 2
 
 /** 频道任务投影。 */
 export interface ChannelTaskSummary {
@@ -547,13 +560,29 @@ export interface ChannelTaskSummary {
   body: string
   assignerId: string
   assigneeId: string
-  status: ChannelTaskStatus
+  state: ChannelTaskState
   /** 分配路径：lightweight = 轻运行（不建 Ticket）；escalate = 升级 Router 建单。 */
   path: ChannelTaskPath
   /** 升级路径关联的 Ticket ID（lightweight 时为 null）。 */
   ticketId: string | null
-  /** 来源频道消息 ID。 */
-  sourceMessageId: string | null
+  /** 触发这条任务的频道消息 ID。 */
+  requestMessageId: string | null
+  /** 父任务（由某条任务再派生时填写）；根请求为 null。 */
+  parentTaskId: string | null
+  /** 根请求任务 ID；根任务自身等于 id。 */
+  rootTaskId: string
+  /** 改派 / 恢复等生命周期操作让 revision 单调 +1。 */
+  revision: number
+  /** 该任务被自动指派的次数；第 9 次拒绝（受 TEAM_CHANNEL_ASSIGNMENT_LIMIT 约束）。 */
+  assignmentCount: number
+  /** 该任务独占的执行会话 id；重派后用 revision 派生新会话。 */
+  executionSessionId: string | null
+  /** 回答落回频道后的消息 ID。 */
+  resultMessageId: string | null
+  /** 归档时间；归档任务不参与调度，但保留在投影里。 */
+  archivedAt: string | null
+  /** 排队位置（从 1 起）；非 queued 时为 null。 */
+  queuedPosition: number | null
   createdAt: string
   updatedAt: string
 }
@@ -573,17 +602,17 @@ export interface TeamChannelAssignTaskCommand {
   assigneeId: string
   /** 显式请求升级 Router 建单。 */
   escalateToRouter?: boolean
-  /** 来源频道消息 ID（可选）。 */
-  sourceMessageId?: string | null
+  /** 触发这条任务的来源频道消息 ID（可选）。 */
+  requestMessageId?: string | null
 }
 
-/** 查询频道任务列表（PA-20 #149）。 */
+/** 查询频道任务列表（PA-20 #149 / #164）。 */
 export interface TeamChannelListTasksCommand {
   type: 'team.channel.listTasks'
   teamId?: string
   channelId: string
   /** 只返回指定状态的任务；缺省返回全部。 */
-  status?: ChannelTaskStatus
+  state?: ChannelTaskState
 }
 
 /** 更新频道任务状态（PA-20 #149）。 */
@@ -592,9 +621,111 @@ export interface TeamChannelUpdateTaskStatusCommand {
   teamId?: string
   channelId: string
   taskId: string
-  status: ChannelTaskStatus
+  state: ChannelTaskState
   /** 升级路径关联的 Ticket ID（仅 escalate 路径创建 Ticket 后回填）。 */
   ticketId?: string | null
+}
+
+/**
+ * 响应一条频道消息（#164）：主进程完成确定性选主 → 需要时一次模型路由 →
+ * 为每个选中成员建根任务 → 投递到各自执行会话。渲染层只发这一条命令。
+ */
+export interface TeamChannelRespondCommand {
+  type: 'team.channel.respond'
+  teamId?: string
+  channelId: string
+  /** 已落库的频道消息 ID；同一消息重复响应是幂等的。 */
+  messageId: string
+  /** 消息正文；缺省时按 messageId 读取已落库内容。 */
+  body?: string
+  /** 响应的发起人（缺省 local-user）。 */
+  authorId?: string
+}
+
+/** 一次频道响应的结果投影（#164）。 */
+export interface ChannelDispatchResult {
+  channelId: string
+  requestMessageId: string
+  /** 协调者自己的回答（无 @ 且协调者给出了文本时）。 */
+  coordinatorReply: { authorId: string; body: string } | null
+  tasks: ChannelTaskSummary[]
+  /** 因频道并发上限进入排队的任务数。 */
+  queuedCount: number
+}
+
+/** 任务生命周期动作（#164）：全部服务端实现且幂等。 */
+export const TEAM_CHANNEL_TASK_ACTIONS = [
+  'stop',
+  'resume',
+  'reassign',
+  'cancel',
+  'archive',
+  'restore',
+] as const
+export type ChannelTaskAction = (typeof TEAM_CHANNEL_TASK_ACTIONS)[number]
+
+/** 频道任务生命周期命令（#164）。 */
+export interface TeamChannelTaskCommand {
+  type: 'team.channel.task'
+  teamId?: string
+  channelId: string
+  taskId: string
+  action: ChannelTaskAction
+  /** reassign 时的新所有者（必须是频道内可工作的队友）。 */
+  assigneeId?: string
+  /** 幂等键：同一 operationId 只执行一次，重复调用返回同一结果。 */
+  operationId?: string
+}
+
+/** 频道内审批状态。 */
+export const TEAM_CHANNEL_APPROVAL_STATES = ['pending', 'allowed', 'denied'] as const
+export type ChannelApprovalState = (typeof TEAM_CHANNEL_APPROVAL_STATES)[number]
+
+/** 频道任务挂住的工具审批投影（#164）。 */
+export interface ChannelApprovalSummary {
+  id: string
+  channelId: string
+  taskId: string
+  /** 发起审批的引擎执行会话。 */
+  sessionId: string
+  /** 引擎侧 permission request id（应答时原样带回）。 */
+  requestId: string
+  toolUseId: string | null
+  toolName: string
+  input: Record<string, unknown>
+  state: ChannelApprovalState
+  createdAt: string
+  resolvedAt: string | null
+}
+
+/** 列出频道内审批（#164）。 */
+export interface TeamChannelListApprovalsCommand {
+  type: 'team.channel.listApprovals'
+  teamId?: string
+  channelId: string
+}
+
+/** 原地回答频道内审批（#164）：回答后引擎继续。 */
+export interface TeamChannelApprovalRespondCommand {
+  type: 'team.channel.approval.respond'
+  teamId?: string
+  channelId: string
+  approvalId: string
+  decision: 'allow' | 'deny'
+  /** 幂等键：同一 operationId 只执行一次。 */
+  operationId?: string
+}
+
+/** 任务投影变化事件（#164）：主进程权威推进后推给渲染层。 */
+export interface ChannelTaskEvent {
+  channelId: string
+  task: ChannelTaskSummary
+}
+
+/** 审批投影变化事件（#164）。 */
+export interface ChannelApprovalEvent {
+  channelId: string
+  approval: ChannelApprovalSummary
 }
 
 // ── 频道侧边栏投影（PA-18 #147） ─────────────────────────────────────────
@@ -1165,6 +1296,10 @@ export type TeamCommand =
   | TeamChannelAssignTaskCommand
   | TeamChannelListTasksCommand
   | TeamChannelUpdateTaskStatusCommand
+  | TeamChannelRespondCommand
+  | TeamChannelTaskCommand
+  | TeamChannelListApprovalsCommand
+  | TeamChannelApprovalRespondCommand
   | TeamWorkflowCreateCommand
   | TeamWorkflowUpdateCommand
   | TeamWorkflowSetStateCommand
@@ -1209,6 +1344,9 @@ export type TeamCommandValue =
   | ChannelSidebarItem[]
   | ChannelTaskSummary
   | ChannelTaskSummary[]
+  | ChannelDispatchResult
+  | ChannelApprovalSummary
+  | ChannelApprovalSummary[]
   | WorkflowSummary
   | WorkflowSummary[]
   | { deleted: boolean }
@@ -1258,6 +1396,16 @@ export const teamNamespace = defineNamespace({
     onDelivery: {
       channel: 'delivery',
       args: [] as unknown as [event: TeamDeliveryEvent],
+    },
+    /** 频道任务投影变化（#164）：主进程调度推进后推送。 */
+    onChannelTask: {
+      channel: 'channelTask',
+      args: [] as unknown as [event: ChannelTaskEvent],
+    },
+    /** 频道内审批投影变化（#164）。 */
+    onChannelApproval: {
+      channel: 'channelApproval',
+      args: [] as unknown as [event: ChannelApprovalEvent],
     },
   },
 })

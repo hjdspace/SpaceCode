@@ -11,6 +11,8 @@ import { registerHandlers } from '@/shared/handlerRegistry'
 import {
   TEAM_PREFIX,
   teamNamespace,
+  type ChannelApprovalEvent,
+  type ChannelTaskEvent,
   type TeamProjectionEvent,
   type TeamResult,
 } from '@/shared/channels/team'
@@ -28,7 +30,7 @@ function toResult<T>(run: () => T): TeamResult<T> {
   }
 }
 
-function broadcastProjection(event: TeamProjectionEvent): void {
+function broadcast(event: TeamProjectionEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send(TEAM_EVENTS.onProjection, event)
@@ -36,9 +38,27 @@ function broadcastProjection(event: TeamProjectionEvent): void {
   }
 }
 
+/** 把任务投影变化推给所有窗口（#164 主进程权威推进后）。 */
+export function broadcastChannelTask(event: ChannelTaskEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(TEAM_EVENTS.onChannelTask, event)
+    }
+  }
+}
+
+/** 把审批投影变化推给所有窗口（#164）。 */
+export function broadcastChannelApproval(event: ChannelApprovalEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(TEAM_EVENTS.onChannelApproval, event)
+    }
+  }
+}
+
 export function registerTeamIPCHandlers(service: TeamService): void {
   // 订阅时 service 会立即推一份 snapshot；窗口后到时仍可先调 state 拿到同一份投影。
-  service.subscribe(broadcastProjection)
+  service.subscribe(broadcast)
 
   registerHandlers(ipcMain, teamNamespace.channels, TEAM_PREFIX, {
     state: (teamId) => toResult(() => service.state(teamId)),

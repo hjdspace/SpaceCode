@@ -140,6 +140,11 @@ interface Props {
   sessionId?: string
   /** 只读镜像（观察面板）：不提供允许/拒绝，只说明正在等待授权。 */
   readonly?: boolean
+  /**
+   * 自定义应答通道（#164 频道内审批）：提供时不再走 turn store，
+   * 而是把 allow/deny 交给调用方（频道命令）处理。
+   */
+  responder?: (decision: 'allow' | 'deny') => Promise<void>
 }
 
 const props = defineProps<Props>()
@@ -209,7 +214,7 @@ const permissionSuggestions = computed(
   () => turnStore.getPendingPermissionForToolUse(props.toolUseId, props.sessionId)?.permissionSuggestions,
 )
 
-const showAlwaysAllow = computed(() => !!permissionSuggestions.value?.length)
+const showAlwaysAllow = computed(() => !props.responder && !!permissionSuggestions.value?.length)
 
 const alwaysAllowLabel = computed(() =>
   isPermissionGrantPermanent(permissionSuggestions.value)
@@ -236,6 +241,11 @@ async function handleAllow() {
   status.value = 'processing'
   
   try {
+    if (props.responder) {
+      await props.responder('allow')
+      status.value = 'completed'
+      return
+    }
     await turnStore.allowPermission(
       props.messageId, 
       props.toolUseId, 
@@ -258,6 +268,11 @@ async function handleDeny() {
   status.value = 'processing'
   
   try {
+    if (props.responder) {
+      await props.responder('deny')
+      status.value = 'denied'
+      return
+    }
     await turnStore.denyPermission(
       props.messageId, 
       props.toolUseId, 

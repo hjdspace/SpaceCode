@@ -51,6 +51,11 @@
                 <slot name="message-avatar" :message="message" />
               </template>
             </MessageItem>
+            <!-- 宿主可在单条消息之后挂消息级操作（如频道任务菜单）。 -->
+            <slot
+              name="after-message"
+              :message="item.group!.messages[item.group!.messages.length - 1]"
+            />
           </div>
           <!-- 助手消息：统一用 AgentTimeline（design 模式也复用，仅通过 mode prop 剥离设计专用标签） -->
           <div v-else-if="item.type === 'assistant-group'" :data-minimap-id="item.group!.messages[0]?.id" class="minimap-anchor">

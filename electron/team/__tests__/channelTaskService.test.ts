@@ -111,7 +111,7 @@ describe('assignChannelTask (lightweight path)', () => {
     expect(result.assigneeId).toBe(tm.id)
     expect(result.path).toBe('lightweight')
     expect(result.ticketId).toBeNull()
-    expect(result.status).toBe('assigned')
+    expect(result.state).toBe('queued')
   })
 
   it('does not create a ticket for lightweight path', () => {
@@ -164,7 +164,7 @@ describe('assignChannelTask (escalate path)', () => {
     }) as ChannelTaskSummary
 
     expect(result.path).toBe('escalate')
-    expect(result.status).toBe('pending')
+    expect(result.state).toBe('queued')
     expect(result.ticketId).toBeNull() // ticketId is null initially
   })
 
@@ -260,20 +260,19 @@ describe('listChannelTasks', () => {
     const pending = service.execute({
       type: 'team.channel.listTasks',
       channelId: ch.id,
-      status: 'pending',
+      state: 'queued',
     }) as ChannelTaskSummary[]
 
-    expect(pending).toHaveLength(1)
-    expect(pending[0].title).toBe('Escalated task')
+    expect(pending).toHaveLength(2)
+    expect(pending.map((task) => task.path).sort()).toEqual(['escalate', 'lightweight'])
 
-    const assigned = service.execute({
+    const running = service.execute({
       type: 'team.channel.listTasks',
       channelId: ch.id,
-      status: 'assigned',
+      state: 'running',
     }) as ChannelTaskSummary[]
 
-    expect(assigned).toHaveLength(1)
-    expect(assigned[0].title).toBe('Light task')
+    expect(running).toHaveLength(0)
   })
 })
 
@@ -304,11 +303,11 @@ describe('updateChannelTaskStatus', () => {
       type: 'team.channel.updateTaskStatus',
       channelId: ch.id,
       taskId: task.id,
-      status: 'running',
+      state: 'running',
       ticketId: 'ticket-xyz',
     }) as ChannelTaskSummary
 
-    expect(updated.status).toBe('running')
+    expect(updated.state).toBe('running')
     expect(updated.ticketId).toBe('ticket-xyz')
   })
 
@@ -337,10 +336,10 @@ describe('updateChannelTaskStatus', () => {
       type: 'team.channel.updateTaskStatus',
       channelId: ch.id,
       taskId: task.id,
-      status: 'completed',
+      state: 'cancelled',
     }) as ChannelTaskSummary
 
-    expect(updated.status).toBe('completed')
+    expect(updated.state).toBe('cancelled')
     expect(updated.ticketId).toBeNull()
   })
 })

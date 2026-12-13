@@ -86,7 +86,7 @@ import { truncateTeammateInstructions, type SuperAgentTeammateRosterEntry } from
 import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize'
 import { TeamDatabaseError, formatTeamDatabaseErrorDetail } from './team/database'
 import { createTeamService } from './team/service'
-import { registerTeamIPCHandlers } from './team/teamIpc'
+import { registerTeamIPCHandlers, broadcastChannelTask, broadcastChannelApproval } from './team/teamIpc'
 import { registerQueueIPCHandlers } from './team/queueIpc'
 import { createQueueService } from './team/queueService'
 import { judgeUnresolvedDeliveries } from './team/queueRecovery'
@@ -94,6 +94,8 @@ import { createWorkflowScheduler } from './team/workflowScheduler'
 import { createWorkflowTriggerDispatcher } from './team/workflowTriggerDispatcher'
 import { listEnabledTriggerRowsBySource } from './team/workflowTriggers'
 import { createWorkflowStepRunner } from './team/workflowStepRunner'
+import { createChannelTaskRunner } from './team/channelTaskRunner'
+import { getChannelSummary } from './team/channels'
 import { recoverRunningWorkflowRuns } from './team/workflowRecovery'
 import { listTeammateRows } from './team/teammates'
 import { loadEngineSessionConfig, resolveEngineModelAlias } from './engine/engineSessionConfig'
@@ -498,6 +500,55 @@ app.whenReady().then(async () => {
       onMailboxDelivered: (result, teamId) => {
         broadcastTeamDelivery(deliveryEventFor(teamDb, result, teamId))
       },
+      // #164 频道编排：任务投递到各成员独立的执行会话；审批原地挂住。
+      channelExecutor: createChannelTaskRunner({
+        loadConfig: loadEngineSessionConfig,
+        resolveModelAlias: resolveEngineModelAlias,
+        startSession: (sessionId, engineConfig) => engineGateway.startSession(sessionId, engineConfig),
+        sendMessage: (sessionId, content) => engineGateway.sendMessage(sessionId, content),
+        stop: (sessionId) => engineGateway.stop(sessionId),
+        respondPermission: (sessionId, requestId, decision, input) =>
+          engineGateway.respondPermission(
+            sessionId,
+            requestId,
+            decision === 'allow'
+              ? { behavior: 'allow', updatedInput: input }
+              : { behavior: 'deny', message: 'denied in channel' },
+          ),
+        onRouteEvent: (listener) => EngineFactory.onRouteEvent(listener),
+        loadTeammate: (teammateId) => {
+          const teammate = listTeammateRows(teamDb.connection).find((row) => row.id === teammateId)
+          if (!teammate) return null
+          return {
+            id: teammate.id,
+            name: teammate.name,
+            instructions: teammate.instructions,
+            model: teammate.model,
+            reasoningEffort: teammate.reasoningEffort,
+            permissionProfile: teammate.permissionProfile,
+            directoryBindings: teammate.directoryBindings,
+          }
+        },
+        loadChannel: (channelId) => {
+          const channel = getChannelSummary(teamDb.connection, channelId)
+          if (!channel) return null
+          return {
+            id: channel.id,
+            name: channel.name,
+            purpose: channel.purpose ?? '',
+            instructions: channel.instructions ?? '',
+            directories: channel.directories,
+            coordinatorId: channel.coordinatorId ?? null,
+          }
+        },
+        fallbackCwd: () => app.getPath('home'),
+      }),
+      onChannelTaskChanged: (task) => {
+        broadcastChannelTask({ channelId: task.channelId, task })
+      },
+      onChannelApprovalChanged: (approval) => {
+        broadcastChannelApproval({ channelId: approval.channelId, approval })
+      },
       // #163 队友步骤真的跑一次引擎回合：人格/模型/目录来自队友档案。
       stepRunner: createWorkflowStepRunner({
         loadConfig: loadEngineSessionConfig,
@@ -586,6 +637,10 @@ app.whenReady().then(async () => {
     workflowSchedulerTimer.unref?.()
     info('Startup', 'Workflow scheduler started')
     registerTeamIPCHandlers(teamService)
+    // #164 启动恢复：崩溃时卡在 running/waiting 的频道任务折回队列并重新调度。
+    void teamService.recoverChannelTasks().catch((err) => {
+      warn('Team', `Channel task recovery failed | ${err instanceof Error ? err.message : String(err)}`)
+    })
     // #161 队友状态唯一写者：主进程消费所有引擎路由此刻的 turn 事件（含 H5/IM 适配器），
     // 聚合后写 teammates.status 并广播；renderer 不再自行 patch 状态。
     const teammateStatusTracker = createTeammateStatusTracker({

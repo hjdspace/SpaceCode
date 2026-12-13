@@ -63,6 +63,7 @@ import {
   archiveChannelRow,
   addChannelMemberRow,
   createChannelRow,
+  findChannelMessageRow,
   getChannelSummary,
   listChannelRows,
   loadChannelMessagesRow,
@@ -94,10 +95,17 @@ import {
   listChannelTaskRows,
   normalizeTaskBody,
   normalizeTaskId,
-  normalizeTaskStatus,
+  normalizeTaskState,
   normalizeTaskTitle,
   updateChannelTaskStatusRow,
 } from './channelTasks'
+import { listChannelApprovalRows } from './channelTaskApprovals'
+import {
+  createChannelOrchestrator,
+  type ChannelContext,
+  type ChannelExecutor,
+  type ChannelOrchestrator,
+} from './channelOrchestration'
 import {
   createWorkflowRow,
   deleteWorkflowRow,
@@ -140,6 +148,7 @@ import {
 } from './workflowExecutor'
 import {
   ROUTER_TEAMMATE_ID,
+  TEAM_CHANNEL_TASK_ACTIONS,
   TEAM_GROUP_MAX_DEPTH,
   TEAM_ID_MAX_LENGTH,
   TEAMMATE_STATUSES,
@@ -166,8 +175,11 @@ import {
   type ChannelMarkReadResult,
   type ChannelSidebarItem,
   type ChannelTaskSummary,
-  type ChannelTaskStatus,
+  type ChannelTaskState,
+  type ChannelTaskAction,
   type ChannelTaskPath,
+  type ChannelDispatchResult,
+  type ChannelApprovalSummary,
   type WorkflowSummary,
   type WorkflowRunSummary,
   type WorkflowScheduleSummary,
@@ -213,6 +225,17 @@ export interface CreateTeamServiceOptions {
    * 回调异常不会影响消息写入本身。
    */
   onChannelMessageSent?: (message: ChannelMessageSentInfo) => void
+  /**
+   * #164 频道任务执行器：生产注入真实引擎桥接，测试注入假实现。
+   * 缺省为 null —— 此时 respond 只建任务不投递，生命周期命令仍可改状态。
+   */
+  channelExecutor?: ChannelExecutor | null
+  /** 测试注入稳定审批 ID；缺省使用随机 UUID。 */
+  newChannelApprovalId?: () => string
+  /** #164 任务投影变化回调（宿主据此广播给渲染层）。 */
+  onChannelTaskChanged?: (task: ChannelTaskSummary) => void
+  /** #164 审批投影变化回调。 */
+  onChannelApprovalChanged?: (approval: ChannelApprovalSummary) => void
 }
 
 /** 频道消息写入事件的宿主投影（#163：事件触发接缝）。 */
@@ -247,6 +270,8 @@ export interface TeamService {
   observeTeammateStatus(signal: TeammateStatusSignal): boolean
   /** 会话 → DM 属主队友（#161）；非 DM 会话或未登记返回 null。 */
   resolveDmTeammate(sessionId: string): string | null
+  /** 启动恢复（#164）：把崩溃时卡住的任务折回队列并重新调度。 */
+  recoverChannelTasks(): Promise<ChannelTaskSummary[]>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -293,10 +318,13 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const deliveryListener = options.onMailboxDelivered
   const onWorkflowRunSettled = options.onWorkflowRunSettled
   const onChannelMessageSent = options.onChannelMessageSent
+  const newChannelApprovalId = options.newChannelApprovalId ?? (() => randomUUID())
   /** 已通知过收口的 Run：一个 Run 只按第一次进入终态通知一次。 */
   const settledRunIds = new Set<string>()
   const listeners = new Set<TeamProjectionListener>()
   let seq = 0
+  /** #164 频道编排器：在主进程内统一调度任务与审批。 */
+  let orchestrator: ChannelOrchestrator | null = null
 
   /**
    * Run 进入终态后通知宿主（#163）。
@@ -324,6 +352,105 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       if (isTeamDomainError(err)) throw err
       throw teamError('databaseUnavailable')
     }
+  }
+
+  /** 频道消息落库后通知宿主（#163 事件触发 / #164 编排广播共用）。 */
+  function notifyChannelMessageSent(
+    channelId: string,
+    messageId: string,
+    authorId: string,
+    body: string,
+  ): void {
+    if (!onChannelMessageSent) return
+    try {
+      const channel = withDatabase(() => getChannelSummary(db.connection, channelId))
+      if (!channel) return
+      onChannelMessageSent({
+        channelId,
+        channelName: channel.name,
+        teamId: channel.teamId,
+        messageId,
+        authorId,
+        body,
+      })
+    } catch {
+      // 事件触发接线失败不影响消息写入；消息已经落库。
+    }
+  }
+
+  /**
+   * 读取频道编排上下文（#164）：成员人格、协调者与最近消息。
+   * 频道不存在返回 null。
+   */
+  function loadChannelContext(channelId: string): ChannelContext | null {
+    const channel = withDatabase(() => getChannelSummary(db.connection, channelId))
+    if (!channel) return null
+    const members = withDatabase(() => listChannelMembersRow(db.connection, channelId))
+    const teamId = channel.teamId
+    const teammateRows = withDatabase(() => listTeammateRows(db.connection, teamId))
+    const byId = new Map(teammateRows.map((row) => [row.id, row]))
+    const page = withDatabase(() =>
+      loadChannelMessagesRow(db.connection, { channelId, limit: 20 }),
+    )
+    return {
+      id: channel.id,
+      name: channel.name,
+      purpose: channel.purpose ?? '',
+      instructions: channel.instructions ?? '',
+      coordinatorId: channel.coordinatorId ?? null,
+      members: members.map((member) => {
+        const row = byId.get(member.memberId)
+        return {
+          id: member.memberId,
+          role: member.role,
+          name: row?.name ?? member.memberId,
+          title: row?.title ?? '',
+          instructions: row?.instructions ?? '',
+          archivedAt: row?.archivedAt ?? null,
+        }
+      }),
+      recentMessages: page.messages.map((message) => ({
+        authorId: message.authorId,
+        body: message.body,
+      })),
+    }
+  }
+
+  /**
+   * 频道编排器（#164）：惰性创建，避免纯 CRUD 场景也构造引擎接缝。
+   * 落库回答与宿主通知都复用门面内的同一套写路径。
+   */
+  function getOrchestrator(): ChannelOrchestrator {
+    if (orchestrator) return orchestrator
+    orchestrator = createChannelOrchestrator({
+      db: db.connection,
+      now,
+      newTaskId: newChannelTaskId,
+      newApprovalId: newChannelApprovalId,
+      executor: options.channelExecutor ?? null,
+      loadChannel: loadChannelContext,
+      loadMessageBody: (channelId, messageId) =>
+        withDatabase(() => findChannelMessageRow(db.connection, channelId, messageId))?.body ?? null,
+      appendMessage: (input) => {
+        const messageId = newMessageId()
+        const message = withDatabase(() =>
+          sendChannelMessageRow(db.connection, {
+            channelId: input.channelId,
+            messageId,
+            authorId: input.authorId,
+            authorKind: input.authorKind,
+            body: input.body,
+            replyToMessageId: input.replyToMessageId,
+            at: now().toISOString(),
+          }),
+        )
+        notifyChannelMessageSent(input.channelId, message.id, input.authorId, input.body)
+        return message.id
+      },
+      emitTask: options.onChannelTaskChanged,
+      emitApproval: options.onChannelApprovalChanged,
+    })
+    return orchestrator
   }
 
   function readTeams(teamId?: string): TeamSummary[] {
@@ -1088,23 +1215,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         channelId, messageId, authorId, authorKind, body, replyToMessageId, at,
       })
     })
-    if (onChannelMessageSent) {
-      try {
-        const channel = withDatabase(() => getChannelSummary(db.connection, channelId))
-        if (channel) {
-          onChannelMessageSent({
-            channelId,
-            channelName: channel.name,
-            teamId: channel.teamId,
-            messageId: message.id,
-            authorId,
-            body,
-          })
-        }
-      } catch {
-        // 事件触发接线失败不影响消息写入；消息已经落库。
-      }
-    }
+    notifyChannelMessageSent(channelId, message.id, authorId, body)
     return message
   }
 
@@ -1206,9 +1317,9 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     const assigneeId = record.assigneeId
     if (!isTeammateId(assigneeId)) throw teamError('invalidTeammateId')
     const escalateToRouter = record.escalateToRouter === true
-    const sourceMessageId =
-      typeof record.sourceMessageId === 'string' && record.sourceMessageId.trim().length > 0
-        ? record.sourceMessageId
+    const requestMessageId =
+      typeof record.requestMessageId === 'string' && record.requestMessageId.trim().length > 0
+        ? record.requestMessageId
         : null
     resolveWriteTeamId(record.teamId, false)
     const at = now().toISOString()
@@ -1224,7 +1335,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       }
       const id = newChannelTaskId()
       const path: ChannelTaskPath = escalateToRouter ? 'escalate' : 'lightweight'
-      const status: ChannelTaskStatus = escalateToRouter ? 'pending' : 'assigned'
+      // 手动指派同样先排队：没有投递就不该占用并发槽位（#164 由编排器调度）。
+      const state: ChannelTaskState = 'queued'
       return createChannelTaskRow(db.connection, {
         id,
         channelId,
@@ -1232,10 +1344,10 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         body,
         assignerId,
         assigneeId,
-        status,
+        state,
         path,
         ticketId: null,
-        sourceMessageId,
+        requestMessageId,
         at,
       })
     })
@@ -1250,9 +1362,9 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       throw teamError('invalidChannelId')
     }
     normalizeTeamId(record.teamId)
-    const status = record.status !== undefined ? normalizeTaskStatus(record.status) : undefined
+    const state = record.state !== undefined ? normalizeTaskState(record.state) : undefined
     return withDatabase(() =>
-      listChannelTaskRows(db.connection, channelId, status),
+      listChannelTaskRows(db.connection, channelId, state),
     )
   }
 
@@ -1263,7 +1375,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       throw teamError('invalidChannelId')
     }
     const taskId = normalizeTaskId(record.taskId)
-    const status = normalizeTaskStatus(record.status)
+    const state = normalizeTaskState(record.state)
     const ticketId =
       typeof record.ticketId === 'string' && record.ticketId.trim().length > 0
         ? record.ticketId
@@ -1276,13 +1388,106 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       return updateChannelTaskStatusRow(db.connection, {
         channelId,
         taskId,
-        status,
+        state,
         ticketId: ticketId ?? undefined,
         at,
       })
     })
     publish('changed')
     return task
+  }
+
+  // ── 频道编排命令（#164） ─────────────────────────────────────────────
+
+  /** 响应一条频道消息：选主、路由、建任务、投递全部在主进程完成。 */
+  function respondChannelCommand(record: Record<string, unknown>): Promise<ChannelDispatchResult> {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const messageId = normalizeMessageId(record.messageId)
+    const body =
+      typeof record.body === 'string' && record.body.trim().length > 0
+        ? record.body
+        : undefined
+    const authorId =
+      typeof record.authorId === 'string' && record.authorId.trim().length > 0
+        ? record.authorId
+        : undefined
+    resolveWriteTeamId(record.teamId, false)
+    return getOrchestrator()
+      .respond({ channelId, messageId, body, authorId })
+      .finally(() => publish('changed'))
+  }
+
+  /** 任务生命周期命令：stop / resume / reassign / cancel / archive / restore。 */
+  function channelTaskCommand(record: Record<string, unknown>): Promise<ChannelTaskSummary> {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const taskId = normalizeTaskId(record.taskId)
+    const action = record.action
+    if (
+      typeof action !== 'string' ||
+      !(TEAM_CHANNEL_TASK_ACTIONS as readonly string[]).includes(action)
+    ) {
+      throw teamError('invalidCommand')
+    }
+    const assigneeId =
+      typeof record.assigneeId === 'string' && record.assigneeId.trim().length > 0
+        ? record.assigneeId
+        : undefined
+    const operationId =
+      typeof record.operationId === 'string' && record.operationId.trim().length > 0
+        ? record.operationId
+        : undefined
+    resolveWriteTeamId(record.teamId, false)
+    return getOrchestrator()
+      .lifecycle({
+        channelId,
+        taskId,
+        action: action as ChannelTaskAction,
+        assigneeId,
+        operationId,
+      })
+      .finally(() => publish('changed'))
+  }
+
+  /** 列出频道内审批。 */
+  function listChannelApprovals(record: Record<string, unknown>): ChannelApprovalSummary[] {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    normalizeTeamId(record.teamId)
+    return withDatabase(() => listChannelApprovalRows(db.connection, channelId))
+  }
+
+  /** 原地回答频道内审批；回答后引擎继续。 */
+  function respondChannelApprovalCommand(
+    record: Record<string, unknown>,
+  ): Promise<ChannelApprovalSummary> {
+    const channelId = record.channelId
+    if (typeof channelId !== 'string' || channelId.trim().length === 0) {
+      throw teamError('invalidChannelId')
+    }
+    const approvalId = record.approvalId
+    if (typeof approvalId !== 'string' || approvalId.trim().length === 0) {
+      throw teamError('invalidChannelInput')
+    }
+    const decision = record.decision
+    if (decision !== 'allow' && decision !== 'deny') {
+      throw teamError('invalidChannelInput')
+    }
+    const operationId =
+      typeof record.operationId === 'string' && record.operationId.trim().length > 0
+        ? record.operationId
+        : undefined
+    resolveWriteTeamId(record.teamId, false)
+    return getOrchestrator()
+      .respondApproval({ channelId, approvalId, decision, operationId })
+      .finally(() => publish('changed'))
   }
 
   // ── Workflow 命令（PA-21 #150） ────────────────────────────────────────
@@ -1854,6 +2059,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return listChannelTasks(record)
       case 'team.channel.updateTaskStatus':
         return updateChannelTaskStatus(record)
+      case 'team.channel.listApprovals':
+        return listChannelApprovals(record)
       // ── Workflow 命令（PA-21 #150） ──
       case 'team.workflow.create':
         return createWorkflowCommand(record)
@@ -1912,6 +2119,13 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return retryWorkflowRunCommand(record)
       case 'team.workflow.run.approve':
         return approveWorkflowRunCommand(record)
+      // ── 频道编排命令（#164）：都要驱动引擎，走异步入口 ──
+      case 'team.channel.respond':
+        return respondChannelCommand(record)
+      case 'team.channel.task':
+        return channelTaskCommand(record)
+      case 'team.channel.approval.respond':
+        return respondChannelApprovalCommand(record)
       default:
         // 同步命令走 execute
         return execute(command)
@@ -1946,6 +2160,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     publish,
     observeTeammateStatus,
     resolveDmTeammate,
+    recoverChannelTasks: () => getOrchestrator().recover(),
   }
 }
 

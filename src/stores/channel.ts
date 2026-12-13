@@ -22,7 +22,10 @@ import type {
   ChannelMessageSummary,
   ChannelMessagePage,
   ChannelTaskSummary,
-  ChannelTaskStatus,
+  ChannelTaskState,
+  ChannelTaskAction,
+  ChannelDispatchResult,
+  ChannelApprovalSummary,
   TeamErrorPayload,
 } from '@/shared/channels/team'
 import type { Message } from '@/types'
@@ -261,6 +264,18 @@ export const useChannelStore = defineStore('channel', () => {
     }
   }
 
+  /**
+   * 重新拉取频道消息（主进程写入回答后刷新）。
+   * 与 loadMessages 的区别：忽略「已加载过」的短路，强制刷新最新一页。
+   */
+  async function reloadMessages(channelId: string): Promise<void> {
+    const cache = ensureCache(channelId)
+    cache.messages = []
+    cache.hasMore = false
+    cache.oldestSeq = null
+    await loadMessages(channelId)
+  }
+
   /** 获取频道的消息列表（响应式）。 */
   function getMessages(channelId: string): Message[] {
     return ensureCache(channelId).messages
@@ -395,7 +410,7 @@ export const useChannelStore = defineStore('channel', () => {
     assigneeId: string,
     assignerId: string = 'local-user',
     escalateToRouter: boolean = false,
-    sourceMessageId: string | null = null,
+    requestMessageId: string | null = null,
   ): Promise<ChannelTaskSummary | null> {
     try {
       const result = await api.team.command({
@@ -406,7 +421,7 @@ export const useChannelStore = defineStore('channel', () => {
         assignerId,
         assigneeId,
         escalateToRouter,
-        sourceMessageId,
+        requestMessageId,
       })
       if (result.ok) {
         const task = result.value as ChannelTaskSummary
@@ -424,12 +439,12 @@ export const useChannelStore = defineStore('channel', () => {
 
   /**
    * 更新频道任务状态（PA-20 #149）。
-   * 用于任务状态变化实时反映在频道与工单卡。
+   * 只保留给「回填 ticketId」这类非调度场景；状态推进由主进程负责。
    */
   async function updateTaskStatus(
     channelId: string,
     taskId: string,
-    status: ChannelTaskStatus,
+    state: ChannelTaskState,
     ticketId?: string | null,
   ): Promise<void> {
     try {
@@ -437,22 +452,146 @@ export const useChannelStore = defineStore('channel', () => {
         type: 'team.channel.updateTaskStatus',
         channelId,
         taskId,
-        status,
+        state,
         ticketId,
       })
       if (result.ok) {
-        const updated = result.value as ChannelTaskSummary
-        const tasks = taskCache[channelId]
-        if (tasks) {
-          const idx = tasks.findIndex((t) => t.id === taskId)
-          if (idx >= 0) tasks[idx] = updated
-        }
+        upsertTask(result.value as ChannelTaskSummary)
         void refresh()
       }
     } catch (err) {
       console.warn('[channel] failed to update task status:', err)
     }
   }
+
+  // ── 频道编排（#164）：只发命令、渲染投影 ─────────────────────────────
+
+  /** 审批缓存：channelId → 审批列表 */
+  const approvalCache = reactive<Record<string, ChannelApprovalSummary[]>>({})
+
+  /** 把任务写回缓存；排队位置由主进程投影给出，渲染层不重复推导。 */
+  function upsertTask(task: ChannelTaskSummary): void {
+    const list = taskCache[task.channelId] ?? (taskCache[task.channelId] = [])
+    const index = list.findIndex((item) => item.id === task.id)
+    if (index >= 0) list[index] = task
+    else list.push(task)
+  }
+
+  function upsertApproval(approval: ChannelApprovalSummary): void {
+    const list = approvalCache[approval.channelId] ?? (approvalCache[approval.channelId] = [])
+    const index = list.findIndex((item) => item.id === approval.id)
+    if (index >= 0) list[index] = approval
+    else list.push(approval)
+  }
+
+  /** 响应一条频道消息：选主、路由、建任务、投递都在主进程完成。 */
+  async function respond(
+    channelId: string,
+    messageId: string,
+  ): Promise<ChannelDispatchResult | null> {
+    try {
+      const result = await api.team.commandAsync({
+        type: 'team.channel.respond',
+        channelId,
+        messageId,
+      })
+      if (!result.ok) return null
+      const dispatch = result.value as ChannelDispatchResult
+      for (const task of dispatch.tasks) upsertTask(task)
+      await reloadMessages(channelId)
+      void loadApprovals(channelId)
+      return dispatch
+    } catch (err) {
+      console.warn('[channel] failed to respond to message:', err)
+      return null
+    }
+  }
+
+  /** 任务生命周期命令；主进程幂等，渲染层只负责发一条命令。 */
+  async function taskAction(
+    channelId: string,
+    taskId: string,
+    action: ChannelTaskAction,
+    assigneeId?: string,
+  ): Promise<void> {
+    try {
+      const result = await api.team.commandAsync({
+        type: 'team.channel.task',
+        channelId,
+        taskId,
+        action,
+        assigneeId,
+        // 连点 / IPC 重试都带同一个键：主进程只执行一次副作用。
+        operationId: crypto.randomUUID(),
+      })
+      if (result.ok) {
+        upsertTask(result.value as ChannelTaskSummary)
+        void loadTasks(channelId)
+      }
+    } catch (err) {
+      console.warn('[channel] failed to run task action:', err)
+    }
+  }
+
+  /** 加载频道内审批。 */
+  async function loadApprovals(channelId: string): Promise<void> {
+    try {
+      const result = await api.team.command({
+        type: 'team.channel.listApprovals',
+        channelId,
+      })
+      if (result.ok) {
+        approvalCache[channelId] = result.value as ChannelApprovalSummary[]
+      }
+    } catch (err) {
+      console.warn('[channel] failed to load approvals:', err)
+    }
+  }
+
+  /** 获取频道内待处理审批。 */
+  function getPendingApprovals(channelId: string): ChannelApprovalSummary[] {
+    return (approvalCache[channelId] ?? []).filter((approval) => approval.state === 'pending')
+  }
+
+  /** 原地回答频道内审批；回答后引擎继续。 */
+  async function respondApproval(
+    channelId: string,
+    approvalId: string,
+    decision: 'allow' | 'deny',
+  ): Promise<void> {
+    try {
+      const result = await api.team.commandAsync({
+        type: 'team.channel.approval.respond',
+        channelId,
+        approvalId,
+        decision,
+        operationId: crypto.randomUUID(),
+      })
+      if (result.ok) upsertApproval(result.value as ChannelApprovalSummary)
+    } catch (err) {
+      console.warn('[channel] failed to respond to approval:', err)
+    }
+  }
+
+  /**
+   * 主进程权威推进后的投影事件（#164）。
+   * 任务完成时顺手刷新消息：回答正文是主进程写进频道的，渲染层不持有。
+   */
+  let eventsBound = false
+  function bindEvents(): void {
+    if (eventsBound) return
+    eventsBound = true
+    api.team?.onChannelTask?.((event) => {
+      upsertTask(event.task)
+      // 队列位置是频道级派生值：有人离开队列时其余任务的位置会前移。
+      void loadTasks(event.channelId)
+      if (event.task.state === 'completed') void reloadMessages(event.channelId)
+    })
+    api.team?.onChannelApproval?.((event) => {
+      upsertApproval(event.approval)
+    })
+  }
+  bindEvents()
 
   return {
     channels,
@@ -471,6 +610,7 @@ export const useChannelStore = defineStore('channel', () => {
     removeMember,
     markRead,
     loadMessages,
+    reloadMessages,
     loadOlder,
     getMessages,
     hasOlderHistory,
@@ -483,5 +623,12 @@ export const useChannelStore = defineStore('channel', () => {
     getTasks,
     assignTask,
     updateTaskStatus,
+    // 频道编排（#164）
+    approvalCache,
+    respond,
+    taskAction,
+    loadApprovals,
+    getPendingApprovals,
+    respondApproval,
   }
 })

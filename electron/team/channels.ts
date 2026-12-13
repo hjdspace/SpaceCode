@@ -440,6 +440,18 @@ export function sendChannelMessageRow(
   return rowToMessageSummary(row)
 }
 
+/** 按消息 id 读取单条消息（频道响应命令只带 messageId 时用）。 */
+export function findChannelMessageRow(
+  db: DatabaseType,
+  channelId: string,
+  messageId: string,
+): ChannelMessageSummary | undefined {
+  const row = db
+    .prepare('SELECT * FROM channel_messages WHERE channel_id = ? AND message_id = ?')
+    .get(channelId, messageId) as ChannelMessageRow | undefined
+  return row ? rowToMessageSummary(row) : undefined
+}
+
 export function loadChannelMessagesRow(
   db: DatabaseType,
   options: {
