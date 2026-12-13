@@ -24,11 +24,14 @@ import {
   type TeammatePatch,
   type TeammateSummary,
 } from '@/shared/channels/team'
+import type { AutomationAgentState, AutomationAgentStates } from '@/shared/automation'
 
 export const useTeamStore = defineStore('team', () => {
   const teammates = ref<TeammateSummary[]>([])
   /** DM 未读数（#161）：主进程从读位推导，键为 teammateId；多窗口共享。 */
   const dmUnread = ref<Record<string, number>>({})
+  /** 本地脚本开关（#168）：键为 teammateId，缺失表示未开启。 */
+  const automation = ref<AutomationAgentStates>({})
   const layout = ref<TeamSidebarLayout>(defaultTeamSidebarLayout())
   const loaded = ref(false)
   /** 已应用的领域水位；初始 -1 表示尚未见过任何投影。 */
@@ -48,11 +51,13 @@ export const useTeamStore = defineStore('team', () => {
     seq: number,
     next: TeammateSummary[],
     nextUnread?: Record<string, number>,
+    nextAutomation?: AutomationAgentStates,
   ): void {
     if (seq < appliedSeq) return
     appliedSeq = seq
     teammates.value = next
     dmUnread.value = nextUnread ?? {}
+    automation.value = nextAutomation ?? {}
     loaded.value = true
   }
 
@@ -63,7 +68,7 @@ export const useTeamStore = defineStore('team', () => {
       subscribed = true
       // 先订阅再拉快照：事件迟到也不丢，seq 守卫会把乱序的旧投影挡掉
       api.team.onProjection((event) => {
-        applyTeammates(event.seq, event.teammates, event.dmUnread)
+        applyTeammates(event.seq, event.teammates, event.dmUnread, event.automation)
         applyLayout(event.layout)
       })
     }
@@ -71,7 +76,7 @@ export const useTeamStore = defineStore('team', () => {
       try {
         const result = await api.team.state()
         if (result.ok) {
-          applyTeammates(result.value.seq, result.value.teammates, result.value.dmUnread)
+          applyTeammates(result.value.seq, result.value.teammates, result.value.dmUnread, result.value.automation)
           applyLayout(result.value.layout)
         } else loaded.value = true
       } catch (err) {
@@ -200,6 +205,40 @@ export const useTeamStore = defineStore('team', () => {
     })
   }
 
+  /** 本地脚本开关（#168）：成功后立即落到本地投影（投影回流同值，幂等）。 */
+  async function setAutomation(
+    teammateId: string,
+    enabled: boolean,
+    runsPerHour?: number,
+  ): Promise<TeamErrorPayload | null> {
+    try {
+      const result = await api.team.command({
+        type: 'team.automation.set',
+        teammateId,
+        enabled,
+        ...(runsPerHour === undefined ? {} : { runsPerHour }),
+      })
+      if (!result.ok) return result.error
+      const value = result.value as AutomationAgentState
+      automation.value = { ...automation.value, [teammateId]: value }
+      return null
+    } catch (err) {
+      console.warn('[team] automation command failed:', err)
+      return {
+        code: 'unknown',
+        category: 'unknown',
+        i18nKey: 'team.errors.unknown',
+        params: {},
+        known: false,
+      }
+    }
+  }
+
+  /** 某队友的本地脚本配置；未开启返回 null。 */
+  function automationOf(teammateId: string): AutomationAgentState | null {
+    return automation.value[teammateId] ?? null
+  }
+
   async function runTeammateCommand(command: TeamCommand): Promise<TeamErrorPayload | null> {
     try {
       const result = await api.team.command(command)
@@ -220,12 +259,15 @@ export const useTeamStore = defineStore('team', () => {
     teammates,
     dmUnread,
     layout,
+    automation,
     loaded,
     ensureLoaded,
     teammateById,
     createTeammate,
     updateTeammate,
     archiveTeammate,
+    setAutomation,
+    automationOf,
     createGroup,
     renameGroup,
     deleteGroup,

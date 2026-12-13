@@ -67,6 +67,10 @@ export default {
   editMembers: 'Edit members',
   settingsGroupCore: 'Core',
   settingsGroupRules: 'Rules',
+  automation: {
+    label: 'Local scripts',
+    hint: 'Local scripts can message this assistant and answer your approvals (owner-only prompts excluded). Credentials live under automation/ in the app data directory and are revoked when you turn this off.',
+  },
   skillsAdd: 'Add skills',
   mcpAdd: 'Add MCP servers',
   skillsNone: 'No skills',

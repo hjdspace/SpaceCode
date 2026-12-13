@@ -16,6 +16,7 @@ import type { EffortLevel } from '@/shared/effort'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import type { TeammateAvatarFace, TeammateAvatarHue, TeammateAvatarShape } from '@/shared/teammateAvatar'
 import type { TeamErrorPayload } from '@electron/team/errors'
+import type { AutomationAgentState, AutomationAgentStates } from '@/shared/automation'
 import type { Message } from '@/types'
 
 export const TEAM_PREFIX = 'team:'
@@ -232,6 +233,11 @@ export interface TeamState {
    * 键为 teammateId；缺失表示 0。多窗口共享同一份读数。
    */
   dmUnread: Record<string, number>
+  /**
+   * 本地脚本开关（#168）：键为 teammateId；缺失表示未开启。
+   * 写入唯一入口是 `team.automation.set`（主进程负责起停 loopback 服务）。
+   */
+  automation: AutomationAgentStates
 }
 
 export type TeamProjectionReason = 'snapshot' | 'changed'
@@ -930,6 +936,11 @@ export interface TeamWorkflowRunStartCommand {
   type: 'team.workflow.run'
   teamId?: string
   workflowId: string
+  /**
+   * 触发时附加的一段输入（#168 本地脚本 routine）：拼到第一个执行步骤的
+   * 指令末尾，并随 run 快照落库（崩溃恢复后重发仍是同一段输入）。
+   */
+  payload?: string
 }
 
 /** 停止工作流运行。 */
@@ -1414,6 +1425,19 @@ export interface TeamMemoryChatClearedCommand {
   teammateId: string
 }
 
+/**
+ * 本地脚本开关（#168）。主进程写完开关后负责起停 loopback HTTP 服务：
+ * 至少一个队友开启时启动，最后一个关闭时停止并删除凭据文件。
+ */
+export interface TeamAutomationSetCommand {
+  type: 'team.automation.set'
+  teamId?: string
+  teammateId: string
+  enabled: boolean
+  /** 每小时调用上限；缺省保留既有值（首次落 30）。 */
+  runsPerHour?: number
+}
+
 export type TeamCommand =
   | TeamStateCommand
   | TeamHealthCommand
@@ -1484,6 +1508,8 @@ export type TeamCommand =
   | TeamMemoryApplyReviewCommand
   | TeamMemoryDiscardReviewCommand
   | TeamMemoryChatClearedCommand
+  // ── 本地脚本 API（#168） ──
+  | TeamAutomationSetCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -1523,6 +1549,7 @@ export type TeamCommandValue =
   | AgentMemoryReviewApplyResult
   | { deleted: boolean }
   | { discarded: boolean }
+  | AutomationAgentState
 
 /**
  * 命令结果信封：IPC 不靠抛异常传递稳定错误码，Renderer 可直接读 `error.code`。

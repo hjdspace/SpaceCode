@@ -155,6 +155,15 @@ import {
   type WorkflowExecutorHooks,
 } from './workflowExecutor'
 import {
+  readAutomationAgentStates,
+  upsertAutomationAgentState,
+} from '../automation/store'
+import {
+  AUTOMATION_MAX_RUNS_PER_HOUR,
+  AUTOMATION_PAYLOAD_MAX_LENGTH,
+  type AutomationAgentState,
+} from '@/shared/automation'
+import {
   ROUTER_TEAMMATE_ID,
   TEAM_CHANNEL_TASK_ACTIONS,
   TEAM_GROUP_MAX_DEPTH,
@@ -259,6 +268,11 @@ export interface CreateTeamServiceOptions {
   }) => void
   /** #167 后台 review 服务：applyReview / discardReview / chatCleared 命令的落点。 */
   memoryReview?: AgentMemoryReviewService | null
+  /**
+   * #168 本地脚本开关变化：宿主据此起停 loopback 服务并刷新凭据。
+   * 门面只写开关行，不直接持有 HTTP 服务器。
+   */
+  onAutomationSettingsChanged?: (teammateId: string) => void
 }
 
 /** 频道消息写入事件的宿主投影（#163：事件触发接缝）。 */
@@ -513,6 +527,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       teammates,
       layout: readLayout(teamId ?? DEFAULT_TEAM_ID),
       dmUnread,
+      automation: withDatabase(() => readAutomationAgentStates(db.connection)),
     }
   }
 
@@ -1772,17 +1787,30 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     if (workflow.state !== 'active') throw teamError('invalidWorkflowState')
 
     // 冻结定义快照
+    const snapshotSteps = workflow.steps.map((s) => ({
+      position: s.position,
+      kind: s.kind,
+      teammateId: s.teammateId,
+      modelOverride: s.modelOverride,
+      providerOverride: s.providerOverride,
+      instruction: s.instruction,
+    }))
+
+    // #168：脚本触发 routine 时可携带一段 payload，拼到第一个执行步骤上。
+    const payload = record.payload
+    if (payload !== undefined && payload !== null) {
+      if (typeof payload !== 'string' || payload.trim().length === 0 || payload.length > AUTOMATION_PAYLOAD_MAX_LENGTH) {
+        throw teamError('invalidCommand')
+      }
+      const firstTeammateStep = snapshotSteps.find((step) => step.kind === 'teammate')
+      if (!firstTeammateStep) throw teamError('invalidCommand')
+      firstTeammateStep.instruction = `${firstTeammateStep.instruction}\n\n${payload}`
+    }
+
     const snapshotJson = JSON.stringify({
       id: workflow.id,
       name: workflow.name,
-      steps: workflow.steps.map((s) => ({
-        position: s.position,
-        kind: s.kind,
-        teammateId: s.teammateId,
-        modelOverride: s.modelOverride,
-        providerOverride: s.providerOverride,
-        instruction: s.instruction,
-      })),
+      steps: snapshotSteps,
     })
 
     // 从快照恢复步骤（而非从定义读取，确保快照隔离）
@@ -2157,6 +2185,46 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return withDatabase(() => listWorkflowTriggerSummaries(db.connection, workflowId))
   }
 
+  /**
+   * 本地脚本开关（#168）：只写 `automation_agents` 行。
+   * 起停 HTTP 服务由宿主（主进程接线）通过回调完成 —— 门面不持有服务器。
+   */
+  function setAutomationCommand(record: Record<string, unknown>): AutomationAgentState {
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    if (typeof record.enabled !== 'boolean') throw teamError('invalidCommand')
+    const rawRuns = record.runsPerHour
+    if (
+      rawRuns !== undefined
+      && (typeof rawRuns !== 'number'
+        || !Number.isInteger(rawRuns)
+        || rawRuns < 1
+        || rawRuns > AUTOMATION_MAX_RUNS_PER_HOUR)
+    ) {
+      throw teamError('invalidCommand')
+    }
+    const teamId = resolveWriteTeamId(record.teamId, false)
+    const row = withDatabase(() => findTeammateRow(db.connection, teamId, teammateId))
+    if (!row) throw teamError('teammateNotFound', { teammateId })
+    if (row.archived_at !== null) throw teamError('teammateArchived', { teammateId })
+
+    const result = withDatabase(() =>
+      upsertAutomationAgentState(db.connection, {
+        teammateId,
+        enabled: record.enabled as boolean,
+        ...(rawRuns === undefined ? {} : { runsPerHour: rawRuns }),
+        at: now().toISOString(),
+      }),
+    )
+    publish('changed')
+    try {
+      options.onAutomationSettingsChanged?.(teammateId)
+    } catch {
+      // 宿主接线失败不能回滚开关本身：下一次启动按开关状态重建服务器。
+    }
+    return result
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -2284,6 +2352,9 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
         return setWorkflowTriggerStateCommand(record)
       case 'team.workflow.trigger.list':
         return listWorkflowTriggersCommand(record)
+      // ── 本地脚本开关（#168）：只写开关行，宿主负责起停服务 ──
+      case 'team.automation.set':
+        return setAutomationCommand(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }

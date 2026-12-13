@@ -13,7 +13,17 @@ const H = vi.hoisted(() => ({
     ok: true,
     value: { seq: 1, asOf: 0, teams: [], teammates: [] as Array<Record<string, unknown>> },
   } as
-    | { ok: true; value: { seq: number; asOf: number; teams: unknown[]; teammates: Array<Record<string, unknown>> } }
+    | {
+        ok: true
+        value: {
+          seq: number
+          asOf: number
+          teams: unknown[]
+          teammates: Array<Record<string, unknown>>
+          dmUnread?: Record<string, number>
+          automation?: Record<string, unknown>
+        }
+      }
     | { ok: false; error: { code: string; category: string; i18nKey: string; params: Record<string, unknown>; known: boolean } },
 }))
 
@@ -21,6 +31,7 @@ vi.mock('@/services/electronAPI', () => ({
   api: {
     team: {
       state: vi.fn(async () => H.stateResult),
+      command: vi.fn(),
       onProjection: vi.fn((listener: (event: Record<string, unknown>) => void) => {
         H.listeners.push(listener)
         return () => {
@@ -112,6 +123,50 @@ describe('team store projection', () => {
     )
     expect(store.teammates.map((entry) => entry.id)).toEqual(['tm-1', 'tm-2'])
     expect(store.teammateById('tm-2')?.archivedAt).toBe('2026-12-02T00:00:00.000Z')
+  })
+
+  it('本地脚本开关随投影一起应用，setAutomation 成功后立即落到本地状态', async () => {
+    H.stateResult = {
+      ok: true as const,
+      value: {
+        seq: 1,
+        asOf: 0,
+        teams: [],
+        teammates: [teammate('tm-1')],
+        automation: { 'tm-1': { enabled: true, runsPerHour: 5 } },
+      },
+    }
+    const store = useTeamStore()
+    await store.ensureLoaded()
+    expect(store.automationOf('tm-1')).toEqual({ enabled: true, runsPerHour: 5 })
+    expect(store.automationOf('tm-2')).toBeNull()
+
+    // 投影事件把另一个队友打开：旧值不应残留
+    H.listeners.forEach((notify) =>
+      notify({
+        reason: 'changed',
+        seq: 2,
+        asOf: 1,
+        teams: [],
+        teammates: [teammate('tm-1')],
+        automation: {},
+      }),
+    )
+    expect(store.automationOf('tm-1')).toBeNull()
+
+    vi.mocked(api.team.command).mockResolvedValue({
+      ok: true,
+      value: { enabled: true, runsPerHour: 30 },
+    })
+    const error = await store.setAutomation('tm-1', true)
+
+    expect(error).toBeNull()
+    expect(api.team.command).toHaveBeenCalledWith({
+      type: 'team.automation.set',
+      teammateId: 'tm-1',
+      enabled: true,
+    })
+    expect(store.automationOf('tm-1')).toEqual({ enabled: true, runsPerHour: 30 })
   })
 
   it('keeps an empty roster when the state envelope reports unavailable', async () => {

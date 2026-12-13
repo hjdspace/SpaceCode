@@ -21,6 +21,7 @@ const invokeApi = createRendererApi(
         teammates: [],
         layout: defaultTeamSidebarLayout(),
         dmUnread: {},
+        automation: {},
       },
     }),
     health: () => ({

@@ -17,6 +17,11 @@ type SkillListPayload = { skills?: Array<{ name: string; description?: string; s
 const H = vi.hoisted(() => ({
   teammate: null as TeammateSummary | null,
   updateTeammate: vi.fn(async () => null),
+  automationEnabled: false,
+  setAutomation: vi.fn(async (_teammateId: string, enabled: boolean) => {
+    H.automationEnabled = enabled
+    return null
+  }),
   selectFolder: vi.fn(async () => ({ canceled: true, filePaths: [] as string[] })),
   getSkills: vi.fn(async (_cwd?: string): Promise<SkillListPayload> => null),
   getBundledSkills: vi.fn(async (): Promise<SkillListPayload> => null),
@@ -45,6 +50,9 @@ vi.mock('@/stores/team', () => ({
   useTeamStore: () => ({
     teammateById: (id: string) => (H.teammate && H.teammate.id === id ? H.teammate : undefined),
     updateTeammate: H.updateTeammate,
+    automationOf: (id: string) =>
+      H.automationEnabled && H.teammate?.id === id ? { enabled: true, runsPerHour: 30 } : null,
+    setAutomation: H.setAutomation,
   }),
 }))
 
@@ -123,6 +131,8 @@ beforeEach(() => {
   document.body.innerHTML = ''
   H.teammate = fixtureTeammate()
   H.updateTeammate.mockClear()
+  H.automationEnabled = false
+  H.setAutomation.mockClear()
   H.selectFolder.mockClear()
   H.selectFolder.mockResolvedValue({ canceled: true, filePaths: [] })
   H.getSkills.mockReset()
@@ -260,6 +270,18 @@ describe('AgentSettingsPanel', () => {
     expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
       directoryBindings: ['/repo/assets'],
     })
+  })
+
+  it('本地脚本：渲染说明并在切换时走 setAutomation', async () => {
+    const wrapper = mountPanel()
+    expect(wrapper.text()).toContain('team.automation.label')
+    expect(wrapper.text()).toContain('team.automation.hint')
+
+    const toggle = wrapper.find<HTMLInputElement>('[data-testid="agent-automation-toggle"]')
+    expect(toggle.element.checked).toBe(false)
+
+    await toggle.trigger('change')
+    expect(H.setAutomation).toHaveBeenCalledWith('tm-1', true)
   })
 
   it('记忆行打开记忆弹窗：essential/searchable 分组与预算用量', async () => {

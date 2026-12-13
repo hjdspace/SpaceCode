@@ -164,6 +164,26 @@
             />
           </div>
         </div>
+        <div class="settings-row automation-row">
+          <Terminal :size="15" class="row-icon" aria-hidden="true" />
+          <div class="row-text">
+            <span class="row-label">{{ t('team.automation.label') }}</span>
+            <span class="row-hint">{{ t('team.automation.hint') }}</span>
+          </div>
+          <label class="automation-toggle">
+            <input
+              type="checkbox"
+              class="automation-toggle-input"
+              :checked="automationEnabled"
+              :disabled="automationBusy"
+              data-testid="agent-automation-toggle"
+              @change="toggleAutomation"
+            />
+            <span class="automation-toggle-track" aria-hidden="true">
+              <span class="automation-toggle-knob" />
+            </span>
+          </label>
+        </div>
         <button
           type="button"
           class="settings-row row-button"
@@ -327,6 +347,7 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  Terminal,
   X,
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
@@ -533,6 +554,23 @@ const faceOptions = computed<TeamSelectOption[]>(() => [
     value: face,
   })),
 ])
+
+/** 本地脚本开关（#168）：主进程负责起停 loopback 服务与写凭据。 */
+const automationEnabled = computed(
+  () => teamStore.automationOf(props.teammateId)?.enabled === true,
+)
+const automationBusy = ref(false)
+
+async function toggleAutomation(): Promise<void> {
+  if (automationBusy.value) return
+  automationBusy.value = true
+  errorText.value = ''
+  const error = await teamStore.setAutomation(props.teammateId, !automationEnabled.value)
+  automationBusy.value = false
+  if (error) {
+    errorText.value = error.known ? t(error.i18nKey, error.params) : t('team.errors.unknown')
+  }
+}
 
 async function savePatch(patch: TeammatePatch): Promise<void> {
   errorText.value = ''
@@ -1027,6 +1065,83 @@ function setAvatarFace(value: string): void {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);
+}
+
+/* 本地脚本（#168）：标签 + 说明两行，右侧开关与其它设置行的右侧控件对齐 */
+.automation-row {
+  align-items: flex-start;
+}
+
+.automation-row .row-icon {
+  margin-top: 2px;
+}
+
+.row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.row-hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.automation-toggle {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-top: 1px;
+  cursor: pointer;
+}
+
+.automation-toggle-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+
+  &:focus-visible + .automation-toggle-track {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  &:checked + .automation-toggle-track {
+    background: var(--accent-primary);
+  }
+
+  &:checked + .automation-toggle-track .automation-toggle-knob {
+    transform: translateX(14px);
+  }
+
+  &:disabled + .automation-toggle-track {
+    opacity: 0.6;
+    cursor: default;
+  }
+}
+
+.automation-toggle-track {
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 16px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--surface-border);
+  transition: background 140ms ease;
+}
+
+.automation-toggle-knob {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  transition: transform 140ms ease;
 }
 
 .row-control {

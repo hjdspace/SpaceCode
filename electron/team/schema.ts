@@ -718,6 +718,65 @@ CREATE VIRTUAL TABLE IF NOT EXISTS agent_memories_fts USING fts5(
 
 const MIGRATION_V20 = { tables: MIGRATION_V20_TABLES, fts: MIGRATION_V20_FTS }
 
+/**
+ * v21（#168）：本地脚本 API。
+ *
+ * - `automation_agents`：每个队友一行开关与每小时配额；默认关闭，按队友开启。
+ * - `automation_deliveries`：脚本投递（消息 / routine）的持久状态，
+ *   `UNIQUE(team_id, teammate_id, client_message_id)` 承担 24h 幂等
+ *   （重放返回同一行；不同队友用同一 clientMessageId 互不干扰）。
+ * - `automation_pending`：脚本回合挂住的工具审批与提问，应答后写
+ *   `responded_by`（automation）并标记 `resolved_at`；
+ *   `owner_only` 标记脚本不得代答的项（计划批准一类）。
+ */
+const MIGRATION_V21 = `
+CREATE TABLE IF NOT EXISTS automation_agents (
+  teammate_id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+  runs_per_hour INTEGER NOT NULL DEFAULT 30,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS automation_deliveries (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  teammate_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('message','routine')),
+  status TEXT NOT NULL CHECK(status IN ('queued','running','waiting','completed','failed','cancelled')),
+  client_message_id TEXT,
+  routine_id TEXT,
+  payload_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(payload_json)),
+  answer TEXT,
+  error TEXT,
+  session_id TEXT,
+  run_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(team_id, teammate_id, client_message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_automation_deliveries_agent
+  ON automation_deliveries(teammate_id, created_at);
+
+CREATE TABLE IF NOT EXISTS automation_pending (
+  request_id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  teammate_id TEXT NOT NULL,
+  delivery_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('approval','prompt')),
+  tool_name TEXT NOT NULL,
+  tool_use_id TEXT,
+  input_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(input_json)),
+  owner_only INTEGER NOT NULL DEFAULT 0 CHECK(owner_only IN (0,1)),
+  responded_by TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_automation_pending_agent
+  ON automation_pending(teammate_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_automation_pending_delivery
+  ON automation_pending(delivery_id);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -805,6 +864,10 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
         // 没有 FTS5 的构建：检索走 LIKE 兜底（见 agentMemories.searchAgentMemories）。
       }
     },
+  },
+  {
+    version: 21,
+    up: (db) => db.exec(MIGRATION_V21),
   },
 ]
 

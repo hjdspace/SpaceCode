@@ -67,6 +67,10 @@ export default {
   editMembers: '编辑成员',
   settingsGroupCore: '核心',
   settingsGroupRules: '规则',
+  automation: {
+    label: '本地脚本',
+    hint: '本机脚本可以给这个助手发消息并回答你的审批（owner-only 项除外）。凭据在应用数据目录的 automation/ 下，关闭开关即撤销。',
+  },
   skillsAdd: '添加技能',
   mcpAdd: '添加 MCP 服务器',
   skillsNone: '未配置技能',

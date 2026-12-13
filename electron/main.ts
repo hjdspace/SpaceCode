@@ -20,6 +20,7 @@ import { claudeCodeNamespace } from '@/shared/channels/claudeCode'
 import { normalizeSuperAgentMaxWorkers } from '@/shared/channels/superAgent'
 import { GENUI_SANDBOX_DEV_PORT } from '@/shared/genuiSandbox'
 import { channelNames, eventChannels } from '@/shared/channelMap'
+import type { WorkflowRunSummary, WorkflowSummary } from '@/shared/channels/team'
 import { registerGitIPCHandlers } from './git/gitService'
 import { registerMemoryIPCHandlers } from './memory/memoryService'
 import { registerSkillsIPCHandlers, registerLocalLibraryIPCHandlers } from './skills/skillsService'
@@ -98,6 +99,9 @@ import { createWorkflowScheduler } from './team/workflowScheduler'
 import { createWorkflowTriggerDispatcher } from './team/workflowTriggerDispatcher'
 import { listEnabledTriggerRowsBySource } from './team/workflowTriggers'
 import { createWorkflowStepRunner } from './team/workflowStepRunner'
+import { createAutomationRunner, type AutomationTeammate } from './automation/runner'
+import { createAutomationService, type AutomationService } from './automation/service'
+import { recoverAutomationDeliveries } from './automation/store'
 import { createChannelTaskRunner } from './team/channelTaskRunner'
 import { getChannelSummary } from './team/channels'
 import { recoverRunningWorkflowRuns } from './team/workflowRecovery'
@@ -288,6 +292,8 @@ let superAgentService: SuperAgentService | null = null
 let teamStorage: TeamStorageHandle | null = null
 // #163：工作流定时触发采样器（cron tick），退出时必须清掉
 let workflowSchedulerTimer: NodeJS.Timeout | null = null
+// #168 本地脚本 API：只在至少一个队友开启时监听 loopback；退出时停服并删凭据
+let automationService: AutomationService | null = null
 
 // ============================================================
 // App Lifecycle
@@ -577,6 +583,12 @@ app.whenReady().then(async () => {
       // #167 后台 review：只观察规范 DM 的 assistant 回合，卡片确认前不写库。
       onDmMessagesAppended: infoPayload => memoryReview?.noteMessagesAppended(infoPayload),
       memoryReview,
+      // #168 本地脚本开关：门面只写开关行，服务器起来 / 停下在这里收口。
+      onAutomationSettingsChanged: () => {
+        void automationService?.reload().catch((err) => {
+          warn('Automation', `Reload failed | ${err instanceof Error ? err.message : String(err)}`)
+        })
+      },
       // #163 队友步骤真的跑一次引擎回合：人格/模型/目录来自队友档案。
       stepRunner: createWorkflowStepRunner({
         loadConfig: loadEngineSessionConfig,
@@ -665,6 +677,96 @@ app.whenReady().then(async () => {
     workflowSchedulerTimer.unref?.()
     info('Startup', 'Workflow scheduler started')
     registerTeamIPCHandlers(teamService)
+    // #168 本地脚本 API：loopback HTTP 只是团队域的一个入口，写路径仍走
+    // 同一条引擎派发与 SQLite 队列（脚本不是 owner，审批边界由 runner 守）。
+    const automationRunner = createAutomationRunner({
+      db: teamDb.connection,
+      loadConfig: loadEngineSessionConfig,
+      resolveModelAlias: resolveEngineModelAlias,
+      startSession: (sessionId, engineConfig) => engineGateway.startSession(sessionId, engineConfig),
+      sendMessage: (sessionId, content) => engineGateway.sendMessage(sessionId, content),
+      stop: (sessionId) => engineGateway.stop(sessionId),
+      respondPermission: (sessionId, requestId, decision) =>
+        engineGateway.respondPermission(sessionId, requestId, decision),
+      submitToolAnswer: (sessionId, toolCallId, answers) =>
+        engineGateway.submitToolAnswer(sessionId, toolCallId, answers),
+      onRouteEvent: (listener) => EngineFactory.onRouteEvent(listener),
+      loadTeammate: (teammateId): AutomationTeammate | null => {
+        const teammate = listTeammateRows(teamDb.connection).find((row) => row.id === teammateId)
+        if (!teammate) return null
+        return {
+          id: teammate.id,
+          teamId: teammate.teamId,
+          name: teammate.name,
+          instructions: teammate.instructions,
+          provider: teammate.provider,
+          model: teammate.model,
+          reasoningEffort: teammate.reasoningEffort,
+          permissionProfile: teammate.permissionProfile,
+          directoryBindings: teammate.directoryBindings,
+        }
+      },
+      fallbackCwd: () => app.getPath('home'),
+      logger: {
+        warn: (message) => warn('Automation', message),
+      },
+      // routine 等价物是「工作流 Run」：payload 随快照落库，崩溃恢复后重发同一段输入。
+      startWorkflowRun: async (workflowId, payload) => {
+        const run = (await teamService.executeAsync({
+          type: 'team.workflow.run',
+          workflowId,
+          ...(payload === null ? {} : { payload }),
+        })) as WorkflowRunSummary
+        return { runId: run.id }
+      },
+      readRunState: (runId) => {
+        try {
+          const detail = teamService.execute({
+            type: 'team.workflow.run.detail',
+            runId,
+          }) as WorkflowRunSummary
+          return detail.state
+        } catch {
+          return null
+        }
+      },
+    })
+    automationService = createAutomationService({
+      db: teamDb.connection,
+      userDataDir: app.getPath('userData'),
+      runner: automationRunner,
+      loadTeammates: () => teamService.state().teammates,
+      updateTeammate: ({ teammateId, teamId, patch }) => {
+        teamService.execute({ type: 'team.teammate.update', teamId, teammateId, patch })
+      },
+      // routine 是「该队友的工作流」：至少要有一个步骤属于它，避免脚本乱点火。
+      canRunRoutine: (workflowId, teammateId) => {
+        try {
+          const workflow = teamService.execute({
+            type: 'team.workflow.detail',
+            workflowId,
+          }) as WorkflowSummary
+          return workflow.steps.some((step) => step.teammateId === teammateId)
+        } catch {
+          return false
+        }
+      },
+    })
+    // 崩溃恢复：上一进程留下的 queued/running/waiting 投递没有活着的引擎会话，
+    // 启动时收口为 failed('interrupted') 并清掉挂起项，避免永远停在 running。
+    const recovered = recoverAutomationDeliveries(
+      teamDb.connection,
+      new Date().toISOString(),
+    )
+    if (recovered > 0) {
+      warn('Automation', `Recovered ${recovered} interrupted deliveries`)
+    }
+    void automationService.reload().then(() => {
+      const credentials = automationService?.credentials()
+      if (credentials) info('Automation', `Local script API listening at ${credentials.url}`)
+    }).catch((err) => {
+      warn('Automation', `Startup failed | ${err instanceof Error ? err.message : String(err)}`)
+    })
     // #164 启动恢复：崩溃时卡在 running/waiting 的频道任务折回队列并重新调度。
     void teamService.recoverChannelTasks().catch((err) => {
       warn('Team', `Channel task recovery failed | ${err instanceof Error ? err.message : String(err)}`)
@@ -996,6 +1098,11 @@ app.on('before-quit', async () => {
     superAgentService = null
   })
   await runQuitStep('teamStorageClose', async () => {
+    // #168 先停 loopback 服务并删凭据，再关库：服务器回调不应打到已关闭的连接。
+    if (automationService) {
+      await automationService.shutdown()
+      automationService = null
+    }
     if (workflowSchedulerTimer) {
       clearInterval(workflowSchedulerTimer)
       workflowSchedulerTimer = null
