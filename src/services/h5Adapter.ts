@@ -4,6 +4,7 @@
 import { h5ApiClient } from './h5ApiClient'
 import { h5WebSocketClient } from './h5WebSocketClient'
 import type { EngineExitEvent, EngineEvictionBlockedEvent, EngineSuspendedEvent, ExtensionDialogAnswer, PermissionMode } from '@/shared/channels/claudeCode'
+import type { ContextUsageRuntimeState } from '@/shared/contextUsage'
 import type { EffortLevel } from '@/shared/effort'
 import type { ElectronClaudeCodeAPI } from '@/types/electron'
 import type { CliUpdateState, InstallProgress } from '@/services/electronAPI'
@@ -149,6 +150,17 @@ export function createH5Adapter(): ElectronClaudeCodeAPI {
     getPendingPermissionRequestIds: (sessionId: string) =>
       h5ApiClient.getPendingPermissionRequestIds(sessionId),
 
+    // #166 主进程用量投影只在桌面端存在；手动压缩退回发命令，忙碌判定沿用状态查询。
+    getContextUsageStates: () => Promise.resolve([]),
+    compactContext: async (sessionId: string) => {
+      const status = await h5ApiClient.getSessionStatus(sessionId)
+      if (status?.status === 'active' || status?.status === 'starting') {
+        return { ok: false, reason: 'busy' }
+      }
+      await h5ApiClient.sendMessage(sessionId, '/compact')
+      return { ok: true }
+    },
+
     // ── 会话历史 ──
     listProjectSessions: (cwd: string) =>
       h5ApiClient.listProjectSessions(cwd),
@@ -178,6 +190,7 @@ export function createH5Adapter(): ElectronClaudeCodeAPI {
     updateCli: () => Promise.resolve(null),
     onInstallProgress: (_callback: (progress: InstallProgress) => void) => () => {},
     onCliUpdateState: (_callback: (state: CliUpdateState | null) => void) => () => {},
+    onContextUsage: (_callback: (state: ContextUsageRuntimeState) => void) => () => {},
 
     // H5: 代理开关 / 引擎来源切换属桌面端设置（H5 下设置面板不渲染）
     getProxyStatus: () => Promise.resolve(null),

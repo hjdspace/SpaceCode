@@ -160,6 +160,9 @@ import { Loader2, X, Minimize2 } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
 import { useContextUsageStore } from '@/stores/contextUsage'
 import { useSettingsStore } from '@/stores/settings'
+import { errorHandler } from '@/services/errorHandler'
+import { createUuid } from '@/utils/uuid'
+import { ErrorCategory } from '@/types'
 import {
   calculateCacheHitRate,
   categoryColorToCss,
@@ -185,8 +188,27 @@ const contextStore = useContextUsageStore()
 const settingsStore = useSettingsStore()
 const { snapshot, isCompacting } = storeToRefs(contextStore)
 
-function handleCompact() {
-  contextStore.startCompact()
+async function handleCompact() {
+  const result = await contextStore.startCompact()
+  if (result.ok || !result.reason) return
+  // 忙碌 / 已在压缩 / 会话未启动都由主进程裁决，这里把原因翻成用户能读的一句话。
+  const messageKey =
+    result.reason === 'busy'
+      ? 'contextUsage.compactBusy'
+      : result.reason === 'already-running'
+        ? 'contextUsage.compactAlreadyRunning'
+        : result.reason === 'failed'
+          ? 'contextUsage.compactFailed'
+          : 'contextUsage.compactNotStarted'
+  errorHandler.pushToast({
+    id: createUuid(),
+    category: ErrorCategory.CONFIG_ERROR,
+    title: t('contextUsage.compact'),
+    message: t(messageKey),
+    autoDismiss: true,
+    dismissAfter: 6000,
+    createdAt: Date.now(),
+  })
 }
 
 // 阈值标记必须与快照同一模型计算，否则会拿 sonnet 槽位的窗口去量当前会话的模型

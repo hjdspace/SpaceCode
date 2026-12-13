@@ -663,7 +663,59 @@ export function buildFallbackSnapshot(
     warningLevel,
     percentUntilAutocompact: percentLeft,
     warningMessage,
+    // 没有真实 usage 的兜底快照同样是估算值（#166）。
+    isEstimated: forcedTotalTokens == null && lastUsage == null,
     sessionTotals,
+  }
+}
+
+/**
+ * 主进程回报的用量 → 面板快照（#166）。
+ *
+ * 主进程持有唯一真实读数，这里只负责把它铺成现有面板要的分类结构；没有真实 usage
+ * 时（isEstimated）分类按消息长度估算，绝不冒充引擎测量值。
+ */
+export function buildSnapshotFromRuntimeState(
+  state: {
+    model: string
+    totalTokens: number
+    contextWindow: number
+    isEstimated: boolean
+  },
+  messages: Message[] = [],
+): ContextUsageSnapshot {
+  const ctxSize = state.contextWindow > 0
+    ? state.contextWindow
+    : getContextWindowForModel(state.model)
+  const totalTokens = Math.min(Math.max(0, state.totalTokens), ctxSize)
+  const percentage = Math.min(100, Math.round((totalTokens / ctxSize) * 100))
+  const { percentLeft, warningLevel, warningMessage } = calculateTokenWarningState(
+    totalTokens,
+    state.model,
+    true,
+    ctxSize,
+  )
+  const data: ContextUsageData = {
+    categories: [],
+    totalTokens,
+    maxTokens: getEffectiveContextWindowSize(state.model, ctxSize),
+    rawMaxTokens: ctxSize,
+    percentage,
+    model: state.model,
+    isAutoCompactEnabled: true,
+    apiUsage: null,
+  }
+  const enriched = enrichContextDataFromClient(data, state.isEstimated ? [] : messages)
+
+  return {
+    data: enriched,
+    usedPercentage: percentage,
+    remainingPercentage: 100 - percentage,
+    warningLevel,
+    percentUntilAutocompact: percentLeft,
+    warningMessage,
+    isEstimated: state.isEstimated,
+    sessionTotals: sumSessionTokensFromMessages(messages),
   }
 }
 

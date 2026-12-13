@@ -58,6 +58,21 @@
       </button>
     </div>
 
+    <!-- 该任务执行会话的上下文用量（#166）：每个 member 单独算 -->
+    <div
+      v-if="contextUsage"
+      class="task-context"
+      :class="`level-${contextUsage.warningLevel}`"
+      data-testid="channel-task-context"
+    >
+      <span class="task-context-label">Context</span>
+      <span class="task-context-track">
+        <span class="task-context-fill" :style="{ width: `${contextUsage.percentage}%` }" />
+      </span>
+      <span class="task-context-value">{{ contextUsage.percentage }}%</span>
+      <span v-if="contextUsage.label" class="task-context-state">{{ contextUsage.label }}</span>
+    </div>
+
     <!-- 生命周期动作：放在任务卡上，不占顶部工具栏 -->
     <div v-if="actions.length > 0 || canReassign" class="task-actions">
       <button
@@ -102,6 +117,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { User, ExternalLink } from 'lucide-vue-next'
 import { useTeamStore } from '@/stores/team'
+import { useContextUsageStore } from '@/stores/contextUsage'
 import type { ChannelTaskAction, ChannelTaskSummary } from '@/shared/channels/team'
 import TeammateAvatar from './TeammateAvatar.vue'
 
@@ -118,7 +134,30 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
+const contextUsageStore = useContextUsageStore()
 const reassignTarget = ref('')
+
+/** 任务独占的执行会话用量；主进程没有记录时不显示（不拿估算值冒充）。 */
+const contextUsage = computed(() => {
+  const sessionId = props.task.executionSessionId
+  if (!sessionId) return null
+  const state = contextUsageStore.getRuntimeState(sessionId)
+  if (!state) return null
+  const percentage = state.percentage
+  const warningLevel =
+    percentage >= 90 ? 'blocking'
+      : percentage >= 80 ? 'error'
+        : percentage >= 70 ? 'warn'
+          : 'ok'
+  const label = state.compaction.status === 'running'
+    ? t('contextUsage.compactionRunning')
+    : state.compaction.status === 'stopped'
+      ? t('contextUsage.compactionStopped')
+      : state.compaction.status === 'ineffective'
+        ? t('contextUsage.compactionIneffective')
+        : ''
+  return { percentage, warningLevel, label }
+})
 
 const assignee = computed(() =>
   props.task.assigneeId === 'router'
@@ -317,6 +356,56 @@ function submitReassign() {
   flex-wrap: wrap;
   gap: 6px;
   padding-top: 2px;
+}
+
+.task-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.task-context-label {
+  letter-spacing: 0.02em;
+}
+
+.task-context-track {
+  flex: 1;
+  max-width: 120px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  overflow: hidden;
+}
+
+.task-context-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent-secondary);
+  transition: width 0.2s ease;
+}
+
+.task-context-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.task-context-state {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent-secondary) 14%, transparent);
+}
+
+.task-context.level-warn {
+  .task-context-fill { background: var(--warning); }
+  .task-context-value { color: var(--warning); }
+}
+
+.task-context.level-error,
+.task-context.level-blocking {
+  .task-context-fill { background: var(--error); }
+  .task-context-value { color: var(--error); }
 }
 
 .task-action {

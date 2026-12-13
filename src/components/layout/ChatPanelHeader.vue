@@ -23,6 +23,7 @@
       </span>
       <ContextUsageChip
         v-if="showContextUsage"
+        :session-id="sessionId"
         @open="emit('open-context')"
       />
       <span class="provider-badge" v-if="provider">
@@ -50,6 +51,8 @@ defineProps<{
   provider: string
   isConfigured: boolean
   showContextUsage: boolean
+  /** 头部的用量芯片按这个会话读数；缺省 = 当前会话。 */
+  sessionId?: string
 }>()
 
 const emit = defineEmits<{

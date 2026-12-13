@@ -35,6 +35,7 @@ import {
 import { loadGuiSettings } from '../ipc/settingsIpc'
 import { installPiSdk } from './piInstaller'
 import { engineGateway } from './engineGateway'
+import { prepareContextBeforeSend } from './contextUsageService'
 import { claudeCodeNamespace, type ExtensionDialogAnswer, type PermissionUpdate } from '@/shared/channels/claudeCode'
 import type { EffortLevel } from '@/shared/effort'
 import { channelNames, eventChannels } from '@/shared/channelMap'
@@ -80,7 +81,11 @@ export function registerClaudeCodeIPC() {
 
   ipcMain.handle(CLAUDE_CODE_CHANNELS.startSession, async (_, sessionId: string, config: EngineSessionConfig) => engineGateway.startSession(sessionId, config))
 
-  ipcMain.handle(CLAUDE_CODE_CHANNELS.sendMessage, async (_, sessionId: string, content: string, images?: ImageAttachment[]) => engineGateway.sendMessage(sessionId, content, images))
+  ipcMain.handle(CLAUDE_CODE_CHANNELS.sendMessage, async (_, sessionId: string, content: string, images?: ImageAttachment[]) => {
+    // 预测式压缩（#166）：预计下一轮超过 80% 时先在主进程受控压缩，再投递用户消息。
+    await prepareContextBeforeSend(sessionId, content)
+    return engineGateway.sendMessage(sessionId, content, images)
+  })
 
   ipcMain.handle(CLAUDE_CODE_CHANNELS.abort, async (_, sessionId: string) => engineGateway.abort(sessionId))
 

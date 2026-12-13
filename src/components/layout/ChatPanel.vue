@@ -51,6 +51,7 @@
         :provider="provider"
         :is-configured="isConfigured"
         :show-context-usage="!showNoProjectWelcome"
+        :session-id="paneSessionId"
         @open-history="showHistoryModal = true"
         @open-context="showContextModal = true"
       />

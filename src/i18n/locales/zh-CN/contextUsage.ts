@@ -41,4 +41,13 @@ export default {
   previewNormal: '正常（~42%）',
   previewWarning: '警告区',
   previewCompact: '接近自动压缩',
+  compactionRunning: '压缩中',
+  compactionDone: '已压缩',
+  compactionStopped: '压缩已停止',
+  compactionIneffective: '压缩无效',
+  estimatedHint: '估算值',
+  compactBusy: '本轮对话进行中，结束后再压缩',
+  compactAlreadyRunning: '正在压缩，请稍候',
+  compactNotStarted: '会话尚未启动',
+  compactFailed: '压缩命令发送失败，请稍后重试',
 }

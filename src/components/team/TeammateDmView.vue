@@ -50,6 +50,11 @@
       {{ t('team.dmSuspendedHint') }}
     </p>
 
+    <!-- 上下文用量：与主聊天同一位置（输入区上方），只读展示，不另设面板 (#166) -->
+    <div v-if="!archived && dmSessionId" class="dm-context-bar">
+      <ContextUsageChip :session-id="dmSessionId" :interactive="false" />
+    </div>
+
     <ChatInput
       v-if="!archived"
       class="dm-composer"
@@ -82,6 +87,7 @@ import { buildOutgoingMessage } from '@/lib/composer-outgoing'
 import TeammateDmPlaceholder from './TeammateDmPlaceholder.vue'
 import TeammateAvatar from './TeammateAvatar.vue'
 import MessageList from '../chat/MessageList.vue'
+import ContextUsageChip from '../chat/ContextUsageChip.vue'
 import ChatInput, { type AllAttachments, type SendOptions } from '../chat/ChatInput.vue'
 
 const props = defineProps<{
@@ -318,6 +324,13 @@ async function handleToolSkip(messageId: string, toolId: string) {
   text-align: center;
   font-size: 11.5px;
   color: var(--text-muted);
+}
+
+.dm-context-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px 6px;
+  flex-shrink: 0;
 }
 
 .dm-composer {

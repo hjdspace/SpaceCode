@@ -81,6 +81,11 @@ export interface ContextUsageSnapshot {
   warningLevel: ContextWarningLevel
   percentUntilAutocompact: number | null
   warningMessage: string | null
+  /**
+   * true = 没有主进程记录，数值来自渲染层按消息长度估算（#166）。
+   * 有主进程记录时为 false。
+   */
+  isEstimated?: boolean
   /** Session cumulative from message metadata. */
   sessionTotals: {
     inputTokens: number

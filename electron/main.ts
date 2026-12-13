@@ -35,6 +35,7 @@ import { registerOfficeCliIPCHandlers, cleanupOfficeCli, ensureOfficeCliInstalle
 import { registerCuaDriverIPCHandlers, cleanupCuaDriverMcp } from './tools/cuaDriverService'
 import { registerBrowserUseIPCHandlers, cleanupBrowserUseMcp } from './tools/browserUseService'
 import { registerClaudeCodeIPC } from './engine/claudeCodeIPC'
+import { registerContextUsageIPC, startContextUsageService } from './engine/contextUsageService'
 import { checkCliUpdate, getCliUpdateState, invalidateCliUpdateState } from './engine/cliDetector'
 import { initAutoUpdater, registerAutoUpdaterIPC, destroyAutoUpdater, installUpdateOnQuit } from './infra/autoUpdaterService'
 import { registerPromptOptimizerIPC } from './skills/promptOptimizerIPC'
@@ -424,6 +425,11 @@ app.whenReady().then(async () => {
 
   registerClaudeCodeIPC()
   info('Startup', 'Claude Code IPC handlers registered')
+
+  // #166 上下文用量唯一测量者：订阅所有引擎路由事件，按会话广播用量与压缩状态。
+  registerContextUsageIPC()
+  startContextUsageService({ getWindow: () => getMainWindow() })
+  info('Startup', 'Context usage service started')
 
   scheduleCliUpdateCheck()
 

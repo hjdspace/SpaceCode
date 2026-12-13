@@ -15,6 +15,7 @@
  */
 import { defineNamespace } from '@/shared/channelMap'
 import type { DeriveRendererApi, DeriveEventApi } from '@/shared/channelMap'
+import type { ContextUsageRuntimeState } from '@/shared/contextUsage'
 import type { EffortLevel } from '@/shared/effort'
 import type { SessionType } from '@/types'
 import type {
@@ -354,6 +355,15 @@ export const claudeCodeNamespace = defineNamespace({
       res: null as unknown as Record<string, unknown> | undefined,
     },
     getSettings: { req: [] as unknown as [sessionId: string], res: null as unknown },
+    // ── 上下文用量与压缩（#166）──
+    getContextUsageStates: {
+      req: [] as unknown as [],
+      res: null as unknown as ContextUsageRuntimeState[],
+    },
+    compactContext: {
+      req: [] as unknown as [sessionId: string],
+      res: null as unknown as { ok: boolean; reason?: string },
+    },
     stopEngineTask: {
       req: [] as unknown as [sessionId: string, taskId: string],
       res: null as unknown,
@@ -416,6 +426,11 @@ export const claudeCodeNamespace = defineNamespace({
     onExtensionDialogClosed: { channel: 'extension_dialog_closed', args: [] as unknown as [data: EngineEvent] },
     onInstallProgress: { channel: 'installProgress', args: [] as unknown as [progress: InstallProgress] },
     onCliUpdateState: { channel: 'cliUpdateState', args: [] as unknown as [state: CliUpdateState | null] },
+    // 主进程按会话广播的用量与压缩状态（#166）：渲染层只读投影。
+    onContextUsage: {
+      channel: 'context_usage',
+      args: [] as unknown as [state: ContextUsageRuntimeState],
+    },
   },
 })
 

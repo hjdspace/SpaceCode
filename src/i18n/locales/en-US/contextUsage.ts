@@ -41,4 +41,13 @@ export default {
   previewNormal: 'Normal (~42%)',
   previewWarning: 'Warning zone',
   previewCompact: 'Near autocompact',
+  compactionRunning: 'Compacting',
+  compactionDone: 'Compacted',
+  compactionStopped: 'Compaction stopped',
+  compactionIneffective: 'Compaction ineffective',
+  estimatedHint: 'estimated',
+  compactBusy: 'A turn is running — compact after it finishes',
+  compactAlreadyRunning: 'Compaction already in progress',
+  compactNotStarted: 'Session has not started yet',
+  compactFailed: 'Failed to send the compaction command — try again later',
 }
