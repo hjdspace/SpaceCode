@@ -20,6 +20,7 @@ import {
   setWorkflowStateRow,
   updateWorkflowRow,
   isWorkflowIdValue,
+  normalizeWorkflowGraph,
   type NormalizedWorkflowStep,
 } from '../workflows'
 import { TeamDomainError } from '../errors'
@@ -141,6 +142,39 @@ describe('normalizeWorkflowSteps', () => {
         ]),
       'invalidWorkflowStep',
     )
+  })
+})
+
+describe('workflow graph persistence', () => {
+  it('validates and persists nodes, edges, and branch metadata', () => {
+    const db = makeDatabase()
+    const graph = normalizeWorkflowGraph({
+      nodes: [
+        { id: 'trigger', kind: 'trigger', at: { x: 0, y: 20 }, fields: { trigger: 'schedule' } },
+        { id: 'agent', kind: 'agent', at: { x: 440, y: 20 }, fields: { agentId: 'tm-1', task: 'Summarize' } },
+        { id: 'output', kind: 'output', at: { x: 880, y: 20 }, fields: { target: 'notify' } },
+      ],
+      edges: [
+        { id: 'e1', from: 'trigger', to: 'agent', type: 'text' },
+        { id: 'e2', from: 'agent', to: 'output', type: 'text', branch: 'yes' },
+      ],
+      strokes: [],
+    })
+    const created = createWorkflowRow(db.connection, {
+      id: 'wf-graph', teamId: 'team-1', name: 'Graph', steps: [], graph, at: '2026-01-01T00:00:00.000Z',
+    })
+    const loaded = getWorkflowRow(db.connection, created.id)
+    expect(loaded?.graph).toEqual(graph)
+    expect(loaded?.steps).toHaveLength(1)
+    expect(loaded?.steps[0].teammateId).toBe('tm-1')
+  })
+
+  it('rejects an edge whose endpoint is missing', () => {
+    expectTeamError(() => normalizeWorkflowGraph({
+      nodes: [{ id: 'node', kind: 'agent', at: { x: 0, y: 0 }, fields: {} }],
+      edges: [{ id: 'edge', from: 'node', to: 'missing', type: 'text' }],
+      strokes: [],
+    }), 'invalidWorkflowStep')
   })
 })
 

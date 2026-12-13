@@ -20,9 +20,11 @@ import {
   type WorkflowRunSummary,
   type WorkflowRunTrigger,
   type WorkflowStepKind,
+  type WorkflowGraphNode,
 } from '@/shared/channels/team'
 import { teamError } from './errors'
 import type { NormalizedWorkflowStep } from './workflows'
+import { createWorkflowRunNodeRows, listWorkflowRunNodeRows } from './workflowRunNodes'
 
 // ── 行类型 ──────────────────────────────────────────────────────────────────
 
@@ -109,7 +111,11 @@ function rowToStep(row: WorkflowRunStepRow): WorkflowRunStepSummary {
   }
 }
 
-function rowToRun(row: WorkflowRunRow, steps: WorkflowRunStepSummary[]): WorkflowRunSummary {
+function rowToRun(
+  row: WorkflowRunRow,
+  steps: WorkflowRunStepSummary[],
+  graphNodes: WorkflowRunSummary['graphNodes'],
+): WorkflowRunSummary {
   return {
     id: row.id,
     teamId: row.team_id,
@@ -119,6 +125,7 @@ function rowToRun(row: WorkflowRunRow, steps: WorkflowRunStepSummary[]): Workflo
     state: isWorkflowRunState(row.state) ? row.state : 'pending',
     currentStep: row.current_step,
     steps,
+    graphNodes,
     startedAt: row.started_at,
     endedAt: row.ended_at,
     failReason: row.fail_reason,
@@ -193,6 +200,15 @@ export function createWorkflowRunRow(
     )
   })
 
+  let graphNodes: WorkflowGraphNode[] = []
+  try {
+    const snapshot = JSON.parse(snapshotJson) as { graph?: { nodes?: WorkflowGraphNode[] } }
+    if (Array.isArray(snapshot.graph?.nodes)) graphNodes = snapshot.graph.nodes
+  } catch {
+    graphNodes = []
+  }
+  if (graphNodes.length) createWorkflowRunNodeRows(db, id, graphNodes, at)
+
   const result = getWorkflowRunRow(db, id)
   if (!result) throw new Error('workflow run projection could not be read after create')
   return result
@@ -204,7 +220,7 @@ export function createWorkflowRunRow(
 export function getWorkflowRunRow(db: DatabaseType, runId: string): WorkflowRunSummary | null {
   const row = findRunRow(db, runId)
   if (!row) return null
-  return rowToRun(row, readStepSummaries(db, runId))
+  return rowToRun(row, readStepSummaries(db, runId), listWorkflowRunNodeRows(db, runId))
 }
 
 /**
@@ -222,7 +238,7 @@ export function listWorkflowRunRows(
     : db
         .prepare('SELECT * FROM workflow_runs WHERE team_id = ? ORDER BY created_at DESC, id ASC')
         .all(teamId) as WorkflowRunRow[]
-  return rows.map((row) => rowToRun(row, readStepSummaries(db, row.id)))
+  return rows.map((row) => rowToRun(row, readStepSummaries(db, row.id), listWorkflowRunNodeRows(db, row.id)))
 }
 
 /**

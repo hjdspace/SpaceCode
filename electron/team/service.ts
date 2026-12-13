@@ -123,6 +123,7 @@ import {
   listWorkflowRows,
   normalizeWorkflowState,
   normalizeWorkflowSteps,
+  normalizeWorkflowGraph,
   setWorkflowStateRow,
   updateWorkflowRow,
 } from './workflows'
@@ -249,6 +250,8 @@ export interface CreateTeamServiceOptions {
    *（用于纯 CRUD 场景或尚未接入引擎的环境）。
    */
   stepRunner?: WorkflowExecutorHooks['runStep']
+  graphNodeRunner?: WorkflowExecutorHooks['runNode']
+  outputRunner?: WorkflowExecutorHooks['runOutput']
   /**
    * #160 投递回调：需要唤醒收件人 DM 的命令（自动回流）写入成功后，
    * 由宿主把它推给渲染层。工具面的 send_message 不经过门面，由 MCP 宿主直接广播。
@@ -371,6 +374,8 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newWorkflowId = options.newWorkflowId ?? (() => randomUUID())
   const newWorkflowRunId = options.newWorkflowRunId ?? (() => randomUUID())
   const stepRunner = options.stepRunner
+  const graphNodeRunner = options.graphNodeRunner
+  const outputRunner = options.outputRunner
   const deliveryListener = options.onMailboxDelivered
   const onWorkflowRunSettled = options.onWorkflowRunSettled
   const onChannelMessageSent = options.onChannelMessageSent
@@ -1711,12 +1716,13 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   function createWorkflowCommand(record: Record<string, unknown>): WorkflowSummary {
     const name = record.name
     if (typeof name !== 'string') throw teamError('invalidWorkflowName')
-    const steps = normalizeWorkflowSteps(record.steps)
+    const graph = record.graph === undefined ? undefined : normalizeWorkflowGraph(record.graph)
+    const steps = graph ? [] : normalizeWorkflowSteps(record.steps)
     const teamId = resolveWriteTeamId(record.teamId, true)
     const id = newWorkflowId()
     const at = now().toISOString()
     const workflow = withDatabase(() =>
-      createWorkflowRow(db.connection, { id, teamId, name, steps, at }),
+      createWorkflowRow(db.connection, { id, teamId, name, steps, graph, at }),
     )
     publish('changed')
     return workflow
@@ -1728,14 +1734,15 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     if (!isWorkflowIdValue(workflowId)) throw teamError('invalidWorkflowId')
     const name = record.name !== undefined ? record.name : undefined
     if (name !== undefined && typeof name !== 'string') throw teamError('invalidWorkflowName')
-    const steps = record.steps !== undefined ? normalizeWorkflowSteps(record.steps) : undefined
+    const graph = record.graph === undefined ? undefined : normalizeWorkflowGraph(record.graph)
+    const steps = graph ? undefined : record.steps !== undefined ? normalizeWorkflowSteps(record.steps) : undefined
     const teamId = resolveWriteTeamId(record.teamId, false)
     // 确保 workflow 属于该团队
     const existing = withDatabase(() => getWorkflowRow(db.connection, workflowId))
     if (!existing || existing.teamId !== teamId) throw teamError('workflowNotFound', { workflowId })
     const at = now().toISOString()
     const workflow = withDatabase(() =>
-      updateWorkflowRow(db.connection, { workflowId, name, steps, at }),
+      updateWorkflowRow(db.connection, { workflowId, name, steps, graph, at }),
     )
     publish('changed')
     return workflow
@@ -1809,7 +1816,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return createWorkflowExecutor({
       db: db.connection,
       now,
-      hooks: { runStep: stepRunner },
+      hooks: { runStep: stepRunner, runNode: graphNodeRunner, runOutput: outputRunner },
     })
   }
 

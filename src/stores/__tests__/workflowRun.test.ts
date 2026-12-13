@@ -40,6 +40,7 @@ function makeRun(overrides: Partial<WorkflowRunSummary> = {}): WorkflowRunSummar
     state: 'completed',
     currentStep: 0,
     steps: [],
+    graphNodes: [],
     startedAt: '2026-01-01T00:00:00.000Z',
     endedAt: '2026-01-01T00:01:00.000Z',
     failReason: null,

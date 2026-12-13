@@ -221,3 +221,93 @@ export function createWorkflowStepRunner(
       })
     })
 }
+
+export function createWorkflowGraphNodeRunner(
+  deps: WorkflowStepRunnerDeps,
+): NonNullable<WorkflowExecutorHooks['runNode']> {
+  const runStep = createWorkflowStepRunner(deps)
+  const now = deps.now ?? (() => new Date())
+  return async ({ runId, node, stepPosition, previousSummary, previousRef }) => {
+    if (node.kind === 'agent') {
+      const agentId = node.fields.agentId ?? node.fields.teammateId
+      if (typeof agentId !== 'string' || !agentId) return { status: 'failed', failReason: 'agent node has no agent selected' }
+      const teammate = deps.loadTeammate(agentId)
+      if (!teammate) return { status: 'failed', failReason: `teammate not found: ${agentId}` }
+      return runStep({
+        runId,
+        stepPosition,
+        teammateId: agentId,
+        instruction: String(node.fields.task ?? ''),
+        previousSummary,
+        previousRef,
+      })
+    }
+
+    if (node.kind !== 'llm' && node.kind !== 'condition') {
+      return { status: 'failed', failReason: `Node ${node.kind} does not have an AI runner` }
+    }
+
+    const task = String(node.fields.prompt ?? node.fields.task ?? node.fields.rule ?? '')
+    if (!task.trim()) return { status: 'failed', failReason: 'node prompt is empty' }
+    const sessionId = workflowStepSessionId(runId, stepPosition)
+    let settled = false
+    let unsubscribe: () => void = () => {}
+    const finish = (resolve: (result: StepRunResult) => void, result: StepRunResult) => {
+      if (settled) return
+      settled = true
+      unsubscribe()
+      void Promise.resolve(deps.stop(sessionId)).catch(() => {})
+      resolve(result)
+    }
+    return new Promise<StepRunResult>((resolve) => {
+      unsubscribe = deps.onRouteEvent((sid, eventType, data) => {
+        if (sid !== sessionId || settled) return
+        const record = (data ?? {}) as Record<string, unknown>
+        if (eventType === 'result') {
+          const text = typeof record.result === 'string' ? record.result : ''
+          if (record.is_error === true) {
+            finish(resolve, { status: 'failed', failReason: text || 'engine reported an error' })
+            return
+          }
+          try {
+            deps.writeArtifact?.({ runId, stepPosition, content: text, at: now() })
+          } catch {
+            // The summary remains available if the artifact write fails.
+          }
+          const branch = node.kind === 'condition' ? (/\bno\b|false|未达到|不满足/i.test(text) ? 'no' : 'yes') : undefined
+          finish(resolve, { status: 'completed', outputSummary: branch ?? (text.slice(0, WORKFLOW_STEP_SUMMARY_MAX_LENGTH) || '(empty output)'), ...(branch ? { branch } : {}) })
+          return
+        }
+        if (eventType === 'error' || eventType === 'exit') {
+          finish(resolve, { status: 'failed', failReason: String(record.message ?? record.error ?? 'engine error') })
+        }
+      })
+      void (async () => {
+        const cwd = deps.fallbackCwd()
+        const base = deps.loadConfig(cwd)
+        const model = typeof node.fields.model === 'string' ? node.fields.model : base.model
+        const engineModel = model ? deps.resolveModelAlias(model, base.engineType) : base.model
+        const config: EngineSessionConfig = {
+          ...base,
+          cwd,
+          ...(typeof node.fields.provider === 'string' ? { provider: node.fields.provider } : {}),
+          ...(engineModel ? { model: engineModel } : {}),
+          systemPrompt: typeof node.fields.system === 'string' ? node.fields.system : base.systemPrompt,
+          permissionMode: 'bypassPermissions',
+          askUserQuestionGuidance: false,
+        }
+        if (typeof node.fields.effort === 'string') config.effortLevel = node.fields.effort as EngineSessionConfig['effortLevel']
+        await deps.startSession(sessionId, config)
+        if (settled) return
+        const lines = [
+          node.kind === 'condition' ? 'Evaluate the condition and reply with exactly YES or NO first.' : 'Complete this workflow language model step.',
+          '',
+          task,
+          ...(previousSummary ? ['', `Previous node result: ${previousSummary}`] : []),
+          ...(previousRef ? [`Previous output file: ${previousRef}`] : []),
+        ]
+        await deps.sendMessage(sessionId, lines.join('\n'))
+      })().catch((error: unknown) => finish(resolve, { status: 'failed', failReason: error instanceof Error ? error.message : String(error) }))
+    })
+  }
+}

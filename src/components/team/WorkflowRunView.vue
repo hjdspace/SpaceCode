@@ -87,12 +87,29 @@
           <div class="run-progress-fill" :style="{ width: progressPercent + '%' }" />
         </div>
         <span class="run-progress-text">
-          {{ completedSteps }} / {{ store.currentRun.steps.length }}
+          {{ completedSteps }} / {{ progressTotal }}
         </span>
       </div>
 
+      <div v-if="graphNodes.length" class="run-graph-nodes" data-testid="run-graph-nodes">
+        <div v-for="node in graphNodes" :key="node.nodeId" class="run-graph-node">
+          <div class="run-graph-node-heading">
+            <span class="run-graph-node-kind">{{ node.kind }}</span>
+            <span class="run-graph-node-title">{{ node.title }}</span>
+            <span class="run-graph-node-state" :class="`badge-${node.state}`">{{ node.state }}</span>
+          </div>
+          <p v-if="node.outputSummary" class="run-graph-node-output">{{ node.outputSummary }}</p>
+          <p v-if="node.failReason" class="run-graph-node-error">{{ node.failReason }}</p>
+          <div v-if="node.state === 'awaiting_approval'" class="run-graph-node-approval">
+            <span>{{ node.question }}</span>
+            <button :disabled="store.loading" @click="handleApprove('approved')">{{ t('team.workflowRunApprove') }}</button>
+            <button :disabled="store.loading" @click="handleApprove('rejected')">{{ t('team.workflowRunReject') }}</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 步骤列表 -->
-      <div class="run-step-list" data-testid="run-step-list">
+      <div v-if="!graphNodes.length" class="run-step-list" data-testid="run-step-list">
         <WorkflowRunStepItem
           v-for="step in store.currentRun.steps"
           :key="step.id"
@@ -160,7 +177,7 @@ import {
 } from 'lucide-vue-next'
 import { useWorkflowRunStore } from '@/stores/workflowRun'
 import WorkflowRunStepItem from './WorkflowRunStepItem.vue'
-import type { WorkflowRunState, WorkflowRunTrigger } from '@/shared/channels/team'
+import type { WorkflowGraphNode, WorkflowRunState, WorkflowRunTrigger } from '@/shared/channels/team'
 
 const props = defineProps<{
   /** 工作流 ID，用于加载历史。 */
@@ -187,6 +204,25 @@ const runStatusLabel = computed(() => {
   return runStateLabel(store.currentRun.state)
 })
 
+const graphNodes = computed(() => {
+  if (!store.currentRun?.graphNodes.length) return []
+  try {
+    const snapshot = JSON.parse(store.currentRun.snapshotJson) as { graph?: { nodes?: WorkflowGraphNode[] } }
+    const definitions = new Map((snapshot.graph?.nodes ?? []).map((node) => [node.id, node]))
+    return store.currentRun.graphNodes.map((runNode) => {
+      const definition = definitions.get(runNode.nodeId)
+      const fields = definition?.fields ?? {}
+      return {
+        ...runNode,
+        title: String(fields.title ?? fields.name ?? fields.text ?? fields.task ?? fields.prompt ?? fields.question ?? runNode.nodeId),
+        question: String(fields.question ?? ''),
+      }
+    })
+  } catch {
+    return []
+  }
+})
+
 const canStop = computed(() => {
   if (!store.currentRun) return false
   const state = store.currentRun.state
@@ -201,14 +237,19 @@ const canRetry = computed(() => {
 
 const completedSteps = computed(() => {
   if (!store.currentRun) return 0
+  if (store.currentRun.graphNodes.length) {
+    return store.currentRun.graphNodes.filter((node) => node.state === 'completed' || node.state === 'approved').length
+  }
   return store.currentRun.steps.filter(
     (s) => s.state === 'completed' || s.state === 'approved',
   ).length
 })
 
+const progressTotal = computed(() => store.currentRun?.graphNodes.length || store.currentRun?.steps.length || 0)
+
 const progressPercent = computed(() => {
-  if (!store.currentRun || store.currentRun.steps.length === 0) return 0
-  return Math.round((completedSteps.value / store.currentRun.steps.length) * 100)
+  if (!progressTotal.value) return 0
+  return Math.round((completedSteps.value / progressTotal.value) * 100)
 })
 
 const totalDuration = computed(() => {
@@ -508,6 +549,78 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.run-graph-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.run-graph-node {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-glass);
+}
+
+.run-graph-node-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.run-graph-node-kind,
+.run-graph-node-state {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.run-graph-node-title {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-graph-node-state {
+  margin-left: auto;
+  text-transform: uppercase;
+}
+
+.run-graph-node-output,
+.run-graph-node-error {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-graph-node-error {
+  color: #ef4444;
+}
+
+.run-graph-node-approval {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: 11px;
+
+  button {
+    padding: 4px 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
 }
 
 .run-history {

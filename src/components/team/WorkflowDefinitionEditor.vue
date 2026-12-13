@@ -143,6 +143,8 @@ import type { WorkflowStepDraft, WorkflowSummary } from '@/shared/channels/team'
 
 const props = defineProps<{
   workflow?: WorkflowSummary | null
+  initialName?: string
+  initialSteps?: WorkflowStepDraft[]
 }>()
 
 const emit = defineEmits<{
@@ -166,9 +168,10 @@ const name = ref('')
 const steps = reactive<EditorStep[]>([])
 
 function resetFromWorkflow(workflow: WorkflowSummary | null | undefined): void {
-  name.value = workflow?.name ?? ''
+  name.value = workflow?.name ?? props.initialName ?? ''
   steps.splice(0, steps.length)
-  for (const step of workflow?.steps ?? []) {
+  const initialSteps = workflow?.steps ?? props.initialSteps ?? []
+  for (const step of initialSteps) {
     steps.push({
       key: nextKey++,
       kind: step.kind,

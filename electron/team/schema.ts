@@ -834,6 +834,34 @@ const MIGRATION_V23 = `
 ALTER TABLE teammates ADD COLUMN backup_models_json TEXT NOT NULL DEFAULT '[]';
 `
 
+/** v24: 工作流图定义。旧版线性步骤仍保留，供现有运行记录和执行器兼容。 */
+const MIGRATION_V24 = `
+ALTER TABLE workflows ADD COLUMN graph_json TEXT NOT NULL DEFAULT '{"nodes":[],"edges":[],"strokes":[]}';
+`
+
+/** v25: 工作流 Run 的图节点状态与产出。 */
+const MIGRATION_V25 = `
+CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  node_json TEXT NOT NULL CHECK(json_valid(node_json)),
+  state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','running','completed','failed','skipped','awaiting_approval','approved','rejected')),
+  output_summary TEXT,
+  output_ref TEXT,
+  approval_response TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  fail_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(run_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_run_nodes_run ON workflow_run_nodes(run_id, position);
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -933,6 +961,14 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 23,
     up: (db) => db.exec(MIGRATION_V23),
+  },
+  {
+    version: 24,
+    up: (db) => db.exec(MIGRATION_V24),
+  },
+  {
+    version: 25,
+    up: (db) => db.exec(MIGRATION_V25),
   },
 ]
 

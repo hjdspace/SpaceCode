@@ -88,7 +88,7 @@ import { useTeamStore } from '@/stores/team'
 import { useChannelStore } from '@/stores/channel'
 import { useWorkflowRunStore } from '@/stores/workflowRun'
 import { searchTeam, isSearchEmpty, type TeamSearchResults, type TeamSearchKind } from '@/utils/teamSearch'
-import type { WorkflowSummary } from '@/shared/channels/team'
+import { EMPTY_WORKFLOW_GRAPH, type WorkflowSummary } from '@/shared/channels/team'
 
 const { t } = useI18n()
 const teamStore = useTeamStore()
@@ -114,6 +114,7 @@ const workflows = computed<WorkflowSummary[]>(() => {
           name: snapshot.name ?? wfId,
           state: (snapshot.state as WorkflowSummary['state']) ?? 'active',
           steps: [],
+          graph: EMPTY_WORKFLOW_GRAPH,
           createdAt: run.startedAt,
           updatedAt: run.startedAt,
         })

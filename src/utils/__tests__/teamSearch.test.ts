@@ -5,6 +5,7 @@ import type {
   ChannelSidebarItem,
   WorkflowSummary,
 } from '@/shared/channels/team'
+import { EMPTY_WORKFLOW_GRAPH } from '@/shared/channels/team'
 
 // ── 工厂函数：最小可用的测试数据 ──────────────────────────────────────────
 
@@ -62,6 +63,7 @@ function makeWorkflow(overrides: Partial<WorkflowSummary> = {}): WorkflowSummary
     name: 'Release pipeline',
     state: 'active',
     steps: [],
+    graph: EMPTY_WORKFLOW_GRAPH,
     createdAt: '2025-01-01T00:00:00Z',
     updatedAt: '2025-01-01T00:00:00Z',
     ...overrides,

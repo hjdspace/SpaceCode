@@ -90,6 +90,7 @@ export type TeamTable =
   | 'channel_reads'
   | 'workflows'
   | 'workflow_steps'
+  | 'workflow_run_nodes'
 
 export interface TeamDatabaseHealth {
   ok: boolean

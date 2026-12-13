@@ -26,6 +26,7 @@ import {
   type WorkflowExecutorHooks,
 } from '../workflowExecutor'
 import { TeamDomainError } from '../errors'
+import type { WorkflowGraph } from '@/shared/channels/team'
 
 const tempDirs: string[] = []
 const openDatabases: TeamDatabase[] = []
@@ -588,5 +589,54 @@ describe('WorkflowExecutor - definition snapshot', () => {
 
     // The run should use the original instruction, not any updated version
     expect(fakeRunner.calls[0].instruction).toBe('Original instruction')
+  })
+
+  it('executes graph nodes topologically and skips the unmatched condition branch', async () => {
+    const db = makeDatabase()
+    const graph: WorkflowGraph = {
+      nodes: [
+        { id: 'input', kind: 'prompt', at: { x: 0, y: 0 }, fields: { text: 'Check the value' } },
+        { id: 'check', kind: 'condition', at: { x: 400, y: 0 }, fields: { rule: 'value is below limit' } },
+        { id: 'yes', kind: 'output', at: { x: 800, y: -100 }, fields: { target: 'notify' } },
+        { id: 'no', kind: 'output', at: { x: 800, y: 100 }, fields: { target: 'notify' } },
+      ],
+      edges: [
+        { id: 'input-check', from: 'input', to: 'check', type: 'text' },
+        { id: 'check-yes', from: 'check', to: 'yes', type: 'text', branch: 'yes' },
+        { id: 'check-no', from: 'check', to: 'no', type: 'text', branch: 'no' },
+      ],
+      strokes: [],
+    }
+    const workflow = createWorkflowRow(db.connection, {
+      id: 'wf-graph-run', teamId: 'team-1', name: 'Graph conditions', steps: [], graph,
+      at: '2026-01-01T00:00:00.000Z',
+    })
+    const calls: string[] = []
+    const runId = 'graph-run-1'
+    createWorkflowRunRow(db.connection, {
+      id: runId,
+      teamId: 'team-1',
+      workflowId: workflow.id,
+      snapshotJson: JSON.stringify({ graph, graphRuntime: true, steps: [] }),
+      steps: [],
+      at: '2026-01-01T10:00:00.000Z',
+    })
+    const executor = createWorkflowExecutor({
+      db: db.connection,
+      hooks: {
+        runStep: async () => makeSuccessResult('unused'),
+        runNode: async ({ node }) => {
+          calls.push(node.id)
+          return { status: 'completed', outputSummary: node.kind === 'condition' ? 'no' : node.id }
+        },
+      },
+    })
+
+    await executor.start(runId)
+    const run = getWorkflowRunRow(db.connection, runId)!
+    expect(run.state).toBe('completed')
+    expect(calls).toEqual(['check', 'no'])
+    expect(run.graphNodes.find((node) => node.nodeId === 'yes')?.state).toBe('skipped')
+    expect(run.graphNodes.find((node) => node.nodeId === 'no')?.state).toBe('completed')
   })
 })

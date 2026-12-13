@@ -38,11 +38,52 @@
     <section class="workflow-detail">
       <template v-if="creating || editing">
         <WorkflowDefinitionEditor
+          :key="editing ? store.selectedId ?? 'edit' : 'new'"
           :workflow="editing ? store.selected : null"
           @saved="handleSaved"
           @cancel="closeEditor"
         />
       </template>
+
+      <section v-else-if="showTemplates" class="template-page" data-testid="workflow-templates">
+        <h2 class="template-heading">{{ t('team.workflowTemplatesHeading') }}</h2>
+        <div class="template-grid">
+          <button
+            v-for="template in templateCards"
+            :key="template.id"
+            class="template-card"
+            type="button"
+            :data-testid="`workflow-template-${template.id}`"
+            @click="startFromTemplate(template)"
+          >
+            <div class="template-preview" aria-hidden="true">
+              <svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid meet">
+                <path v-for="line in templatePreview(template).edges" :key="line.id" :d="line.path" />
+                <rect
+                  v-for="node in templatePreview(template).nodes"
+                  :key="node.id"
+                  :x="node.x"
+                  :y="node.y"
+                  :width="node.width"
+                  :height="node.height"
+                  rx="4"
+                  :class="`preview-node-${node.kind}`"
+                />
+              </svg>
+            </div>
+            <strong>{{ t(`team.${template.titleKey}`) }}</strong>
+            <span>{{ t(`team.${template.descriptionKey}`) }}</span>
+          </button>
+          <button class="template-card template-blank" type="button" data-testid="workflow-template-blank" @click="startBlank">
+            <div class="template-preview blank-preview" aria-hidden="true"><Plus :size="20" /></div>
+            <strong>{{ t('team.workflowTemplateBlank') }}</strong>
+            <span>{{ t('team.workflowTemplateBlankDescription') }}</span>
+          </button>
+        </div>
+        <button v-if="store.workflows.length" class="template-back" type="button" @click="showTemplates = false">
+          {{ t('team.workflowTemplatesBack') }}
+        </button>
+      </section>
 
       <template v-else-if="store.selected">
         <header class="detail-header">
@@ -95,23 +136,13 @@
 
         <div class="detail-body">
           <!-- 步骤定义 -->
-          <div v-if="activeTab === 'steps'" class="steps-preview" data-testid="workflow-steps-preview">
-            <div
-              v-for="step in store.selected.steps"
-              :key="step.id"
-              class="preview-step"
-              :class="`kind-${step.kind}`"
-            >
-              <span class="preview-index">{{ step.position + 1 }}</span>
-              <span class="preview-kind">
-                {{ step.kind === 'approval' ? t('team.workflowStepKindApproval') : t('team.workflowStepKindTeammate') }}
-              </span>
-              <span v-if="step.kind === 'teammate'" class="preview-teammate">
-                {{ teammateName(step.teammateId) }}
-              </span>
-              <p class="preview-instruction" dir="auto">{{ step.instruction }}</p>
-            </div>
-          </div>
+          <WorkflowGraphCanvas
+            v-if="activeTab === 'steps'"
+            :key="store.selected.id"
+            :graph="store.selected.graph"
+            :teammates="teamStore.teammates.filter((teammate) => teammate.archivedAt === null)"
+            @change="saveGraph"
+          />
 
           <!-- 运行详情与历史 -->
           <WorkflowRunView
@@ -156,8 +187,7 @@
 /**
  * 工作流页签（#163）。
  *
- * 结构对齐 OpenBot 的 workflows 页面：列表 → 运行详情 → 步骤卡片。
- * 只有「线性步骤编辑器」这一种创建入口，不做画布。
+ * 工作流列表、内置模板、运行详情与队友步骤编辑器。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -170,6 +200,8 @@ import WorkflowRunView from './WorkflowRunView.vue'
 import WorkflowSchedulePanel from './WorkflowSchedulePanel.vue'
 import WorkflowTriggerPanel from './WorkflowTriggerPanel.vue'
 import WorkflowWebhookPanel from './WorkflowWebhookPanel.vue'
+import WorkflowGraphCanvas from './WorkflowGraphCanvas.vue'
+import { WORKFLOW_TEMPLATES, blankWorkflowGraph, type WorkflowTemplate } from './workflowTemplates'
 import type { WorkflowSummary } from '@/shared/channels/team'
 
 type DetailTab = 'steps' | 'run' | 'schedule' | 'trigger' | 'webhook'
@@ -181,7 +213,52 @@ const runStore = useWorkflowRunStore()
 
 const creating = ref(false)
 const editing = ref(false)
+const showTemplates = ref(false)
 const activeTab = ref<DetailTab>('run')
+const defaultTeammateId = computed(() => teamStore.teammates.find((teammate) => teammate.archivedAt === null)?.id ?? '')
+const templateCards = WORKFLOW_TEMPLATES
+
+function templatePreview(template: WorkflowTemplate): {
+  nodes: Array<{ id: string; kind: string; x: number; y: number; width: number; height: number }>
+  edges: Array<{ id: string; path: string }>
+} {
+  const graph = template.graph(defaultTeammateId.value)
+  const sizes = (kind: string) => kind === 'agent' || kind === 'llm'
+    ? { width: 350, height: 200 }
+    : kind === 'trigger' || kind === 'output'
+      ? { width: 320, height: 200 }
+      : { width: 280, height: 180 }
+  const raw = graph.nodes.map((node) => ({ ...node, ...sizes(node.kind) }))
+  const left = Math.min(...raw.map((node) => node.at.x))
+  const top = Math.min(...raw.map((node) => node.at.y))
+  const right = Math.max(...raw.map((node) => node.at.x + node.width))
+  const bottom = Math.max(...raw.map((node) => node.at.y + node.height))
+  const margin = 12
+  const scale = Math.min((240 - margin * 2) / (right - left), (92 - margin * 2) / (bottom - top))
+  const offsetX = (240 - (right - left) * scale) / 2
+  const offsetY = (92 - (bottom - top) * scale) / 2
+  const nodes = raw.map((node) => ({
+    id: node.id,
+    kind: node.kind,
+    x: offsetX + (node.at.x - left) * scale,
+    y: offsetY + (node.at.y - top) * scale,
+    width: node.width * scale,
+    height: node.height * scale,
+  }))
+  const placed = new Map(nodes.map((node) => [node.id, node]))
+  const edges = graph.edges.flatMap((edge) => {
+    const from = placed.get(edge.from)
+    const to = placed.get(edge.to)
+    if (!from || !to) return []
+    const startX = from.x + from.width
+    const startY = from.y + from.height / 2
+    const endX = to.x
+    const endY = to.y + to.height / 2
+    const bend = Math.max(5, (endX - startX) / 2)
+    return [{ id: edge.id, path: `M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}` }]
+  })
+  return { nodes, edges }
+}
 
 const tabs = computed(() => [
   { id: 'steps' as const, label: t('team.workflowSteps') },
@@ -212,15 +289,46 @@ function isActiveRunState(state: string): boolean {
   return state === 'running' || state === 'awaiting_approval' || state === 'pending'
 }
 
-function teammateName(teammateId: string | null): string {
-  if (!teammateId) return '—'
-  return teamStore.teammateById(teammateId)?.name ?? teammateId
+async function saveGraph(graph: import('@/shared/channels/team').WorkflowGraph): Promise<void> {
+  const current = store.selected
+  if (!current) return
+  const saved = await store.update(current.id, { graph })
+  if (!saved) return
+  const scheduleNode = graph.nodes.find((node) => node.kind === 'trigger' && node.fields.trigger === 'schedule')
+  if (scheduleNode?.schedule) {
+    const cron = scheduleCron(scheduleNode.schedule)
+    if (cron) await runStore.setSchedule(saved.id, cron, localTimeZone())
+  } else if (current.graph.nodes.some((node) => node.kind === 'trigger' && node.fields.trigger === 'schedule')) {
+    await runStore.removeSchedule(saved.id)
+  }
+}
+
+function scheduleCron(schedule: Record<string, string | number | boolean>): string | null {
+  const time = schedule.time
+  if (typeof time !== 'string' || !/^\d{2}:\d{2}$/.test(time)) return null
+  const [hour, minute] = time.split(':').map(Number)
+  if (hour > 23 || minute > 59) return null
+  if (schedule.kind === 'daily') return `${minute} ${hour} * * *`
+  if (schedule.kind === 'weekdays') return `${minute} ${hour} * * 1-5`
+  if (schedule.kind === 'weekly') {
+    const weekday = typeof schedule.weekday === 'number' ? schedule.weekday : 1
+    if (weekday < 0 || weekday > 6) return null
+    return `${minute} ${hour} * * ${weekday}`
+  }
+  if (schedule.kind === 'monthly') return `${minute} ${hour} 1 * *`
+  return null
+}
+
+function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 }
 
 async function selectWorkflow(workflowId: string): Promise<void> {
   if (creating.value || editing.value) closeEditor()
   store.select(workflowId)
   runStore.selectRun(null)
+  await runStore.loadSchedule(workflowId)
+  await runStore.loadTriggers(workflowId)
   await runStore.loadHistory(workflowId)
   const latest = runStore.runs[0]
   if (latest) await runStore.loadDetail(latest.id)
@@ -228,9 +336,38 @@ async function selectWorkflow(workflowId: string): Promise<void> {
 }
 
 function startCreate(): void {
-  creating.value = true
+  showTemplates.value = true
+  creating.value = false
   editing.value = false
   store.clearError()
+}
+
+async function startFromTemplate(template: WorkflowTemplate): Promise<void> {
+  const workflow = await store.create(t(`team.${template.titleKey}`), [], template.graph(defaultTeammateId.value))
+  if (!workflow) return
+  if (template.schedule) {
+    await runStore.setSchedule(workflow.id, template.schedule.cron, localTimeZone())
+  }
+  showTemplates.value = false
+  creating.value = false
+  editing.value = false
+  await openCreatedWorkflow(workflow)
+}
+
+async function startBlank(): Promise<void> {
+  const workflow = await store.create(t('team.workflowTemplateBlank'), [], blankWorkflowGraph())
+  if (!workflow) return
+  showTemplates.value = false
+  creating.value = false
+  editing.value = false
+  await openCreatedWorkflow(workflow)
+}
+
+async function openCreatedWorkflow(workflow: WorkflowSummary): Promise<void> {
+  store.select(workflow.id)
+  runStore.selectRun(null)
+  await runStore.loadHistory(workflow.id)
+  activeTab.value = 'steps'
 }
 
 function startEdit(): void {
@@ -243,6 +380,7 @@ function startEdit(): void {
 function closeEditor(): void {
   creating.value = false
   editing.value = false
+  showTemplates.value = store.workflows.length === 0
 }
 
 async function handleSaved(workflow: WorkflowSummary): Promise<void> {
@@ -317,6 +455,7 @@ watch(() => store.selectedId, (workflowId) => {
 
 onMounted(async () => {
   await Promise.all([store.load(), teamStore.ensureLoaded()])
+  showTemplates.value = store.workflows.length === 0
   const workflow = store.selected
   if (workflow) {
     await runStore.loadHistory(workflow.id)
@@ -613,5 +752,152 @@ onMounted(async () => {
   justify-content: center;
   color: var(--text-muted);
   font-size: 13px;
+}
+
+.template-page {
+  width: min(100%, 1120px);
+  margin: auto;
+  padding: 40px 24px;
+}
+
+.template-heading {
+  margin: 0 0 28px;
+  color: var(--text-primary);
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 180ms ease-out, background-color 180ms ease-out;
+
+  &:hover {
+    border-color: var(--border-default);
+    background: var(--bg-hover);
+  }
+
+  strong {
+    padding: 2px 6px 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  > span {
+    min-height: 40px;
+    padding: 0 6px 4px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+}
+
+.template-preview {
+  display: grid;
+  height: 116px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-primary);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+  background-size: 14px 14px;
+
+  svg {
+    width: 100%;
+    height: 100%;
+    padding: 8px;
+    overflow: visible;
+  }
+
+  path {
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 1.5;
+  }
+
+  rect {
+    stroke-width: 1.5;
+  }
+
+  .preview-node-trigger {
+    fill: color-mix(in srgb, var(--warning) 24%, var(--bg-elevated));
+    stroke: var(--warning);
+  }
+
+  .preview-node-agent {
+    fill: color-mix(in srgb, var(--success) 22%, var(--bg-elevated));
+    stroke: var(--success);
+  }
+
+  .preview-node-output {
+    fill: color-mix(in srgb, var(--info) 22%, var(--bg-elevated));
+    stroke: var(--info);
+  }
+}
+
+.blank-preview {
+  color: var(--text-secondary);
+}
+
+.template-back {
+  display: block;
+  margin: 20px auto 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}
+
+@media (max-width: 900px) {
+  .template-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .workflow-view {
+    flex-direction: column;
+  }
+
+  .workflow-list {
+    width: auto;
+    max-height: 180px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .template-page {
+    padding: 24px 4px;
+  }
+
+  .template-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

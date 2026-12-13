@@ -47,6 +47,27 @@ afterEach(() => {
 })
 
 describe('workflow commands through TeamService', () => {
+  it('creates and reads a graph workflow over the team command interface', () => {
+    const service = makeService()
+    const workflow = service.execute({
+      type: 'team.workflow.create',
+      name: 'Graph pipeline',
+      graph: {
+        nodes: [
+          { id: 'agent', kind: 'agent', at: { x: 120, y: 80 }, fields: { agentId: 'tm-1', task: 'Review' } },
+        ],
+        edges: [],
+        strokes: [],
+      },
+    }) as WorkflowSummary
+
+    expect(workflow.graph.nodes[0].kind).toBe('agent')
+    expect(workflow.graph.nodes[0].fields.task).toBe('Review')
+    const listed = service.execute({ type: 'team.workflow.list' }) as WorkflowSummary[]
+    expect(listed[0].graph).toEqual(workflow.graph)
+    expect(listed[0].steps[0].teammateId).toBe('tm-1')
+  })
+
   it('creates a workflow via execute command', () => {
     const service = makeService()
     const result = service.execute({

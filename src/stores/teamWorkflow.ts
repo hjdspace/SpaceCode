@@ -10,6 +10,7 @@ import { computed, ref } from 'vue'
 import { api } from '@/services/electronAPI'
 import type {
   TeamErrorPayload,
+  WorkflowGraph,
   WorkflowStepDraft,
   WorkflowSummary,
 } from '@/shared/channels/team'
@@ -57,14 +58,18 @@ export const useTeamWorkflowStore = defineStore('teamWorkflow', () => {
   }
 
   /** 创建工作流；成功后返回新定义。 */
-  async function create(name: string, steps: WorkflowStepDraft[]): Promise<WorkflowSummary | null> {
+  async function create(
+    name: string,
+    steps: WorkflowStepDraft[],
+    graph?: WorkflowGraph,
+  ): Promise<WorkflowSummary | null> {
     loading.value = true
     lastError.value = null
     try {
       const result = await api.team.command({
         type: 'team.workflow.create',
         name,
-        steps,
+        ...(graph ? { graph } : { steps }),
       })
       if (!result.ok) {
         lastError.value = result.error
@@ -86,7 +91,7 @@ export const useTeamWorkflowStore = defineStore('teamWorkflow', () => {
   /** 编辑工作流（名称与步骤整体替换）。 */
   async function update(
     workflowId: string,
-    patch: { name?: string; steps?: WorkflowStepDraft[] },
+    patch: { name?: string; steps?: WorkflowStepDraft[]; graph?: WorkflowGraph },
   ): Promise<WorkflowSummary | null> {
     loading.value = true
     lastError.value = null
@@ -96,6 +101,7 @@ export const useTeamWorkflowStore = defineStore('teamWorkflow', () => {
         workflowId,
         name: patch.name,
         steps: patch.steps,
+        graph: patch.graph,
       })
       if (!result.ok) {
         lastError.value = result.error

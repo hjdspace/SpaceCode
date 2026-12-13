@@ -21,7 +21,10 @@ import {
   type WorkflowStepSummary,
   type WorkflowSummary,
   type WorkflowState,
+  type WorkflowGraph,
 } from '@/shared/channels/team'
+import { graphFromLegacySteps, legacyStepsFromGraph, normalizeWorkflowGraph, parseWorkflowGraph } from './workflowGraph'
+export { normalizeWorkflowGraph } from './workflowGraph'
 import { isTeammateId } from './teammates'
 import { teamError } from './errors'
 
@@ -32,6 +35,7 @@ export interface WorkflowRow {
   team_id: string
   name: string
   state: string
+  graph_json: string
   created_at: string
   updated_at: string
 }
@@ -156,6 +160,7 @@ export interface WorkflowRunSnapshot {
   steps: NormalizedWorkflowStep[]
   /** 是否含 teammate 步骤；只有 approval 的 workflow 无法接收 payload / 事件。 */
   hasTeammateStep: boolean
+  graphRuntime: boolean
 }
 
 /**
@@ -179,16 +184,32 @@ export function buildWorkflowRunSnapshot(
   if (options.appendInstruction && firstTeammateStep) {
     firstTeammateStep.instruction = `${firstTeammateStep.instruction}\n\n${options.appendInstruction}`
   }
+  const snapshotGraph = JSON.parse(JSON.stringify(workflow.graph)) as WorkflowGraph
+  const legacyGraph = graphFromLegacySteps(workflow.steps.map((step) => ({
+    kind: step.kind,
+    teammateId: step.teammateId,
+    modelOverride: step.modelOverride,
+    providerOverride: step.providerOverride,
+    instruction: step.instruction,
+  })))
+  const graphRuntime = JSON.stringify(snapshotGraph) !== JSON.stringify(legacyGraph)
+  if (options.appendInstruction && firstTeammateStep) {
+    const firstAgent = snapshotGraph.nodes.find((node) => node.kind === 'agent')
+    if (firstAgent) firstAgent.fields.task = firstTeammateStep.instruction
+  }
   const snapshotJson = JSON.stringify({
     id: workflow.id,
     name: workflow.name,
     steps: snapshotSteps,
+    graph: snapshotGraph,
+    graphRuntime,
   })
-  const snapshot = JSON.parse(snapshotJson) as { steps: unknown }
+  const snapshot = JSON.parse(snapshotJson) as { steps: unknown[] }
   return {
     snapshotJson,
-    steps: normalizeWorkflowSteps(snapshot.steps),
+    steps: snapshot.steps.length === 0 ? [] : normalizeWorkflowSteps(snapshot.steps),
     hasTeammateStep: Boolean(firstTeammateStep),
+    graphRuntime,
   }
 }
 
@@ -218,12 +239,20 @@ function rowToStep(row: WorkflowStepRow): WorkflowStepSummary {
 }
 
 function rowToWorkflow(row: WorkflowRow, steps: WorkflowStepSummary[]): WorkflowSummary {
+  const legacySteps: NormalizedWorkflowStep[] = steps.map((step) => ({
+    kind: step.kind,
+    teammateId: step.teammateId,
+    modelOverride: step.modelOverride,
+    providerOverride: step.providerOverride,
+    instruction: step.instruction,
+  }))
   return {
     id: row.id,
     teamId: row.team_id,
     name: row.name,
     state: isWorkflowRowState(row.state) ? row.state : 'active',
     steps,
+    graph: parseWorkflowGraph(row.graph_json, legacySteps),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -316,17 +345,18 @@ export function createWorkflowRow(
     teamId: string
     name: string
     steps: NormalizedWorkflowStep[]
+    graph?: WorkflowGraph
     at: string
   },
 ): WorkflowSummary {
-  const { id, teamId, name, steps, at } = options
+  const { id, teamId, name, at } = options
+  const graph = options.graph ? normalizeWorkflowGraph(options.graph) : graphFromLegacySteps(options.steps)
+  const steps = options.graph ? legacyStepsFromGraph(graph) : options.steps
   const trimmedName = validateWorkflowName(name)
-  // 步骤已由 normalizeWorkflowSteps 校验过，这里只做引用检查
-  if (steps.length === 0) throw teamError('invalidWorkflowStep')
 
   db.prepare(
-    'INSERT INTO workflows (id, team_id, name, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(id, teamId, trimmedName, 'active', at, at)
+    'INSERT INTO workflows (id, team_id, name, state, graph_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, teamId, trimmedName, 'active', JSON.stringify(graph), at, at)
   writeSteps(db, id, steps, at, () => randomUUID())
 
   const result = getWorkflowRow(db, id)
@@ -344,10 +374,15 @@ export function updateWorkflowRow(
     workflowId: string
     name?: string
     steps?: NormalizedWorkflowStep[]
+    graph?: WorkflowGraph
     at: string
   },
 ): WorkflowSummary {
-  const { workflowId, name, steps, at } = options
+  const { workflowId, name, at } = options
+  let steps = options.steps
+  let graph = options.graph ? normalizeWorkflowGraph(options.graph) : undefined
+  if (graph) steps = legacyStepsFromGraph(graph)
+  else if (steps) graph = graphFromLegacySteps(steps)
   const row = findWorkflowRow(db, workflowId)
   if (!row) throw teamError('workflowNotFound', { workflowId })
 
@@ -361,12 +396,14 @@ export function updateWorkflowRow(
   }
 
   if (steps !== undefined) {
-    if (steps.length === 0) throw teamError('invalidWorkflowStep')
     writeSteps(db, workflowId, steps, at, () => randomUUID())
+  }
+  if (graph !== undefined) {
+    db.prepare('UPDATE workflows SET graph_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(graph), at, workflowId)
   }
 
   // 仅当 name 或 steps 有变动时才更新 updated_at
-  if (name !== undefined || steps !== undefined) {
+  if (name !== undefined || steps !== undefined || graph !== undefined) {
     db.prepare('UPDATE workflows SET updated_at = ? WHERE id = ?').run(at, workflowId)
   }
 

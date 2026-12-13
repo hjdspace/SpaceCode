@@ -98,7 +98,8 @@ import { judgeUnresolvedDeliveries } from './team/queueRecovery'
 import { createWorkflowScheduler } from './team/workflowScheduler'
 import { createWorkflowTriggerDispatcher } from './team/workflowTriggerDispatcher'
 import { listEnabledTriggerRowsBySource } from './team/workflowTriggers'
-import { createWorkflowStepRunner } from './team/workflowStepRunner'
+import { createWorkflowGraphNodeRunner, createWorkflowStepRunner } from './team/workflowStepRunner'
+import { showNotificationPopup } from './infra/notificationService'
 import { createAutomationRunner, type AutomationTeammate } from './automation/runner'
 import { createAutomationService, type AutomationService } from './automation/service'
 import { recoverAutomationDeliveries } from './automation/store'
@@ -633,6 +634,47 @@ app.whenReady().then(async () => {
           return file
         },
       }),
+      graphNodeRunner: createWorkflowGraphNodeRunner({
+        loadConfig: loadEngineSessionConfig,
+        resolveModelAlias: resolveEngineModelAlias,
+        startSession: (sessionId, engineConfig) => engineGateway.startSession(sessionId, engineConfig),
+        sendMessage: (sessionId, content) => engineGateway.sendMessage(sessionId, content),
+        stop: (sessionId) => engineGateway.stop(sessionId),
+        onRouteEvent: (listener) => EngineFactory.onRouteEvent(listener),
+        loadTeammate: (teammateId) => {
+          const teammate = listTeammateRows(teamDb.connection).find((row) => row.id === teammateId)
+          if (!teammate) return null
+          return {
+            id: teammate.id,
+            name: teammate.name,
+            instructions: teammate.instructions,
+            model: teammate.model,
+            reasoningEffort: teammate.reasoningEffort,
+            permissionProfile: teammate.permissionProfile,
+            directoryBindings: teammate.directoryBindings,
+          }
+        },
+        fallbackCwd: () => app.getPath('home'),
+        writeArtifact: ({ runId, stepPosition, content }) => {
+          const dir = resolve(app.getPath('userData'), 'workflow-runs')
+          mkdirSync(dir, { recursive: true })
+          const file = resolve(dir, `${runId}-${stepPosition}.md`)
+          writeFileSync(file, content, 'utf8')
+          return file
+        },
+      }),
+      outputRunner: async ({ node, previousSummary, previousRef }) => {
+        if (node.fields.target !== 'notify') {
+          return { status: 'failed', failReason: `Output target is not supported: ${String(node.fields.target ?? '')}` }
+        }
+        const message = String(node.fields.message ?? '').trim() || previousSummary || previousRef || ''
+        if (!message) return { status: 'failed', failReason: 'Output message is empty' }
+        showNotificationPopup({
+          title: String(node.fields.title ?? 'Workflow'),
+          message,
+        })
+        return { status: 'completed', outputSummary: message.slice(0, 500) }
+      },
       // #163 run_completion：某条 Run 完成时触发订阅了该事件的其他工作流。
       // 自身完成不触发自身（自激防护）；跨工作流链路由 dispatcher 的深度上限截断。
       onWorkflowRunSettled: (run) => {

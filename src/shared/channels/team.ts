@@ -777,6 +777,31 @@ export const TEAM_WORKFLOW_MAX_STEPS = 32
 /** Workflow 步骤类型枚举。 */
 export const TEAM_WORKFLOW_STEP_KINDS = ['teammate', 'approval'] as const
 export type WorkflowStepKind = (typeof TEAM_WORKFLOW_STEP_KINDS)[number]
+export const TEAM_WORKFLOW_NODE_KINDS = ['text', 'prompt', 'asset', 'llm', 'agent', 'image', 'trigger', 'condition', 'approval', 'output', 'note', 'shape'] as const
+export type WorkflowNodeKind = (typeof TEAM_WORKFLOW_NODE_KINDS)[number]
+export type WorkflowFieldValue = string | number | boolean
+
+export interface WorkflowPoint { x: number; y: number }
+export interface WorkflowNodeSize { width?: number; height?: number; font?: number }
+export interface WorkflowGraphNode {
+  id: string
+  kind: WorkflowNodeKind
+  at: WorkflowPoint
+  size?: WorkflowNodeSize
+  locked?: boolean
+  fields: Record<string, WorkflowFieldValue>
+  schedule?: Record<string, WorkflowFieldValue>
+}
+export interface WorkflowGraphEdge {
+  id: string
+  from: string
+  to: string
+  type: 'text' | 'image' | 'file'
+  branch?: 'yes' | 'no'
+}
+export interface WorkflowStroke { id: string; brush: string; color: string; width: number; points: WorkflowPoint[] }
+export interface WorkflowGraph { nodes: WorkflowGraphNode[]; edges: WorkflowGraphEdge[]; strokes: WorkflowStroke[] }
+export const EMPTY_WORKFLOW_GRAPH: WorkflowGraph = { nodes: [], edges: [], strokes: [] }
 /** Workflow 定义状态：active 可被触发执行；paused 暂停。 */
 export const TEAM_WORKFLOW_STATES = ['active', 'paused'] as const
 export type WorkflowState = (typeof TEAM_WORKFLOW_STATES)[number]
@@ -806,6 +831,7 @@ export interface WorkflowSummary {
   name: string
   state: WorkflowState
   steps: WorkflowStepSummary[]
+  graph: WorkflowGraph
   createdAt: string
   updatedAt: string
 }
@@ -828,7 +854,8 @@ export interface TeamWorkflowCreateCommand {
   type: 'team.workflow.create'
   teamId?: string
   name: string
-  steps: WorkflowStepDraft[]
+  steps?: WorkflowStepDraft[]
+  graph?: WorkflowGraph
 }
 
 /** 更新工作流（含步骤重排）。整体替换步骤。 */
@@ -838,6 +865,7 @@ export interface TeamWorkflowUpdateCommand {
   workflowId: string
   name?: string
   steps?: WorkflowStepDraft[]
+  graph?: WorkflowGraph
 }
 
 /** 启停工作流。 */
@@ -925,6 +953,26 @@ export interface WorkflowRunStepSummary {
   failReason: string | null
 }
 
+export const TEAM_WORKFLOW_RUN_NODE_STATES = [
+  'pending', 'running', 'completed', 'failed', 'skipped', 'awaiting_approval', 'approved', 'rejected',
+] as const
+export type WorkflowRunNodeState = (typeof TEAM_WORKFLOW_RUN_NODE_STATES)[number]
+
+export interface WorkflowRunNodeSummary {
+  id: string
+  runId: string
+  nodeId: string
+  position: number
+  kind: WorkflowNodeKind
+  state: WorkflowRunNodeState
+  outputSummary: string | null
+  outputRef: string | null
+  approvalResponse: string | null
+  startedAt: string | null
+  endedAt: string | null
+  failReason: string | null
+}
+
 /** Workflow Run 投影。 */
 export interface WorkflowRunSummary {
   id: string
@@ -938,6 +986,7 @@ export interface WorkflowRunSummary {
   /** 当前执行到的步骤位置（0-based）。 */
   currentStep: number
   steps: WorkflowRunStepSummary[]
+  graphNodes: WorkflowRunNodeSummary[]
   startedAt: string
   endedAt: string | null
   /** 失败或停止原因。 */
