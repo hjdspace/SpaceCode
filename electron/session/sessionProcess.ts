@@ -40,6 +40,8 @@ import { IMAGEGEN_MCP_SERVER_KEY } from '../imagegen/imageGenTools'
 import { getTeamAgentMcpEntry } from '../team/teamAgentMcpServer'
 import { getTeammateMemoryPrompt } from '../team/agentMemories'
 import { TEAM_AGENT_AVAILABILITY_HINT, TEAM_AGENT_MCP_SERVER_KEY } from '@/shared/teamAgentTools'
+import { getBrowserMcpEntry } from '../browser/browserMcpServer'
+import { BROWSER_MCP_SERVER_KEY, BROWSER_AVAILABILITY_HINT } from '@/shared/browserTools'
 import { TODO_AVAILABILITY_HINT, TODO_MCP_SERVER_KEY } from '@/shared/todoReference'
 import { getOfficeCliInstallDir, syncInstalledOfficeCli } from '../tools/officeCliService'
 import { rtkManager } from '../tools/rtkManager'
@@ -1701,6 +1703,9 @@ export class SessionProcess extends EventEmitter {
       if (todoEntry) builtinEntries[TODO_MCP_SERVER_KEY] = todoEntry
       const imageGenEntry = getImageGenMcpEntry(this.sessionId, config.cwd)
       if (imageGenEntry) builtinEntries[IMAGEGEN_MCP_SERVER_KEY] = imageGenEntry
+      // 内嵌浏览器（#171）：持久的 WebContentsView tab，open/snapshot/click/type + 接管与 secret 通道。
+      const browserEntry = getBrowserMcpEntry(this.sessionId, config.cwd)
+      if (browserEntry) builtinEntries[BROWSER_MCP_SERVER_KEY] = browserEntry
       // 队友工具面只在 teammateDm 会话注入（渲染层按 sessionType 下发 teammate id），
       // 普通编码会话永远拿不到 send_message / list_agents。
       const teamEntry = config.teamAgentTeammateId
@@ -1740,6 +1745,11 @@ export class SessionProcess extends EventEmitter {
         ? TODO_AVAILABILITY_HINT
         : ''
 
+    const embeddedBrowserHint =
+      enabledMcpConfig && BROWSER_MCP_SERVER_KEY in enabledMcpConfig.mcpServers
+        ? BROWSER_AVAILABILITY_HINT
+        : ''
+
     const teamHint = teamToolsInjected ? TEAM_AGENT_AVAILABILITY_HINT : ''
     // #167 助手记忆：essential 层随会话启动注入；超 8 KiB 时这里是可读错误块。
     const memoryPrompt = getTeammateMemoryPrompt(config.teamAgentTeammateId)
@@ -1753,6 +1763,7 @@ export class SessionProcess extends EventEmitter {
       config.appendSystemPrompt,
       computerUseHint,
       browserUseHint,
+      embeddedBrowserHint,
       todoHint,
       teamHint,
       memoryPrompt,

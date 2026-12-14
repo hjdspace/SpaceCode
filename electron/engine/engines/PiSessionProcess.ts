@@ -34,10 +34,12 @@ import { getTodoMcpEntry } from '../../todo/todoMcpServer'
 import type { LoopbackMcpEntry } from '../../tools/loopbackMcpServer'
 import { getImageGenMcpEntry } from '../../imagegen/imageGenMcpServer'
 import { IMAGEGEN_MCP_SERVER_KEY } from '../../imagegen/imageGenTools'
+import { getBrowserMcpEntry } from '../../browser/browserMcpServer'
 import { getTeamAgentMcpEntry } from '../../team/teamAgentMcpServer'
 import { getTeammateMemoryPrompt } from '../../team/agentMemories'
 import { TODO_AVAILABILITY_HINT, TODO_MCP_SERVER_KEY } from '@/shared/todoReference'
 import { TEAM_AGENT_AVAILABILITY_HINT, TEAM_AGENT_MCP_SERVER_KEY } from '@/shared/teamAgentTools'
+import { BROWSER_MCP_SERVER_KEY, BROWSER_AVAILABILITY_HINT } from '@/shared/browserTools'
 import { mergeRetrySettings } from './piRetrySettings'
 
 /**
@@ -1313,6 +1315,9 @@ export class PiSessionProcess extends EventEmitter {
       if (todoEntry) extras[TODO_MCP_SERVER_KEY] = todoEntry
       const imageGenEntry = getImageGenMcpEntry(this.sessionId, this.config.cwd)
       if (imageGenEntry) extras[IMAGEGEN_MCP_SERVER_KEY] = imageGenEntry
+      // 内嵌浏览器（#171）：持久的 WebContentsView tab + 接管与 secret 通道
+      const browserEntry = getBrowserMcpEntry(this.sessionId, this.config.cwd)
+      if (browserEntry) extras[BROWSER_MCP_SERVER_KEY] = browserEntry
       // 队友工具面（#160）：与 claude-code 侧同口径，只在 teammateDm 会话注入
       const teamEntry = this.config.teamAgentTeammateId
         ? getTeamAgentMcpEntry(this.sessionId, this.config.cwd, this.config.teamAgentTeammateId)
@@ -1385,6 +1390,8 @@ export class PiSessionProcess extends EventEmitter {
     // --append-system-prompt，分成两个会把用户的提示词顶掉。
     const todoHint =
       !this.config.disableMcp && getTodoMcpEntry(this.sessionId, this.config.cwd) ? TODO_AVAILABILITY_HINT : ''
+    const embeddedBrowserHint =
+      !this.config.disableMcp && getBrowserMcpEntry(this.sessionId, this.config.cwd) ? BROWSER_AVAILABILITY_HINT : ''
     const teamHint =
       !this.config.disableMcp && this.config.teamAgentTeammateId
         ? getTeamAgentMcpEntry(this.sessionId, this.config.cwd, this.config.teamAgentTeammateId)
@@ -1392,7 +1399,7 @@ export class PiSessionProcess extends EventEmitter {
           : ''
         : ''
     const memoryPrompt = getTeammateMemoryPrompt(this.config.teamAgentTeammateId)
-    const appendPrompt = [this.config.appendSystemPrompt, todoHint, teamHint, memoryPrompt]
+    const appendPrompt = [this.config.appendSystemPrompt, todoHint, embeddedBrowserHint, teamHint, memoryPrompt]
       .filter(Boolean)
       .join('\n\n')
     if (appendPrompt) args.push('--append-system-prompt', appendPrompt)

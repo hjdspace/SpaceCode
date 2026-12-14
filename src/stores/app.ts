@@ -75,7 +75,7 @@ export interface InputInjectPayload {
   targetSessionId?: string
 }
 
-export type InfoPanelTabType = 'file' | 'markdown' | 'diff' | 'tool-diff' | 'webview' | 'terminal' | 'artifacts' | 'office-preview' | 'image' | 'design-preview' | 'subagent' | 'side-task' | 'worker' | 'team-agent-settings' | 'team-channel-settings'
+export type InfoPanelTabType = 'file' | 'markdown' | 'diff' | 'tool-diff' | 'webview' | 'browser' | 'terminal' | 'artifacts' | 'office-preview' | 'image' | 'design-preview' | 'subagent' | 'side-task' | 'worker' | 'team-agent-settings' | 'team-channel-settings'
 
 /** 侧边任务：与主会话并行的一次性辅助对话，关闭标签即销毁其临时会话 */
 export interface SideTask {
@@ -1367,9 +1367,24 @@ export const useAppStore = defineStore('app', () => {
     return (isLocal ? 'http://' : 'https://') + trimmed
   }
 
+  /**
+   * 内嵌浏览器面板（#171）：持久的 WebContentsView tab 由主进程 browserHostService
+   * 持有，这里只开 InfoPanel 的 browser tab 并订阅投影。同一个 tab 全应用共享
+   * （id 固定 'browser'），不像 webview 每个 URL 一个 tab。
+   */
+  function openBrowserPanel() {
+    openInfoTab({
+      id: 'browser',
+      type: 'browser',
+      title: i18n.global.t('browserPanel.title'),
+      icon: markRaw(Globe),
+      data: null,
+      closeable: true,
+    })
+  }
+
   /** 将本地文件路径转为预览 URL 并在内置浏览器打开（用于预览 .html 等产物） */
-  async function openFileInWebview(filePath: string) {
-    // 优先使用本地 HTTP 预览服务器（解决 file:// 协议下 ES Module / CORS 问题）
+  async function openFileInWebview(filePath: string) {    // 优先使用本地 HTTP 预览服务器（解决 file:// 协议下 ES Module / CORS 问题）
     // 可读范围固定为产物所在目录：同目录与子目录的相对引用不断链，也不会把整个项目登记进去
     const previewUrl = await api.preview.getUrl(filePath)
     if (previewUrl) {
@@ -1705,6 +1720,7 @@ export const useAppStore = defineStore('app', () => {
     setProjectRoot,
     closeProject,
     openWebview,
+    openBrowserPanel,
     openFileInWebview,
     navigateWebview,
     goBackWebview,

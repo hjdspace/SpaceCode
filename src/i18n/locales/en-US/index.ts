@@ -62,6 +62,7 @@ import cronHelper from './cronHelper'
 import explorer from './explorer'
 import contextToolbar from './contextToolbar'
 import browserUse from './browserUse'
+import browserPanel from './browserPanel'
 import h5Access from './h5Access'
 import rtk from './rtk'
 import im from './im'
@@ -144,6 +145,7 @@ export default {
   explorer,
   contextToolbar,
   browserUse,
+  browserPanel,
   h5Access,
   rtk,
   im,

@@ -13,6 +13,7 @@ import { superAgentNamespace } from '@/shared/channels/superAgent'
 import { teamNamespace, teamWindowNamespace } from '@/shared/channels/team'
 import { queueNamespace } from '@/shared/channels/queue'
 import { todoNamespace } from '@/shared/channels/todo'
+import { browserNamespace } from '@/shared/channels/browser'
 import { createPreloadBridge, createEventBridge } from '@/shared/preloadBridge'
 import type { CronTask } from '@/services/electronAPI'
 import type { PetConfig, PetPreferences, PetSyncPayload } from '@/types/pet'
@@ -55,6 +56,13 @@ export function createIntegrationsApi(ipcRenderer: PreloadIpc) {
       ...createEventBridge(todoNamespace.events, ipcRenderer, 'todo:'),
     } satisfies import('@/shared/channels/todo').TodoRendererApi
       & import('@/shared/channels/todo').TodoEventApi,
+
+    // Browser API — 内嵌浏览器面板：投影订阅 + 面板命令（#171）
+    browser: {
+      ...createPreloadBridge(browserNamespace.channels, ipcRenderer, 'browser:'),
+      ...createEventBridge(browserNamespace.events, ipcRenderer, 'browser:'),
+    } satisfies import('@/shared/channels/browser').BrowserRendererApi
+      & import('@/shared/channels/browser').BrowserEventApi,
 
     // ClaudeCode Engine API — invoke channels 与事件订阅均表驱动注册
     claudeCode: {

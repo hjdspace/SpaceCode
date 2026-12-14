@@ -39,6 +39,8 @@
 
       <SideTaskPanel v-else-if="mode === 'side-task'" />
 
+      <BrowserPanel v-else-if="mode === 'browser'" />
+
       <WorkerLivePanel v-else-if="mode === 'worker'" />
 
       <DesignFileWorkspace v-else-if="mode === 'design-preview'" />
@@ -48,8 +50,7 @@
         :file-path="appStore.officePreviewFile"
       />
 
-      <template v-else-if="mode === 'webview'">
-        <div class="webview-nav">
+      <template v-else-if="mode === 'webview'">        <div class="webview-nav">
           <button
             class="nav-btn"
             @click="handleGoBack"
@@ -201,6 +202,7 @@ import ImageViewer from '../common/ImageViewer.vue'
 import ToolDiffViewer from '../common/ToolDiffViewer.vue'
 import SubagentPanel from './SubagentPanel.vue'
 import SideTaskPanel from './SideTaskPanel.vue'
+import BrowserPanel from './BrowserPanel.vue'
 import AgentSettingsPanel from '../team/AgentSettingsPanel.vue'
 import ChannelSettingsPanel from '../team/ChannelSettingsPanel.vue'
 import WorkerLivePanel from '../superAgent/WorkerLivePanel.vue'

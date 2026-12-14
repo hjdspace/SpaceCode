@@ -30,6 +30,8 @@ import { registerArtifactsIPCHandlers, stopArtifactsWatch } from './skills/artif
 import { registerCronIPCHandlers } from './cron/cronService'
 import { registerTodoIPCHandlers } from './todo/todoService'
 import { startImageGenMcpServer, stopImageGenMcpServer } from './imagegen/imageGenMcpServer'
+import { startBrowserMcpServer, stopBrowserMcpServer } from './browser/browserMcpServer'
+import { startBrowserHost, registerBrowserIPCHandlers, stopBrowserHost } from './browser/browserIpc'
 import { engineGateway, onEngineSessionAbort, onEngineSessionStart } from './engine/engineGateway'
 import { EngineFactory } from './engine/engines/EngineFactory'
 import { registerOfficeCliIPCHandlers, cleanupOfficeCli, ensureOfficeCliInstalled } from './tools/officeCliService'
@@ -422,10 +424,27 @@ app.whenReady().then(async () => {
   registerTodoIPCHandlers()
   info('Startup', 'Todo IPC handlers registered')
 
+  // 内嵌浏览器（#171）：WebContentsView 宿主 + browser:* IPC。MCP 工具面在
+  // startBrowserMcpServer 里，spawn 时经 getBrowserMcpEntry 注入两个引擎。
+  startBrowserHost(app.getPath('userData'))
+  registerBrowserIPCHandlers()
+  info('Startup', 'Browser host and IPC registered')
+
   // 生图工具面：起不来只是这一轮没有生图工具，对话照常。授权模式取用户自己选的那个，
   // 由这里注入而不是让生图模块去 import 网关 —— 那会和引擎的注入点连成环。
   void startImageGenMcpServer({
     permissionMode: sessionId => (sessionId ? engineGateway.getSessionStatus(sessionId)?.permissionMode : undefined),
+  }).catch(() => {})
+
+  // 内嵌浏览器 MCP（#171）：host 未起时 spawn 侧拿不到条目，本轮会话不带浏览器工具。
+  // stateDir 与 browserIpc 的宿主共用 userData。
+  void startBrowserMcpServer({
+    stateDir: () => app.getPath('userData'),
+    hostAvailable: () => true,
+    createHost: () => {
+      const { createDefaultHostRuntime } = require('./browser/browserIpc') as typeof import('./browser/browserIpc')
+      return createDefaultHostRuntime()
+    },
   }).catch(() => {})
 
   registerOfficeCliIPCHandlers()
@@ -1313,6 +1332,8 @@ app.on('before-quit', async () => {
   await runQuitStep('cleanupCuaDriverMcp', cleanupCuaDriverMcp)
   await runQuitStep('cleanupBrowserUseMcp', cleanupBrowserUseMcp)
   await runQuitStep('stopImageGenMcp', stopImageGenMcpServer)
+  await runQuitStep('stopBrowserMcp', stopBrowserMcpServer)
+  await runQuitStep('stopBrowserHost', stopBrowserHost)
   await runQuitStep('stopTeamAgentMcp', stopTeamAgentMcpServer)
   await runQuitStep('stopArtifactsWatch', stopArtifactsWatch)
   await runQuitStep('destroyAutoUpdater', destroyAutoUpdater)
