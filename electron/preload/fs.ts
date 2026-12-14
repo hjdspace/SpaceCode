@@ -40,6 +40,16 @@ export function createFsApi(ipcRenderer: PreloadIpc) {
     selectFiles: (): Promise<{ canceled: boolean; filePaths: string[] }> =>
       ipcRenderer.invoke('dialog:selectFiles'),
 
+    // Transfer/template file dialogs（#172）：主进程弹 save/open 对话框
+    transfer: {
+      saveFile: (defaultFileName?: string): Promise<{ path: string } | null> =>
+        ipcRenderer.invoke('transfer:saveFile', { defaultFileName }),
+      openFile: (): Promise<{ path: string } | null> =>
+        ipcRenderer.invoke('transfer:openFile'),
+      revealFile: (path: string): Promise<void> =>
+        ipcRenderer.invoke('transfer:revealFile', path),
+    },
+
     // Work workspace helpers
     ensureDefaultWorkspace: (): Promise<string> =>
       ipcRenderer.invoke('workspace:ensureDefaultWork'),

@@ -686,6 +686,25 @@ export const api = {
     return Promise.resolve({ canceled: true, filePaths: [] })
   },
 
+  // Transfer/template file dialogs（#172）：主进程的 save/open 对话框；非桌面返回 null
+  transferFile: {
+    saveFile: (defaultFileName?: string): Promise<{ path: string } | null> => {
+      if (electronAPI?.transfer?.saveFile) {
+        return electronAPI.transfer.saveFile(defaultFileName)
+      }
+      return Promise.resolve(null)
+    },
+    openFile: (): Promise<{ path: string } | null> => {
+      if (electronAPI?.transfer?.openFile) {
+        return electronAPI.transfer.openFile()
+      }
+      return Promise.resolve(null)
+    },
+    revealFile: (path: string): void => {
+      void electronAPI?.transfer?.revealFile(path)
+    },
+  },
+
   // Prompt Optimizer API
   optimizePrompt: (
     prompt: string,

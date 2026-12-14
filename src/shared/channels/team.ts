@@ -1580,6 +1580,105 @@ export interface TeamAutomationSetCommand {
   runsPerHour?: number
 }
 
+// ── 迁移与模板分享（#172）───────────────────────────────────────────────
+
+/** 导出迁移文件（整队 / 按队友选择）。文件路径由渲染层经对话框选定后传入。 */
+export interface TeamTransferExportCommand {
+  type: 'team.transfer.export'
+  /** 要导出的队友 id 列表（至少一个）。 */
+  teammateIds: string[]
+  /** 目标文件路径（.json）。 */
+  targetPath: string
+}
+
+/** 读取迁移文件并生成预览（不写库）。 */
+export interface TeamTransferPreviewCommand {
+  type: 'team.transfer.preview'
+  /** 迁移文件路径。 */
+  path: string
+}
+
+/** 应用迁移文件：按预览勾选的 agent keys 导入，可选带设置（分组）。 */
+export interface TeamTransferApplyCommand {
+  type: 'team.transfer.apply'
+  path: string
+  keys: string[]
+  includeSettings: boolean
+}
+
+/** 导出单个队友为模板文件。 */
+export interface TeamTemplateExportCommand {
+  type: 'team.template.export'
+  teammateId: string
+  targetPath: string
+}
+
+/** 读取模板文件并生成预览。 */
+export interface TeamTemplatePreviewCommand {
+  type: 'team.template.preview'
+  path: string
+}
+
+/** 从模板文件导入新队友。 */
+export interface TeamTemplateApplyCommand {
+  type: 'team.template.apply'
+  path: string
+}
+
+/** 迁移导出结果：文件路径 + 导出期 warning。 */
+export interface TeamTransferFileResult {
+  path: string
+  warnings: TeamTransferWarning[]
+}
+
+/** 清单式警告：i18n 键 + 参数，逐条渲染（不合并成一句）。 */
+export interface TeamTransferWarning {
+  key: string
+  params: Record<string, string | number>
+}
+
+/** 迁移导入预览（勾选前）。 */
+export interface TeamTransferPreview {
+  appVersion: string
+  exportedAt: string | null
+  agents: Array<{
+    key: string
+    name: string
+    title: string
+    skillCount: number
+    memoryCount: number
+    directoryCount: number
+    permissionClamped: boolean
+    automationDisabled: boolean
+    nameExists: boolean
+  }>
+  channels: Array<{ key: string; name: string; members: string[] }>
+  hasSettings: boolean
+  warnings: TeamTransferWarning[]
+}
+
+/** 迁移导入结果：逐项报告。 */
+export interface TeamTransferApplyResult {
+  imported: TeammateSummary[]
+  skipped: Array<{ key: string; name: string; reasonKey: string; params: Record<string, string | number> }>
+  warnings: TeamTransferWarning[]
+}
+
+/** 模板预览。 */
+export interface TeamTemplatePreview {
+  appVersion: string
+  exportedAt: string | null
+  name: string
+  title: string
+  skillCount: number
+}
+
+/** 模板导入结果。 */
+export interface TeamTemplateApplyResult {
+  teammate: TeammateSummary
+  warnings: TeamTransferWarning[]
+}
+
 export type TeamCommand =
   | TeamStateCommand
   | TeamHealthCommand
@@ -1662,6 +1761,13 @@ export type TeamCommand =
   | TeamMemoryChatClearedCommand
   // ── 本地脚本 API（#168） ──
   | TeamAutomationSetCommand
+  // ── 迁移与模板分享（#172） ──
+  | TeamTransferExportCommand
+  | TeamTransferPreviewCommand
+  | TeamTransferApplyCommand
+  | TeamTemplateExportCommand
+  | TeamTemplatePreviewCommand
+  | TeamTemplateApplyCommand
 
 export type TeamCommandValue =
   | TeamState
@@ -1706,6 +1812,12 @@ export type TeamCommandValue =
   | { discarded: boolean }
   | AutomationAgentState
   | WorkflowGithubState
+  // ── 迁移与模板分享（#172） ──
+  | TeamTransferFileResult
+  | TeamTransferPreview
+  | TeamTransferApplyResult
+  | TeamTemplatePreview
+  | TeamTemplateApplyResult
   | string
 
 /**

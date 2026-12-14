@@ -98,6 +98,11 @@ export type TeamErrorCode =
   | 'migrationFailed'
   // unavailable：非桌面运行时等没有团队存储的环境
   | 'unavailable'
+  // refused：迁移/模板文件格式校验（#172）
+  | 'invalidTransferFile'
+  | 'invalidTransferInput'
+  | 'transferNewerVersion'
+  | 'invalidTemplateFile'
 
 export type TeamErrorParams = Record<string, string | number>
 
@@ -165,6 +170,10 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   databaseUnavailable: 'unavailable',
   migrationFailed: 'unavailable',
   unavailable: 'unavailable',
+  invalidTransferFile: 'refused',
+  invalidTransferInput: 'refused',
+  transferNewerVersion: 'refused',
+  invalidTemplateFile: 'refused',
 }
 
 export const TEAM_ERROR_CODES = Object.keys(ERROR_CATEGORIES) as TeamErrorCode[]

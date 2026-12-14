@@ -375,6 +375,14 @@
         <Hash v-else :size="36" />
       </template>
     </TeamDeleteDialog>
+
+    <!-- #172 模板分享：侧边栏菜单发起的模板导出（设置面板外也能用） -->
+    <TeamTemplateDialog
+      :visible="templateDialogOpen"
+      intent="export"
+      @cancel="closeTemplateDialog"
+      @done="closeTemplateDialog"
+    />
   </aside>
 </template>
 
@@ -388,6 +396,7 @@ import {
   ChevronDown,
   CircleDot,
   Copy,
+  FileDown,
   Folder,
   FolderInput,
   FolderPlus,
@@ -432,6 +441,7 @@ import BotAgentRow from './BotAgentRow.vue'
 import BotChannelRow from './BotChannelRow.vue'
 import SidebarContextMenu from '../team/SidebarContextMenu.vue'
 import TeamDeleteDialog from '../team/TeamDeleteDialog.vue'
+import TeamTemplateDialog from '../team/TeamTemplateDialog.vue'
 
 const emit = defineEmits(['addAgent', 'addChannel', 'addFolder'])
 
@@ -830,6 +840,8 @@ const menu = reactive({
 })
 const menuItems = ref<SidebarMenuEntry[]>([])
 const duplicatingAgentId = ref<string | null>(null)
+/** #172 模板导出对话框开关（由队友菜单直接打开）。 */
+const templateDialogOpen = ref(false)
 
 function moveSubmenu(currentGroupId: string | null): SidebarMenuEntry[] {
   const groups = flatGroups.value
@@ -885,6 +897,8 @@ function openAgentMenu(event: MouseEvent, teammate: TeammateSummary, hidden = fa
       icon: Copy,
       disabled: duplicatingAgentId.value === teammate.id,
     },
+    // #172 模板分享：单队友导出为模板文件
+    { id: 'export-template', label: t('team.agentMenu.exportTemplate'), icon: FileDown },
     {
       id: 'move',
       label: t('team.moveTo'),
@@ -982,6 +996,10 @@ async function onMenuSelect(itemId: string): Promise<void> {
         break
       case 'duplicate':
         await duplicateAgent(teammate)
+        break
+      case 'export-template':
+        // #172 模板分享：直接在本侧边栏打开模板导出对话框
+        templateDialogOpen.value = true
         break
       case 'toggle-hidden':
         if (menu.hidden) prefs.restoreAgent(teammate.id)
@@ -1103,6 +1121,10 @@ const deleteDescription = computed(() =>
     ? t('team.deleteAgentDescription')
     : t('team.deleteChannelDescription'),
 )
+
+function closeTemplateDialog(): void {
+  templateDialogOpen.value = false
+}
 
 function requestDeleteAgent(teammate: TeammateSummary): void {
   deleteState.kind = 'agent'

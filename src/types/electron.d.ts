@@ -555,6 +555,13 @@ export interface ElectronAPI {
   selectFolder: () => Promise<{ canceled: boolean; filePaths: string[] }>
   selectFiles: () => Promise<{ canceled: boolean; filePaths: string[] }>
 
+  /** 迁移/模板文件对话框（#172）：主进程的 save/open 对话框与文件定位。 */
+  transfer: {
+    saveFile: (defaultFileName?: string) => Promise<{ path: string } | null>
+    openFile: () => Promise<{ path: string } | null>
+    revealFile: (path: string) => Promise<void>
+  }
+
   ensureDefaultWorkspace: () => Promise<string>
   ensureDir: (dirPath: string) => Promise<boolean>
 

@@ -309,6 +309,18 @@
           </span>
           <ChevronRight :size="14" class="row-chevron" aria-hidden="true" />
         </button>
+        <!-- #172 模板分享：队友设置面板底部一行「导出为模板」 -->
+        <button
+          type="button"
+          class="settings-row row-button"
+          data-testid="agent-export-template"
+          @click="templateOpen = true"
+        >
+          <Share2 :size="15" class="row-icon" aria-hidden="true" />
+          <span class="row-label">{{ t('team.transfer.templateRow') }}</span>
+          <span class="row-value">{{ t('team.transfer.templateRowValue') }}</span>
+          <ChevronRight :size="14" class="row-chevron" aria-hidden="true" />
+        </button>
       </div>
 
       <p v-if="errorText" class="settings-error" role="alert">{{ errorText }}</p>
@@ -407,6 +419,13 @@
       :teammate-id="teammateId"
       @close="memoryDialogOpen = false"
     />
+    <TeamTemplateDialog
+      :visible="templateOpen"
+      intent="export"
+      :teammate-id="teammateId"
+      @cancel="templateOpen = false"
+      @done="templateOpen = false"
+    />
   </div>
 </template>
 
@@ -417,6 +436,7 @@ import {
   Brain,
   Building2,
   ChevronRight,
+  Share2,
   Cpu,
   Folder,
   FolderPlus,
@@ -455,6 +475,7 @@ import {
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
 import TeammateMemoryDialog from './TeammateMemoryDialog.vue'
+import TeamTemplateDialog from './TeamTemplateDialog.vue'
 import TeamListPickerDialog, { type TeamPickerGroup, type TeamPickerItem } from './TeamListPickerDialog.vue'
 import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
 
@@ -493,6 +514,8 @@ const avatar = reactive<{
 const avatarOpen = ref(false)
 const directoryDialogOpen = ref(false)
 const memoryDialogOpen = ref(false)
+/** #172 模板分享对话框（导出当前队友）。 */
+const templateOpen = ref(false)
 const backupEditorOpen = ref(false)
 /** 必需记忆超预算时，设置行直接提示「去清理」，不必等用户点开弹窗。 */
 const memoryOverflow = ref(false)

@@ -14,6 +14,20 @@
           <Upload :size="16" />
           <span>{{ t('team.importTemplate') }}</span>
         </button>
+        <!-- #172 迁移：整队导出 / 导入 -->
+        <button class="btn btn-ghost" type="button" data-testid="transfer-export-open" @click="transferExportOpen = true">
+          <Download :size="16" />
+          <span>{{ t('team.transfer.exportAction') }}</span>
+        </button>
+        <button class="btn btn-ghost" type="button" data-testid="transfer-import-open" @click="transferImportOpen = true">
+          <Upload :size="16" />
+          <span>{{ t('team.transfer.importTitle') }}</span>
+        </button>
+        <!-- #172 模板分享：从模板文件导入 -->
+        <button class="btn btn-ghost" type="button" data-testid="template-import-open" @click="templateImportOpen = true">
+          <FileUp :size="16" />
+          <span>{{ t('team.transfer.templateImport') }}</span>
+        </button>
       </div>
     </header>
 
@@ -270,13 +284,27 @@
         </footer>
       </section>
     </div>
+
+    <!-- #172 迁移与模板分享对话框 -->
+    <TeamTransferExportDialog :visible="transferExportOpen" @cancel="transferExportOpen = false" />
+    <TeamTransferImportDialog
+      :visible="transferImportOpen"
+      @cancel="transferImportOpen = false"
+      @done="transferImportOpen = false"
+    />
+    <TeamTemplateDialog
+      :visible="templateImportOpen"
+      intent="import"
+      @cancel="templateImportOpen = false"
+      @done="templateImportOpen = false"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FolderPlus, Check, Loader2, Plus, Upload, X } from 'lucide-vue-next'
+import { FolderPlus, Check, Download, FileUp, Loader2, Plus, Upload, X } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
 import { useSettingsStore } from '@/stores/settings'
 import type { AgentDef } from '@/stores/agents'
@@ -304,6 +332,9 @@ import {
   type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
+import TeamTransferExportDialog from './TeamTransferExportDialog.vue'
+import TeamTransferImportDialog from './TeamTransferImportDialog.vue'
+import TeamTemplateDialog from './TeamTemplateDialog.vue'
 import TeamSelectField, { type TeamSelectOption } from './TeamSelectField.vue'
 
 interface FormState {
@@ -385,6 +416,10 @@ const errorText = ref('')
 let savedFlashTimer: ReturnType<typeof setTimeout> | null = null
 
 const showImport = ref(false)
+/** #172 迁移与模板对话框开关。 */
+const transferExportOpen = ref(false)
+const transferImportOpen = ref(false)
+const templateImportOpen = ref(false)
 const templates = ref<AgentDef[]>([])
 const loadingTemplates = ref(false)
 const templateKey = ref('')

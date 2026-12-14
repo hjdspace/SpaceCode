@@ -90,6 +90,9 @@ import { truncateTeammateInstructions, type SuperAgentTeammateRosterEntry } from
 import { initializeTeamStorage, type TeamStorageHandle } from './team/initialize'
 import { TeamDatabaseError, formatTeamDatabaseErrorDetail } from './team/database'
 import { createTeamService } from './team/service'
+import { createTeammateTransferService } from './team/teammateTransfer'
+import { registerTransferDialogHandlers } from './team/transferDialogIpc'
+import { createGlobalSkillContentSource, createGlobalSkillContentWriter, createMcpServersFileSource } from './team/transferSources'
 import { registerTeamIPCHandlers, broadcastChannelTask, broadcastChannelApproval, broadcastMemoryReview } from './team/teamIpc'
 import { bindAgentMemoryDatabase } from './team/agentMemories'
 import { agentMemoryReviewCursorPath, createAgentMemoryReviewService } from './team/agentMemoryReview'
@@ -578,6 +581,18 @@ app.whenReady().then(async () => {
     const teamService = createTeamService({
       db: teamDb,
       workflowGithub,
+      // #172 迁移/模板：技能正文从项目与全局技能目录读，MCP 定义读写 userData 文件。
+      transfer: (() => {
+        const mcp = createMcpServersFileSource(app.getPath('userData'))
+        return createTeammateTransferService({
+          db: teamDb,
+          loadMcpServers: mcp.load,
+          saveMcpServer: mcp.save,
+          readSkillContent: createGlobalSkillContentSource(app.getPath('home')),
+          writeSkillContent: createGlobalSkillContentWriter(app.getPath('home')),
+          appVersion: app.getVersion(),
+        })
+      })(),
       // #169 webhook 路由地址：监听端口起来后才有值，命令读取时再取。
       webhookBaseUrl: () => webhookBaseUrl,
       webhookSecretCipher: webhookCipher,
@@ -831,6 +846,8 @@ app.whenReady().then(async () => {
     workflowSchedulerTimer.unref?.()
     info('Startup', 'Workflow scheduler started')
     registerTeamIPCHandlers(teamService)
+    // #172 迁移/模板：导出目标与导入来源都在主进程选（渲染层不落盘不读盘）。
+    registerTransferDialogHandlers()
     // #169 webhook 入口：常驻 loopback 服务器，端口优先复用上次的（URL 稳定），
     // 被占用时退回随机端口。路由存在性 / 签名 / 去重都在事件服务里判。
     const webhookEventsDir = resolve(app.getPath('userData'), 'webhook-events')

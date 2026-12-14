@@ -108,6 +108,7 @@ import {
   updateAgentMemoryText,
 } from './agentMemories'
 import type { AgentMemoryReviewService } from './agentMemoryReview'
+import type { TeammateTransferService } from './teammateTransfer'
 import {
   createChannelOrchestrator,
   type ChannelContext,
@@ -297,6 +298,11 @@ export interface CreateTeamServiceOptions {
    * 门面只写开关行，不直接持有 HTTP 服务器。
    */
   onAutomationSettingsChanged?: (teammateId: string) => void
+  /**
+   * #172 迁移服务：未注入时 transfer/template 命令返回 unavailable。
+   * 由宿主提供 MCP 定义读取与技能正文读取两个外部数据源。
+   */
+  transfer?: TeammateTransferService | null
 }
 
 /** 频道消息写入事件的宿主投影（#163：事件触发接缝）。 */
@@ -385,6 +391,7 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
   const newChannelApprovalId = options.newChannelApprovalId ?? (() => randomUUID())
   const onDmMessagesAppended = options.onDmMessagesAppended
   const memoryReview = options.memoryReview ?? null
+  const transfer = options.transfer ?? null
   /** 已通知过收口的 Run：一个 Run 只按第一次进入终态通知一次。 */
   const settledRunIds = new Set<string>()
   const listeners = new Set<TeamProjectionListener>()
@@ -2385,6 +2392,93 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
     return result
   }
 
+  // ── 迁移与模板命令（#172）─────────────────────────────────────────
+
+  /** 迁移命令的公共前置：未注入服务时返回 unavailable（非桌面降级等场景）。 */
+  function requireTransfer(): TeammateTransferService {
+    if (!transfer) throw teamError('unavailable')
+    return transfer
+  }
+
+  function transferExportCommand(record: Record<string, unknown>): TeamCommandValue {
+    const teammateIds = record.teammateIds
+    if (
+      !Array.isArray(teammateIds)
+      || teammateIds.length === 0
+      || teammateIds.some((id) => typeof id !== 'string')
+    ) {
+      throw teamError('invalidTransferInput')
+    }
+    const targetPath = record.targetPath
+    if (typeof targetPath !== 'string' || targetPath.trim().length === 0) {
+      throw teamError('invalidTransferInput')
+    }
+    const result = requireTransfer().exportTransfer({
+      teammateIds: teammateIds as string[],
+      targetPath,
+    })
+    publish('changed')
+    return result
+  }
+
+  function transferPreviewCommand(record: Record<string, unknown>): TeamCommandValue {
+    const path = record.path
+    if (typeof path !== 'string' || path.trim().length === 0) {
+      throw teamError('invalidTransferInput')
+    }
+    return requireTransfer().previewTransfer(path)
+  }
+
+  function transferApplyCommand(record: Record<string, unknown>): TeamCommandValue {
+    const path = record.path
+    if (typeof path !== 'string' || path.trim().length === 0) {
+      throw teamError('invalidTransferInput')
+    }
+    const keys = record.keys
+    if (!Array.isArray(keys) || keys.length === 0 || keys.some((key) => typeof key !== 'string')) {
+      throw teamError('invalidTransferInput')
+    }
+    if (typeof record.includeSettings !== 'boolean') {
+      throw teamError('invalidTransferInput')
+    }
+    const result = requireTransfer().applyTransfer(path, {
+      keys: keys as string[],
+      includeSettings: record.includeSettings,
+    })
+    publish('changed')
+    return result
+  }
+
+  function templateExportCommand(record: Record<string, unknown>): TeamCommandValue {
+    const teammateId = record.teammateId
+    if (!isTeammateId(teammateId)) throw teamError('invalidTeammateId')
+    const targetPath = record.targetPath
+    if (typeof targetPath !== 'string' || targetPath.trim().length === 0) {
+      throw teamError('invalidTransferInput')
+    }
+    const result = requireTransfer().exportTemplate(teammateId, targetPath)
+    publish('changed')
+    return result
+  }
+
+  function templatePreviewCommand(record: Record<string, unknown>): TeamCommandValue {
+    const path = record.path
+    if (typeof path !== 'string' || path.trim().length === 0) {
+      throw teamError('invalidTransferInput')
+    }
+    return requireTransfer().previewTemplate(path)
+  }
+
+  function templateApplyCommand(record: Record<string, unknown>): TeamCommandValue {
+    const path = record.path
+    if (typeof path !== 'string' || path.trim().length === 0) {
+      throw teamError('invalidTransferInput')
+    }
+    const result = requireTransfer().applyTemplate(path)
+    publish('changed')
+    return result
+  }
+
   function execute(command: unknown): TeamCommandValue {
     const type = readCommandType(command)
     const record = command as Record<string, unknown>
@@ -2524,6 +2618,19 @@ export function createTeamService(options: CreateTeamServiceOptions): TeamServic
       // ── 本地脚本开关（#168）：只写开关行，宿主负责起停服务 ──
       case 'team.automation.set':
         return setAutomationCommand(record)
+      // ── 迁移与模板分享（#172）：transfer 服务由宿主注入 ──
+      case 'team.transfer.export':
+        return transferExportCommand(record)
+      case 'team.transfer.preview':
+        return transferPreviewCommand(record)
+      case 'team.transfer.apply':
+        return transferApplyCommand(record)
+      case 'team.template.export':
+        return templateExportCommand(record)
+      case 'team.template.preview':
+        return templatePreviewCommand(record)
+      case 'team.template.apply':
+        return templateApplyCommand(record)
       default:
         throw teamError('unknownCommand', { command: type.slice(0, 64) })
     }
