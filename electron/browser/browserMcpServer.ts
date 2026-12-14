@@ -106,19 +106,65 @@ async function dispatchBrowserTool(
     scroll: (tabId, deltaY, sessionId) => host.scroll(tabId, deltaY, sessionId),
     close: async (tabId, sessionId) => ({ closed: await host.close(tabId, sessionId) }),
     requestTakeover: async (tabId, sessionId, reason) => {
-      const result = await takeover.requestTakeover(sessionId ?? '', tabId, reason)
-      return { released: result.released, completed: result.completed }
+      // 接管等待期间 tab 进 hold：该会话的一切浏览器工具（含 close）被 host 硬拒绝
+      host.beginHold(tabId, 'takeover')
+      try {
+        const result = await takeover.requestTakeover(sessionId ?? '', tabId, reason)
+        return { released: result.released, completed: result.completed }
+      } finally {
+        host.endHold(tabId)
+      }
     },
     submitSecret: async (tabId, sessionId) => {
-      const result = await takeover.requestSecret(sessionId ?? '', tabId, 'password', secret => {
-        // 真实装配里 filler 把 secret 打进页面（browserIpc 的 fillSecretIntoPage）；
-        // 这里只在宿主面板可用时走到。secret 不落日志、不进上下文。
-        void secret
-        info('BrowserMcp', `Secret submitted for tab ${tabId.slice(0, 8)}`)
-      })
-      return { submitted: result.submitted }
+      // secret 保护期间同样进 hold：快照/脚本被拒绝，防止页面状态被读走
+      host.beginHold(tabId, 'secret')
+      try {
+        const result = await takeover.requestSecret(sessionId ?? '', tabId, 'password', secret => {
+          // filler 把 secret 经 webContents.executeJavaScript 打进页面：值只出现在
+          // 主进程内存与页面 DOM，不落日志、不进模型上下文。
+          void fillSecretIntoPage(host, tabId, secret)
+          info('BrowserMcp', `Secret submitted for tab ${tabId.slice(0, 8)}`)
+        })
+        return { submitted: result.submitted }
+      } finally {
+        host.endHold(tabId)
+      }
     },
   })
+}
+
+/** 把 secret 填进当前聚焦的输入框并触发提交。值不进任何日志或返回值。 */
+async function fillSecretIntoPage(host: BrowserHostService, tabId: string, secret: string): Promise<void> {
+  const internals = host as unknown as {
+    tabForSession: (id: string, sid: string | null) => { contents: Electron.WebContents | null } | undefined
+    projection: () => { tabs: Array<{ id: string; ownerSessionId: string | null }>; activeTabId: string | null }
+  }
+  const tab0 = internals.projection().tabs.find(entry => entry.id === tabId)
+  const tab = internals.tabForSession(tabId, tab0?.ownerSessionId ?? null)
+  const contents = tab?.contents
+  if (!contents) return
+  const script = `(function () {
+    const el = document.activeElement;
+    const target = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') ? el
+      : document.querySelector('input[type=password]:not([disabled])');
+    if (!target) return false;
+    target.focus();
+    target.value = ${JSON.stringify(secret)};
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+    const form = target.closest('form');
+    if (form) {
+      const submit = form.querySelector('button[type=submit], input[type=submit]');
+      if (submit) { submit.click(); return true; }
+      form.requestSubmit ? form.requestSubmit() : form.submit();
+    }
+    return true;
+  })()`
+  try {
+    await contents.executeJavaScript(script, false)
+  } catch {
+    // 页面导航中填入失败：不重试（secrets are not retried），用户可再走一次 submit_secret
+  }
 }
 
 /** 注入给引擎的 MCP 条目。服务器还没起来时返回 null（与生图同口径）。 */

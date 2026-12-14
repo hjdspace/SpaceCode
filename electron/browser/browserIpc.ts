@@ -140,12 +140,10 @@ export function registerBrowserIPCHandlers(): void {
   if (registered || !hostService) return
   registered = true
   registerHandlers(ipcMain, browserNamespace.channels, 'browser:', {
-    openPanel: (sessionId: string | null) => {
-      const projection = hostService!.projection()
-      if (projection.tabs.length === 0) {
-        void hostService!.open('about:blank', sessionId).then(broadcastProjection).catch(err => warn('BrowserIpc', 'open failed', { error: String(err) }))
-      }
-      return projection
+    openPanel: (_sessionId: string | null) => {
+      // 只读投影 + 广播已有 tab；不自动开 about:blank（normalizeBrowserUrl 会拒非 http(s)）。
+      // 面板空态由 BrowserPanel.vue 的 empty-state 呈现，地址栏可开第一个页面。
+      return hostService!.projection()
     },
     activateTab: (_tabId: string) => {
       if (!hostService) return

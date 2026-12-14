@@ -40,6 +40,7 @@
           :placeholder="t('browserPanel.addressPlaceholder')"
           :aria-label="t('browserPanel.addressPlaceholder')"
         />
+        <button v-if="tabs.length === 0" class="address-go" type="submit">{{ t('browserPanel.newTab') }}</button>
       </form>
     </div>
 
@@ -110,11 +111,23 @@ function closeTab(tabId: string): void {
   void browser.closeTab(tabId)
 }
 
-function submitAddress(): void {
-  const tabId = activeTabId.value
+async function submitAddress(): Promise<void> {
   const url = addressInput.value.trim()
-  if (!tabId || !url) return
+  if (!url) return
+  // 无活动 tab 时先开一个（面板空态的入口）；openPanel 投影刷新后 listTabs 会出现
+  if (!activeTabId.value) {
+    const projectionData = await browser.openPanel(sessionStore.currentSessionId ?? null)
+    projection.value = projectionData
+    // 空态时 openPanel 不会建 tab，需要用 MCP 之外的通道 —— 这里直接提示用户先在聊天里打开
+    if (!projectionData.tabs.length) {
+      addressInput.value = ''
+      return
+    }
+  }
+  const tabId = activeTabId.value
+  if (!tabId) return
   void browser.navigate(tabId, url)
+  addressInput.value = ''
 }
 
 function history(direction: 'back' | 'forward' | 'reload'): void {

@@ -50,7 +50,8 @@
         :file-path="appStore.officePreviewFile"
       />
 
-      <template v-else-if="mode === 'webview'">        <div class="webview-nav">
+      <template v-else-if="mode === 'webview'">
+        <div class="webview-nav">
           <button
             class="nav-btn"
             @click="handleGoBack"

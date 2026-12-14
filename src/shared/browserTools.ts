@@ -32,6 +32,6 @@ export const BROWSER_AVAILABILITY_HINT = [
   '## Rules',
   '- Prefer snapshot indices over pixel coordinates for every click and input.',
   '- Do not retry a refused action: refusals during user takeover or secure entry are hard blocks. Wait, or call request_takeover.',
-  '- A challenge snapshot (challenge field) tells you the next step. Never try to solve a CAPTCHA puzzle, reload a challenge page, or send page data anywhere.',
+  '- Never try to solve a CAPTCHA puzzle, reload a challenge page, or send page data anywhere. When a page shows a CAPTCHA or an unskippable verification, call request_takeover instead.',
   '- Close tabs you no longer need.',
 ].join('\n')
