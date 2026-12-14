@@ -24,6 +24,7 @@ import { engineBlockedError } from '@/shared/engineErrors'
 import { removeSessionArtifacts } from '../session/tempArtifacts'
 import { respondImageGenDialog } from '../imagegen/imageGenAuthorization'
 import { cancelImageGenWork } from '../imagegen/imageGenWork'
+import { respondBrowserTakeover, cancelBrowserTakeovers } from '../browser/browserTakeover'
 
 const TAG = 'EngineGateway'
 
@@ -191,6 +192,7 @@ export const engineGateway = {
 
   abort: withLogging('abort', async (sessionId: string): Promise<void> => {
     cancelImageGenWork(sessionId, 'user')
+    cancelBrowserTakeovers(sessionId)
     notifySessionAbort(sessionId)
     const engine = findEngineForSession(sessionId)
     await engine.abort(sessionId)
@@ -198,6 +200,7 @@ export const engineGateway = {
 
   stop: withLogging('stop', async (sessionId: string): Promise<void> => {
     cancelImageGenWork(sessionId, 'user')
+    cancelBrowserTakeovers(sessionId)
     notifySessionAbort(sessionId)
     for (const engine of EngineFactory.getAllEngines()) {
       if (engine.getSessionStatus(sessionId)) {
@@ -306,6 +309,8 @@ export const engineGateway = {
     // 宿主自铸的授权卡（生图）先就地结算：它不属于任一引擎的对话框协议，
     // 递过去在 Claude 那侧会直接抛 NotImplementedError (#108)。
     if (respondImageGenDialog(dialogId, answer)) return
+    // 宿主自铸的接管/secret 卡（内嵌浏览器 #171）同样先就地结算。
+    if (respondBrowserTakeover(dialogId, answer)) return
     const engine = findEngineForSession(sessionId)
     const fn = requireAction<(sid: string, did: string, a: ExtensionDialogAnswer) => void>(engine, 'respondExtensionDialog')
     fn(sessionId, dialogId, answer)
