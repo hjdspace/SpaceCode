@@ -2,21 +2,26 @@
   <div class="browser-panel">
     <!-- Tab 条（对齐 OpenBot BrowserTabStrip：chip 行 + 新建按钮） -->
     <div class="browser-tab-strip" role="tablist" :aria-label="t('browserPanel.tabs')">
-      <button
+      <div
         v-for="tab in tabs"
         :key="tab.id"
         class="browser-tab-chip"
-        role="tab"
-        :aria-selected="tab.id === activeTabId"
         :class="{ active: tab.id === activeTabId }"
-        :title="tab.title"
-        @click="activate(tab.id)"
       >
-        <span class="chip-title">{{ tab.title }}</span>
-        <button class="chip-close" @click.stop="closeTab(tab.id)" :title="t('browserPanel.closeTab')">
+        <button
+          class="chip-main"
+          type="button"
+          role="tab"
+          :aria-selected="tab.id === activeTabId"
+          :title="tab.title"
+          @click="activate(tab.id)"
+        >
+          <span class="chip-title">{{ tab.title }}</span>
+        </button>
+        <button class="chip-close" type="button" @click.stop="closeTab(tab.id)" :title="t('browserPanel.closeTab')">
           <X :size="12" />
         </button>
-      </button>
+      </div>
     </div>
 
     <!-- 地址栏（对齐 OpenBot BrowserAddressRow：后退/前进/刷新 + 胶囊输入） -->
@@ -192,7 +197,6 @@ onUnmounted(() => {
   padding: 4px 8px;
   border-radius: var(--radius-md);
   background: transparent;
-  border: none;
   cursor: pointer;
   color: var(--text-secondary);
   font-size: 12px;
@@ -204,6 +208,19 @@ onUnmounted(() => {
   &.active {
     background: var(--bg-elevated);
     color: var(--text-primary);
+  }
+
+  .chip-main {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
   }
 
   .chip-title {
