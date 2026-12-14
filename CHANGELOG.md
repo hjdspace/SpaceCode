@@ -1,3 +1,40 @@
+## [0.9.8](https://github.com/hjdspace/SpaceCode/compare/v0.9.7...v0.9.8) (2026-12-14)
+
+### Features
+
+- **chat:** #162 消息队列持久化与崩溃恢复（delivery 状态机）
+- **chat:** 底部终端 dock 与会话绑定，切换图标移至 ChatPanelHeader
+- **chat:** 右侧面板与会话绑定，面板切换图标移至 ChatPanelHeader
+- **context:** 主进程测量上下文用量并自动压缩
+- **engine:** 引擎能力描述符与队友备用模型失败切换 (#170)
+- **team:** 队友工具面与邮箱闭环 —— send_message / list_agents / list_channels
+- **team:** 频道编排下沉主进程 (#164)
+- **team:** 频道上下文包 —— 预算、版本化摘要与引用 (#165)
+- **team:** 助手记忆两层制与后台 review 审阅卡 (#167)
+- **team:** 本地脚本 API —— 助手级 loopback HTTP (#168)
+- **team:** Webhook 触发 routine —— 签名、去重与撤销墓碑 (#169)
+- **team:** 接入工作流真实执行与 Bot 工作台页签
+- **team:** add graph workflow canvas and templates
+- **team:** route workflow outputs to channels
+- **team:** improve workflow canvas and GitHub integration
+
+### Bug Fixes
+
+- **聊天输入:** 优化按钮留白移至编辑器，使滚动条延伸至输入框边沿
+- **build:** 补全 vite 的 @electron 别名，修复渲染层解析失败
+- **team:** #161 — 队友状态由主进程单一写入，未读改为读位推导
+- **chat:** 识别嵌套 usage 口径，消除缓存 token 重复计入的虚假高占用
+- **work:** 产物面板不再随发送自动弹出
+
+### Performance
+
+- **session:** 转录读取三层缓存与水合就地合并，消除切会话/启动全量重扫
+
+### Style
+
+- **会话列表:** 引擎徽标由文字缩写改为品牌图标
+- **ui:** 终端切换按钮移至就绪状态右侧
+
 ## [0.9.7](https://github.com/hjdspace/SpaceCode/compare/v0.9.6...v0.9.7) (2026-12-11)
 
 ### Bug Fixes
