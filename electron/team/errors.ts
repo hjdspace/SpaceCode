@@ -103,6 +103,8 @@ export type TeamErrorCode =
   | 'invalidTransferInput'
   | 'transferNewerVersion'
   | 'invalidTemplateFile'
+  | 'templateApplyFailed'
+  | 'transferContainsSecret'
 
 export type TeamErrorParams = Record<string, string | number>
 
@@ -174,6 +176,8 @@ const ERROR_CATEGORIES: Record<TeamErrorCode, TeamErrorCategory> = {
   invalidTransferInput: 'refused',
   transferNewerVersion: 'refused',
   invalidTemplateFile: 'refused',
+  templateApplyFailed: 'unavailable',
+  transferContainsSecret: 'refused',
 }
 
 export const TEAM_ERROR_CODES = Object.keys(ERROR_CATEGORIES) as TeamErrorCode[]

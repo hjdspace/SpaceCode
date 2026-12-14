@@ -41,8 +41,34 @@
       <p v-if="errorText" class="transfer-error" role="alert">{{ errorText }}</p>
     </template>
 
-    <!-- 模板预览：确认导入 -->
-    <template v-else-if="mode === 'import-review' && preview">
+    <!-- 模板导出完成（有 warning 时停留展示，确认后关闭） -->
+    <template v-else-if="mode === 'export-done'">
+      <div class="transfer-done">
+        <CircleCheck :size="18" class="done-icon" aria-hidden="true" />
+        <div>
+          <p class="done-title">{{ t('team.transfer.exportDone') }}</p>
+          <p class="team-transfer-row-meta" :title="exportedPath">{{ exportedPath }}</p>
+        </div>
+      </div>
+      <div class="team-transfer-warnings" data-testid="template-export-result-warnings">
+        <TriangleAlert :size="14" class="warn-icon" aria-hidden="true" />
+        <ul>
+          <li v-for="(warning, index) in warnings" :key="index">
+            {{ t(warning.key, warning.params) }}
+          </li>
+        </ul>
+      </div>
+      <div class="team-transfer-actions">
+        <button type="button" class="btn-primary" data-testid="template-export-done" @click="emit('done')">
+          {{ t('common.done') }}
+        </button>
+      </div>
+    </template>
+
+    <!-- 模板预览：确认导入（preview 为空且无错误时仍在读取/取消中） -->
+    <template v-else-if="mode === 'import-review'">
+      <p v-if="errorText" class="transfer-error" role="alert" data-testid="template-import-error">{{ errorText }}</p>
+      <template v-if="preview">
       <section class="team-transfer-section">
         <div class="section-heading">
           <h4>{{ t('team.transfer.templatePreview') }}</h4>
@@ -75,7 +101,7 @@
           {{ applying ? t('team.transfer.applying') : t('team.transfer.templateImport') }}
         </button>
       </div>
-      <p v-if="errorText" class="transfer-error" role="alert">{{ errorText }}</p>
+      </template>
     </template>
 
     <!-- 模板导入完成 -->
@@ -122,7 +148,7 @@ import type {
   TeamTransferWarning,
 } from '@/shared/channels/team'
 
-type Mode = 'export' | 'import-review' | 'done'
+type Mode = 'export' | 'export-done' | 'import-review' | 'done'
 
 const props = defineProps<{
   visible: boolean
@@ -146,6 +172,8 @@ const errorText = ref('')
 const applying = ref(false)
 const preview = ref<TeamTemplatePreview | null>(null)
 const result = ref<TeamTemplateApplyResult | null>(null)
+/** 模板导出完成后的文件路径（export-done 态展示）。 */
+const exportedPath = ref('')
 let chosenPath = ''
 
 watch(
@@ -157,6 +185,7 @@ watch(
       errorText.value = ''
       preview.value = null
       result.value = null
+      exportedPath.value = ''
       chosenPath = ''
       void teamStore.ensureLoaded()
     }
@@ -179,8 +208,12 @@ async function pick(teammateId: string): Promise<void> {
       targetPath: target.path,
     })
     if (response.ok) {
-      warnings.value = (response.value as TeamTransferFileResult).warnings
-      emit('done')
+      const result = response.value as TeamTransferFileResult
+      warnings.value = result.warnings
+      exportedPath.value = result.path
+      // 有逐条 warning（如某技能正文缺失）时停留展示，用户确认后再关
+      if (result.warnings.length === 0) emit('done')
+      else mode.value = 'export-done'
     } else {
       errorText.value = response.error.known
         ? t(response.error.i18nKey, response.error.params)
@@ -216,10 +249,10 @@ async function readPreview(): Promise<void> {
   if (response.ok) {
     preview.value = response.value as TeamTemplatePreview
   } else {
+    // 文件无效：展示错误并停留在预览态，用户可以取消 —— 不静默关对话框
     errorText.value = response.error.known
       ? t(response.error.i18nKey, response.error.params)
       : t('team.errors.unknown')
-    emit('cancel')
   }
 }
 

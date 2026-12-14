@@ -206,6 +206,38 @@ describe('export → import round-trip', () => {
     expect(runner?.args).toContain('--api-key=')
   })
 
+  it('refuses to export when agent content itself contains a secret-looking string', () => {
+    const source = setup()
+    createTeammate({ ...BASE_DRAFT, instructions: 'Use sk-ant-api03-1234567890abcdef to call.' }, 'tm-1')
+    const exportPath = join(source.dir, 'transfer.json')
+
+    expect(() => source.transfer.exportTransfer({ teammateIds: ['tm-1'], targetPath: exportPath }))
+      .toThrow(TeamDomainError)
+    try {
+      source.transfer.exportTransfer({ teammateIds: ['tm-1'], targetPath: exportPath })
+    } catch (err) {
+      expect((err as TeamDomainError).code).toBe('transferContainsSecret')
+      expect((err as TeamDomainError).params.name).toBe('Scout')
+    }
+    // 拒绝发生在写文件之前
+    expect(existsSync(exportPath)).toBe(false)
+  })
+
+  it('refuses template export when instructions embed a known key format', () => {
+    const source = setup()
+    createTeammate({ ...BASE_DRAFT, instructions: 'token ghp_1234567890abcdefghijklmnop here' }, 'tm-1')
+    const templatePath = join(source.dir, 'template.json')
+
+    expect(() => source.transfer.exportTemplate('tm-1', templatePath))
+      .toThrow(TeamDomainError)
+    try {
+      source.transfer.exportTemplate('tm-1', templatePath)
+    } catch (err) {
+      expect((err as TeamDomainError).code).toBe('transferContainsSecret')
+    }
+    expect(existsSync(templatePath)).toBe(false)
+  })
+
   it('rejects a newer version file without writing any data', () => {
     const { db, transfer, dir } = setup()
     const path = join(dir, 'newer.json')

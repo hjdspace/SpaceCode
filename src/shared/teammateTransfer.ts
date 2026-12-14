@@ -170,7 +170,10 @@ export interface AgentTemplateFile {
   avatarShape: TeammateAvatarShape | null
   avatarFace: TeammateAvatarFace | null
   skills: TransferSkillEntry[]
-  /** 推荐起手消息（可选，导入后只是展示建议）。 */
+  /**
+   * 推荐起手消息（格式 v1 契约字段；SpaceCode 0.9.x 导出端尚无录入入口，
+   * 写空数组，第三方模板可携带；导入端只做展示建议，不落库）。
+   */
   openers: string[]
 }
 
@@ -181,6 +184,7 @@ export type TransferFormatErrorCode =
   | 'transferNewerVersion'
   | 'transferEmpty'
   | 'invalidTemplateFile'
+  | 'transferContainsSecret'
 
 export type TransferFormatErrorParams = Record<string, string | number>
 
@@ -193,6 +197,29 @@ export class TransferFormatError extends Error {
     super(`Transfer format error: ${code}`)
     this.name = 'TransferFormatError'
   }
+}
+
+// ── 导出内容 secret 扫描（验收：文件里没有任何 key/secret） ─────────────
+
+/**
+ * 常见密钥形态（对齐 OpenBot KNOWN_SECRET_PREFIXES 的主干，去掉 OpenBot
+ * 专有的 oba1 前缀）。命中即认为用户把真实密钥写进了指令/记忆/技能正文。
+ */
+const SECRET_PATTERNS: RegExp[] = [
+  /(?<![A-Za-z0-9_-])(?:sk-ant|sk-|sk_|xai-|ghp_|gho_|ghu_|ghr_|ghs_|github_pat_|AKIA|xox[abeoprs]-|xapp-|glpat-|rk_live_|rk_test_)[A-Za-z0-9._-]{8,}/,
+  /whsec_[A-Za-z0-9+/=._-]{8,}/,
+  /AIza[A-Za-z0-9_-]{30,}/,
+  /ASIA[A-Z0-9]{16}(?![A-Za-z0-9])/,
+  /ya29\.[A-Za-z0-9_-]{20,}/,
+  /1\/\/0[A-Za-z0-9_-]{20,}/,
+  /GOCSPX-[A-Za-z0-9_-]{20,}/,
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/,
+]
+
+/** 文本里是否出现密钥形态；命中返回 true（不回传密钥本身）。 */
+export function containsTransferSecret(text: string): boolean {
+  if (!text) return false
+  return SECRET_PATTERNS.some((pattern) => pattern.test(text))
 }
 
 // ── 解码 ──────────────────────────────────────────────────────────────

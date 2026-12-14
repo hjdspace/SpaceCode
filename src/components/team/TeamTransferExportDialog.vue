@@ -29,10 +29,8 @@
             <span class="team-transfer-row-copy">
               <span class="team-transfer-row-title">{{ teammate.name }}</span>
               <span class="team-transfer-row-meta">
-                {{ t('team.transfer.agentSummary', {
-                  skills: teammate.skills.length,
-                  memories: memoryCountOf(teammate.id),
-                }) }}
+                {{ t('team.transfer.skillsCount', { count: teammate.skills.length }) }}
+                {{ teammate.title ? `· ${teammate.title}` : '' }}
               </span>
             </span>
           </label>
@@ -161,11 +159,6 @@ function toggle(id: string): void {
   const index = selectedIds.value.indexOf(id)
   if (index >= 0) selectedIds.value.splice(index, 1)
   else selectedIds.value.push(id)
-}
-
-/** 记忆数从团队投影拿不到（只有未读）；这里展示技能与角色标签就够。 */
-function memoryCountOf(_teammateId: string): number {
-  return 0
 }
 
 async function submit(): Promise<void> {

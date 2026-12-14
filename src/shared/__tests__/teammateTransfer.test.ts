@@ -11,6 +11,7 @@ import {
   TRANSFER_VERSION,
   TransferFormatError,
   TransferManifestFile,
+  containsTransferSecret,
   decodeAgentTemplate,
   decodeTransferManifest,
 } from '../teammateTransfer'
@@ -321,6 +322,21 @@ describe('decodeAgentTemplate', () => {
 
     expect(template.skills).toEqual([])
     expect(template.openers).toEqual([])
+  })
+})
+
+describe('containsTransferSecret', () => {
+  it('flags known key formats', () => {
+    expect(containsTransferSecret('use sk-ant-api03-1234567890abcdef to call')).toBe(true)
+    expect(containsTransferSecret('token: ghp_1234567890abcdefghijklmnop')).toBe(true)
+    expect(containsTransferSecret('-----BEGIN RSA PRIVATE KEY-----')).toBe(true)
+    expect(containsTransferSecret('AKIAIOSFODNN7EXAMPLE1234')).toBe(true)
+  })
+
+  it('does not flag ordinary text', () => {
+    expect(containsTransferSecret('Watch the signals and report back.')).toBe(false)
+    expect(containsTransferSecret('api key 应该放在设置页，不要写在指令里。')).toBe(false)
+    expect(containsTransferSecret('')).toBe(false)
   })
 })
 

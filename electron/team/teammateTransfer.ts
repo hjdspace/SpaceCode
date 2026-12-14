@@ -51,6 +51,7 @@ import {
   TransferManifestFile,
   TransferMcpEntry,
   TransferSkillEntry,
+  containsTransferSecret,
   decodeAgentTemplate,
   decodeTransferManifest,
   type DecodedTransfer,
@@ -188,6 +189,16 @@ export function createTeammateTransferService(
   }
 
   function exportAgent(teammate: TeammateSummary, warnings: Warning[]): TransferAgentEntry {
+    // 验收硬约束：指令 / 记忆 / 技能正文里出现真实密钥形态时拒绝导出，
+    // 提示用户先清理（对齐 OpenBot assertNoSecrets 的拒绝语义）。
+    // 主进程不持有界面文案；错误只带队友名，渲染层用 i18n 键本地化。
+    if (
+      containsTransferSecret(teammate.instructions)
+      || memoriesOf(teammate.id).essential.concat(memoriesOf(teammate.id).searchable)
+        .some((memory) => containsTransferSecret(memory.text))
+    ) {
+      throw teamError('transferContainsSecret', { name: teammate.name })
+    }
     const skills: TransferSkillEntry[] = []
     for (const name of teammate.skills) {
       const markdown = options.readSkillContent(name)
@@ -195,10 +206,13 @@ export function createTeammateTransferService(
         warnings.push({ key: 'team.transfer.warnings.skillMissing', params: { name } })
         skills.push({ name })
       } else {
+        if (containsTransferSecret(markdown)) {
+          throw teamError('transferContainsSecret', { name: teammate.name })
+        }
         skills.push({ name, markdown })
       }
     }
-    const memories = listAgentMemories(db.connection, teammate.id)
+    const memories = memoriesOf(teammate.id)
     const automation = readAutomationAgentStates(db.connection)[teammate.id]
     return {
       key: '',
@@ -226,6 +240,10 @@ export function createTeammateTransferService(
     }
   }
 
+  function memoriesOf(teammateId: string): ReturnType<typeof listAgentMemories> {
+    return listAgentMemories(db.connection, teammateId)
+  }
+
   function exportChannels(byKey: Map<string, string>): TransferChannelEntry[] {
     const out: TransferChannelEntry[] = []
     for (const channel of listChannelRows(db.connection, defaultTeamId(), false)) {
@@ -233,6 +251,9 @@ export function createTeammateTransferService(
         .map((member) => byKey.get(member.memberId))
         .filter((key): key is string => key !== undefined)
       if (members.length === 0) continue
+      if (containsTransferSecret(channel.purpose) || containsTransferSecret(channel.instructions ?? '')) {
+        throw teamError('transferContainsSecret', { name: channel.name })
+      }
       const coordinator = channel.coordinatorId ? (byKey.get(channel.coordinatorId) ?? null) : null
       out.push({
         key: `channel-${out.length + 1}`,
@@ -440,8 +461,7 @@ export function createTeammateTransferService(
       const teammate = listTeammateRows(db.connection).find((row) => row.id === id)
       if (!teammate) throw new Error('teammate vanished after insert')
       return { teammate }
-    } catch (err) {
-      if (err instanceof Error && err.message === 'skill-rollback') throw err
+    } catch {
       rollbackTeammate(id)
       return { error: 'team.transfer.warnings.agentFailed' }
     }
@@ -572,14 +592,23 @@ export function createTeammateTransferService(
   function exportTemplate(teammateId: string, targetPath: string): TransferFileResult {
     const teammate = listTeammateRows(db.connection).find((row) => row.id === teammateId)
     if (!teammate) throw teamError('teammateNotFound', { teammateId })
+    // 模板是要公开分享的文件：指令里出现密钥形态直接拒绝（OpenBot 同款）。
+    if (containsTransferSecret(teammate.instructions)) {
+      throw teamError('transferContainsSecret', { name: teammate.name })
+    }
 
     const warnings: Warning[] = []
     const skills: TransferSkillEntry[] = []
     for (const name of teammate.skills) {
       const markdown = options.readSkillContent(name)
       if (markdown === null) {
+        // 与迁移导出同口径：正文缺失也保留名称引用 + warning，不静默丢技能
         warnings.push({ key: 'team.transfer.warnings.skillMissing', params: { name } })
+        skills.push({ name })
       } else {
+        if (containsTransferSecret(markdown)) {
+          throw teamError('transferContainsSecret', { name: teammate.name })
+        }
         skills.push({ name, markdown })
       }
     }
@@ -627,7 +656,7 @@ export function createTeammateTransferService(
       key: `template-${id}`,
     }
     const result = importAgent(draft, warnings)
-    if ('error' in result) throw teamError('invalidTransferInput')
+    if ('error' in result) throw teamError('templateApplyFailed')
     return { teammate: result.teammate, warnings }
   }
 
