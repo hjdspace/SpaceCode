@@ -45,9 +45,8 @@
         class="engine-badge"
         :class="`engine-${session.engineType}`"
         :title="engineLabel"
-      >
-        {{ engineShort }}
-      </span>
+        v-html="engineIcon"
+      />
 
       <!-- Title -->
       <span class="session-title">{{ session.title }}</span>
@@ -182,6 +181,8 @@ import {
   Columns
 } from 'lucide-vue-next'
 import SessionThumbnailTooltip from './SessionThumbnailTooltip.vue'
+import claudeLogoSvg from '@/assets/logos/claude-color.svg?raw'
+import piLogoSvg from '@/assets/logos/pi-text.svg?raw'
 
 const { t } = useI18n()
 interface Props {
@@ -268,9 +269,9 @@ const engineLabel = computed(() => {
   return ''
 })
 
-const engineShort = computed(() => {
-  if (props.session.engineType === 'pi') return t('explorer.enginePi')
-  if (props.session.engineType === 'claude-code') return 'CC'
+const engineIcon = computed(() => {
+  if (props.session.engineType === 'pi') return piLogoSvg
+  if (props.session.engineType === 'claude-code') return claudeLogoSvg
   return ''
 })
 
@@ -558,14 +559,19 @@ onUnmounted(() => {
 
 .engine-badge {
   flex-shrink: 0;
-  padding: 2px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   border-radius: 3px;
-  font-size: 9px;
-  font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.02em;
   color: var(--text-muted);
-  background: var(--surface-glass);
+
+  :deep(svg) {
+    width: 14px;
+    height: 14px;
+  }
 
   &.engine-pi {
     color: var(--accent-primary);

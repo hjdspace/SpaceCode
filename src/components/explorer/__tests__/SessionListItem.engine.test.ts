@@ -61,7 +61,7 @@ describe('SessionListItem engine badge', () => {
     const badge = wrapper.find('.engine-badge')
 
     expect(badge.exists()).toBe(true)
-    expect(badge.text()).toBe('Pi')
+    expect(badge.find('svg').exists()).toBe(true)
     expect(badge.classes()).toContain('engine-pi')
   })
 
@@ -69,7 +69,7 @@ describe('SessionListItem engine badge', () => {
     const wrapper = mountItem({ engineType: 'claude-code' })
     const badge = wrapper.find('.engine-badge')
 
-    expect(badge.text()).toBe('CC')
+    expect(badge.find('svg').exists()).toBe(true)
     expect(badge.classes()).toContain('engine-claude-code')
     expect(badge.attributes('title')).toBe('Claude Code')
   })
