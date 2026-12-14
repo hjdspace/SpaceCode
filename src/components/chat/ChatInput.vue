@@ -2342,11 +2342,6 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   margin-bottom: 12px;
   cursor: text;
 
-  // 右上角悬浮优化按钮，文字为它让出横向空间，避免首行被遮住
-  &.has-optimize-btn {
-    padding-right: 36px;
-  }
-
   .inline-editor {
     width: 100%;
     min-height: 24px;
@@ -2359,6 +2354,11 @@ defineExpose({ getContent, setContent, focus: focusEditor })
     line-height: var(--leading-relaxed);
     max-height: 200px;
     padding: 0;
+    // 右上角悬浮优化按钮，文字为它让出横向空间，避免首行被遮住。
+    // padding 放在编辑器上而非 wrapper 上，让滚动条延伸到输入框边沿。
+    @at-root .textarea-wrapper.has-optimize-btn & {
+      padding-right: 36px;
+    }
     overflow-y: auto;
     @include scrollbar-overlay;
     word-wrap: break-word;
