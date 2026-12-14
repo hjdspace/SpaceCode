@@ -30,6 +30,15 @@
         <span class="badge-dot" aria-hidden="true"></span>
         {{ provider.toUpperCase() }}
       </span>
+      <button
+        class="panel-toggle-btn"
+        :class="{ 'is-active': appStore.terminalDockVisible }"
+        @click="appStore.toggleTerminalDock()"
+        :title="t('titleBar.toggleTerminal')"
+        :aria-label="t('titleBar.toggleTerminal')"
+      >
+        <PanelBottom :size="16" />
+      </button>
       <span class="status-indicator" :class="{ configured: isConfigured }">
         <span class="status-dot" aria-hidden="true"></span>
         <span class="status-text">{{ isConfigured ? t('chat.ready') : t('chat.notConfigured') }}</span>
@@ -48,12 +57,12 @@
 </template>
 
 <script setup lang="ts">
-import { History, PanelRight } from 'lucide-vue-next'
+import { History, PanelRight, PanelBottom } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ContextUsageChip from '../chat/ContextUsageChip.vue'
 import { useAppStore } from '@/stores/app'
 
-// 会话头部：标题、历史入口、agent/provider/配置状态徽章、右侧面板切换。
+// 会话头部：标题、历史入口、agent/provider/配置状态徽章、底部终端与右侧面板切换。
 const props = defineProps<{
   title: string
   activeAgent: string
@@ -197,7 +206,7 @@ void props
   }
 }
 
-/* 右侧面板切换按钮：与会话绑定，位于就绪状态之后 */
+/* 底部终端与右侧面板切换按钮：与会话绑定 */
 .panel-toggle-btn {
   display: flex;
   align-items: center;

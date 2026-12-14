@@ -177,6 +177,8 @@ interface SessionPanelState {
   activeTabId: string | null
   visible: boolean
   panelHome: boolean
+  terminalDockVisible: boolean
+  terminalDockMounted: boolean
 }
 
 function createSessionPanelState(): SessionPanelState {
@@ -185,6 +187,8 @@ function createSessionPanelState(): SessionPanelState {
     activeTabId: null,
     visible: false,
     panelHome: false,
+    terminalDockVisible: false,
+    terminalDockMounted: false,
   }
 }
 
@@ -663,9 +667,17 @@ export const useAppStore = defineStore('app', () => {
     closeAllInfoTabs()
   }
 
-  // ── 底部终端面板（VSCODE 风格） ─────────────────────────────
-  const terminalDockVisible = ref(false)
-  const terminalDockMounted = ref(false)
+  // ── 底部终端面板（VSCODE 风格）─────────────────────────────
+  // terminalDockVisible / terminalDockMounted 按会话键控，切换会话时终端 dock 状态自动恢复。
+  // terminalDockHeight 保持全局（高度是布局偏好，不需要按会话隔离）。
+  const terminalDockVisible = computed<boolean>({
+    get: () => ensurePanelState().terminalDockVisible,
+    set: (v) => { ensurePanelState().terminalDockVisible = v },
+  })
+  const terminalDockMounted = computed<boolean>({
+    get: () => ensurePanelState().terminalDockMounted,
+    set: (v) => { ensurePanelState().terminalDockMounted = v },
+  })
   const terminalDockHeight = ref(200)
   const TERMINAL_DOCK_MIN = 80
   const TERMINAL_DOCK_MAX = 500
@@ -703,13 +715,16 @@ export const useAppStore = defineStore('app', () => {
     terminalDockHeight.value = Math.min(Math.max(h, TERMINAL_DOCK_MIN), TERMINAL_DOCK_MAX)
   }
 
-  // 当所有终端标签关闭后，自动收起底部终端面板
+  // 当所有终端标签关闭后，自动收起所有会话的底部终端面板
+  // （终端标签是全局共享的，全部关闭后任何会话都不应保持 dock 展开）
   watch(
     () => useTerminalStore().tabs.length,
     (len) => {
-      if (len === 0 && terminalDockVisible.value) {
-        terminalDockVisible.value = false
-        terminalDockMounted.value = false
+      if (len === 0) {
+        for (const state of Object.values(sessionPanelStates)) {
+          if (state.terminalDockVisible) state.terminalDockVisible = false
+          if (state.terminalDockMounted) state.terminalDockMounted = false
+        }
       }
     }
   )

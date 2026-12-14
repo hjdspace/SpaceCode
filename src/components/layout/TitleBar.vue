@@ -90,16 +90,6 @@
         </button>
       </template>
 
-      <!-- Toggle bottom terminal dock -->
-      <button
-        class="titlebar-btn"
-        :class="{ 'is-active': appStore.terminalDockVisible }"
-        @click="appStore.toggleTerminalDock()"
-        :title="t('titleBar.toggleTerminal')"
-      >
-        <PanelBottom :size="16" />
-      </button>
-
       <!-- Windows: spacer for system overlay controls (min/max/close ~138px) -->
       <div v-if="isWindows" class="windows-controls-spacer"></div>
 
@@ -125,7 +115,7 @@ import { useAppStore } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useSplitLayoutStore } from '@/stores/splitLayout'
 import { useI18n } from 'vue-i18n'
-import { Menu, Minus, Square, Copy, X, ChevronDown, Smartphone, PanelBottom, Columns2, Rows2, Download } from 'lucide-vue-next'
+import { Menu, Minus, Square, Copy, X, ChevronDown, Smartphone, Columns2, Rows2, Download } from 'lucide-vue-next'
 import { computed, h, onMounted, onBeforeUnmount, ref } from 'vue'
 import { api, type ExternalEditor } from '@/services/electronAPI'
 import { useAutoUpdate } from '@/composables/useAutoUpdate'
