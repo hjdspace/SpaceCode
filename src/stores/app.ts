@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed, markRaw, watch } from 'vue'
+import { ref, computed, markRaw, watch, reactive } from 'vue'
 import type { LucideIcon } from 'lucide-vue-next'
 import { MessageSquare, Terminal as TerminalIcon, FileCode, FileText, FileDiff, Globe, TextSearch, Package, Palette, Workflow, MessagesSquare, Bot, HardHat, Image as ImageIcon, Hash, Settings2 } from 'lucide-vue-next'
 import { useChatSessionStore } from './chatSession'
@@ -166,6 +166,31 @@ const SIDE_TASK_TAB_ID = 'side-task'
 /** Worker 只读镜像标签 id 前缀：worker:<ticketId>，多标签并存互不抢占 */
 const WORKER_TAB_PREFIX = 'worker:'
 
+/**
+ * 按会话键控的右侧面板状态。
+ *
+ * 每个会话拥有独立的 tabs / activeTabId / visible / panelHome，
+ * 切换会话时面板状态自动恢复，与会话绑定（同 Codex 的行为）。
+ */
+interface SessionPanelState {
+  tabs: InfoPanelTab[]
+  activeTabId: string | null
+  visible: boolean
+  panelHome: boolean
+}
+
+function createSessionPanelState(): SessionPanelState {
+  return {
+    tabs: [],
+    activeTabId: null,
+    visible: false,
+    panelHome: false,
+  }
+}
+
+/** 用作无会话时的全局 key */
+const GLOBAL_PANEL_KEY = '__global__'
+
 /** 工作模式：code = 编码模式（默认）；work = 办公助手模式；design = 设计模式 */
 export type AppMode = 'work' | 'code' | 'design'
 
@@ -176,13 +201,10 @@ export const THEME_CYCLE: ThemeId[] = ['light', 'dark', 'anthropic', 'anthropic-
 export const useAppStore = defineStore('app', () => {
   const theme = ref<ThemeId>('light')
   const sidebarCollapsed = ref(false)
-  const infoPanelVisible = ref(false)
   // 右侧面板全屏（覆盖中间区域）：仅影响 App.vue 的宽度绑定，不改动 splitLayout 与拖拽宽度
   const infoPanelFullscreen = ref(false)
   // CodeViewer 编辑态有未保存修改的文件路径（null = 无）。InfoPanelTabBar 关闭 tab/面板前据此弹确认
   const fileEditDirtyPath = ref<string | null>(null)
-  // 右侧面板「启动器」状态：为真时面板显示 4 个工具入口，而非具体标签内容
-  const panelHome = ref(false)
   // 文件模糊搜索快速打开弹窗
   const showFileQuickOpen = ref(false)
   const completedToolActions = ref<Set<string>>(new Set())
@@ -192,10 +214,44 @@ export const useAppStore = defineStore('app', () => {
     { id: 'chat', label: 'Chat', icon: markRaw(MessageSquare), closable: false }
   ])
   const activeCenterTab = ref<string>('chat')
-
-  const infoPanelTabs = ref<InfoPanelTab[]>([])
-  const activeInfoTabId = ref<string | null>(null)
   const subagentPanelState = ref<SubagentPanelState | null>(null)
+
+  // ── 按会话键控的右侧面板状态 ──
+  // 每个会话拥有独立的 tabs / activeTabId / visible / panelHome，
+  // 切换会话时面板状态自动恢复。无会话时回退到全局 key。
+  const sessionPanelStates = reactive<Record<string, SessionPanelState>>({})
+
+  /** 当前会话 id（用于面板状态隔离） */
+  function currentPanelKey(): string {
+    return useChatSessionStore().currentSessionId || GLOBAL_PANEL_KEY
+  }
+
+  /** 确保当前会话的面板状态存在，返回它的响应式引用 */
+  function ensurePanelState(): SessionPanelState {
+    const key = currentPanelKey()
+    if (!sessionPanelStates[key]) {
+      sessionPanelStates[key] = createSessionPanelState()
+    }
+    return sessionPanelStates[key]
+  }
+
+  // 面向消费者的 computed：自动跟随当前会话
+  const infoPanelVisible = computed<boolean>({
+    get: () => ensurePanelState().visible,
+    set: (v) => { ensurePanelState().visible = v },
+  })
+  const panelHome = computed<boolean>({
+    get: () => ensurePanelState().panelHome,
+    set: (v) => { ensurePanelState().panelHome = v },
+  })
+  const infoPanelTabs = computed<InfoPanelTab[]>({
+    get: () => ensurePanelState().tabs,
+    set: (v) => { ensurePanelState().tabs = v },
+  })
+  const activeInfoTabId = computed<string | null>({
+    get: () => ensurePanelState().activeTabId,
+    set: (v) => { ensurePanelState().activeTabId = v },
+  })
   const sideTasks = ref<SideTask[]>([])
   const activeSideTaskSessionId = ref<string | null>(null)
   const isLoading = ref<boolean>(false)
@@ -459,6 +515,7 @@ export const useAppStore = defineStore('app', () => {
   function closeAllInfoTabs() {
     disposeAllSideTasks()
     for (const tab of infoPanelTabs.value) unbindWorkerTab(tab)
+    // 清空当前会话的面板状态（computed setter 会写入对应的 SessionPanelState）
     infoPanelTabs.value = []
     activeInfoTabId.value = null
     infoPanelVisible.value = false
@@ -657,7 +714,7 @@ export const useAppStore = defineStore('app', () => {
     }
   )
 
-  // 切换 session 时自动关闭子代理面板
+  // 切换 session 时自动关闭子代理面板（subagent 绑定到原会话的上下文）
   watch(
     () => useChatSessionStore().currentSessionId,
     (newId, oldId) => {

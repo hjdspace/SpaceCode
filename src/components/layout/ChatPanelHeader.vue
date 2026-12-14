@@ -34,17 +34,27 @@
         <span class="status-dot" aria-hidden="true"></span>
         <span class="status-text">{{ isConfigured ? t('chat.ready') : t('chat.notConfigured') }}</span>
       </span>
+      <button
+        class="panel-toggle-btn"
+        :class="{ 'is-active': appStore.infoPanelVisible }"
+        @click="appStore.toggleInfoPanel()"
+        :title="t('titleBar.togglePanel')"
+        :aria-label="t('titleBar.togglePanel')"
+      >
+        <PanelRight :size="16" />
+      </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { History } from 'lucide-vue-next'
+import { History, PanelRight } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import ContextUsageChip from '../chat/ContextUsageChip.vue'
+import { useAppStore } from '@/stores/app'
 
-// 会话头部：标题、历史入口、agent/provider/配置状态徽章。
-defineProps<{
+// 会话头部：标题、历史入口、agent/provider/配置状态徽章、右侧面板切换。
+const props = defineProps<{
   title: string
   activeAgent: string
   agentUnapplied: boolean
@@ -61,6 +71,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const appStore = useAppStore()
+
+// 避免未使用 props 的 lint 告警（defineProps 的返回值在模板中使用）
+void props
 </script>
 
 <style lang="scss" scoped>
@@ -180,6 +194,31 @@ const { t } = useI18n()
     .status-text {
       color: var(--success);
     }
+  }
+}
+
+/* 右侧面板切换按钮：与会话绑定，位于就绪状态之后 */
+.panel-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover {
+    background: var(--surface-glass-hover);
+    color: var(--accent-primary);
+  }
+
+  &.is-active {
+    background: var(--surface-active);
+    color: var(--accent-secondary);
   }
 }
 
