@@ -63,24 +63,30 @@ function assistantMsg(timestamp?: string) {
   return { type: 'assistant', timestamp, message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] } }
 }
 
-describe('SessionHistoryManager', () => {
-  beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-hist-'))
-    osState.home = path.join(tmpRoot, 'home')
-    fs.mkdirSync(path.join(osState.home, '.claude'), { recursive: true })
-    savedXdg = process.env.XDG_CONFIG_HOME
-    savedClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR
-    delete process.env.XDG_CONFIG_HOME
-    delete process.env.CLAUDE_CONFIG_DIR
-  })
+// 隔离 home 与配置目录环境变量：模块按 CLAUDE_CONFIG_DIR > XDG_CONFIG_HOME > ~/.claude
+// 解析转录根目录，而测试辅助函数只认 osState.home。任一个变量从宿主环境漏进来，
+// 两边就会写到不同目录（CI runner 带 XDG_CONFIG_HOME，本地通常没有）。
+function setupFixtureHome(): void {
+  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-hist-'))
+  osState.home = path.join(tmpRoot, 'home')
+  fs.mkdirSync(path.join(osState.home, '.claude'), { recursive: true })
+  savedXdg = process.env.XDG_CONFIG_HOME
+  savedClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR
+  delete process.env.XDG_CONFIG_HOME
+  delete process.env.CLAUDE_CONFIG_DIR
+}
 
-  afterEach(() => {
-    if (savedXdg !== undefined) process.env.XDG_CONFIG_HOME = savedXdg
-    else delete process.env.XDG_CONFIG_HOME
-    if (savedClaudeConfigDir !== undefined) process.env.CLAUDE_CONFIG_DIR = savedClaudeConfigDir
-    else delete process.env.CLAUDE_CONFIG_DIR
-    fs.rmSync(tmpRoot, { recursive: true, force: true })
-  })
+function restoreFixtureHome(): void {
+  if (savedXdg !== undefined) process.env.XDG_CONFIG_HOME = savedXdg
+  else delete process.env.XDG_CONFIG_HOME
+  if (savedClaudeConfigDir !== undefined) process.env.CLAUDE_CONFIG_DIR = savedClaudeConfigDir
+  else delete process.env.CLAUDE_CONFIG_DIR
+  fs.rmSync(tmpRoot, { recursive: true, force: true })
+}
+
+describe('SessionHistoryManager', () => {
+  beforeEach(setupFixtureHome)
+  afterEach(restoreFixtureHome)
 
   // ── listProjectSessions ──────────────────────────────────────
 
@@ -520,7 +526,11 @@ describe('SessionHistoryManager', () => {
 })
 
 describe('SessionHistoryManager lite sidecar', () => {
-  // �೵/�������Ϊ���ԣ����С�ʧЧ���ˡ�������һ���ԡ�
+  // 与主 describe 同样的 home/配置目录隔离；缺失时 CI 的 XDG_CONFIG_HOME 会让
+  // 被测模块与测试辅助函数指向不同的转录根目录，写入的转录根本扫不到。
+  beforeEach(setupFixtureHome)
+  afterEach(restoreFixtureHome)
+
   it('writes lite sidecar after first full scan and hits it on second list', async () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'proj-'))
     const lines = [
@@ -534,14 +544,14 @@ describe('SessionHistoryManager lite sidecar', () => {
     expect(first[0].firstUserMessage).toBe('hello sidecar')
     expect(first[0].lastMessageTimestamp).toBe(Date.parse('2026-12-10T10:00:05Z'))
 
-    // �೵����
+    // 侧车已落盘
     const sidecarPath = path.join(projectDir(cwd), 'sidecar-1.jsonl.lite.json')
     expect(fs.existsSync(sidecarPath)).toBe(true)
     const sidecar = JSON.parse(fs.readFileSync(sidecarPath, 'utf8'))
     expect(sidecar.firstUserMessage).toBe('hello sidecar')
     expect(sidecar.realProjectPath).toBeTruthy()
 
-    // �ڶ����г����߲೵�����һ��
+    // 第二次列举命中侧车，结果与第一次一致
     const second = await SessionHistoryManager.listProjectSessions(cwd)
     expect(second).toHaveLength(1)
     expect(second[0].firstUserMessage).toBe('hello sidecar')
