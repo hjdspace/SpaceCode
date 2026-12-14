@@ -30,6 +30,10 @@
         <span class="badge-dot" aria-hidden="true"></span>
         {{ provider.toUpperCase() }}
       </span>
+      <span class="status-indicator" :class="{ configured: isConfigured }">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span class="status-text">{{ isConfigured ? t('chat.ready') : t('chat.notConfigured') }}</span>
+      </span>
       <button
         class="panel-toggle-btn"
         :class="{ 'is-active': appStore.terminalDockVisible }"
@@ -39,10 +43,6 @@
       >
         <PanelBottom :size="16" />
       </button>
-      <span class="status-indicator" :class="{ configured: isConfigured }">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span class="status-text">{{ isConfigured ? t('chat.ready') : t('chat.notConfigured') }}</span>
-      </span>
       <button
         class="panel-toggle-btn"
         :class="{ 'is-active': appStore.infoPanelVisible }"
