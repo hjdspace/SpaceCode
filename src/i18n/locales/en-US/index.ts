@@ -28,7 +28,6 @@ import pet from './pet'
 import shortcutsSettings from './shortcutsSettings'
 import scm from './scm'
 import mcpSettings from './mcpSettings'
-import workspace from './workspace'
 import infoPanel from './infoPanel'
 import titleBar from './titleBar'
 import panel from './panel'
@@ -111,7 +110,6 @@ export default {
   shortcutsSettings,
   scm,
   mcpSettings,
-  workspace,
   infoPanel,
   titleBar,
   panel,

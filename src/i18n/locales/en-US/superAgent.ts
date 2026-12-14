@@ -3,7 +3,6 @@ export default {
   entry: 'Super Agent',
   emptyTitle: 'Super Agent workspace',
   emptyHint: 'Describe a goal and Super Agent will dispatch workers, showing live progress on the right.',
-  attentionBadge: '{count} items need attention',
   composerPlaceholder: 'Describe a goal for Super Agent, or keep chatting with it…',
   commandNotAvailableHere: 'This command depends on the main chat view and is not available in Super Agent',
   contextRow: {
