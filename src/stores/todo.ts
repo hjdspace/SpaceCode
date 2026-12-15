@@ -614,11 +614,12 @@ export const useTodoStore = defineStore('todo', () => {
     return todos.value.find(todo => todo.id === id) ?? null
   }
 
-  /** 引用候选：搜索命中的未完成待办优先，已完成的垫底。 */
+  /** 引用候选：空搜索只给未完成的（打开 @ 时已完成是噪音）；有查询词时已完成的也可搜到，垫底。 */
   function searchForReference(query: string, limit = 8): Todo[] {
     const needle = query.trim().toLowerCase()
     const matched = todos.value.filter(todo => matchesSearch(todo, needle))
-    return matched.sort(compareSmart).slice(0, limit)
+    const candidates = needle ? matched : matched.filter(todo => todo.status !== 'completed')
+    return candidates.sort(compareSmart).slice(0, limit)
   }
 
   return {

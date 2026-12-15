@@ -808,6 +808,17 @@ describe('todo store — selection & reference helpers', () => {
     expect(store.findTodo('missing')).toBeNull()
   })
 
+  it('reference search hides completed todos on empty query but keeps them searchable', async () => {
+    const store = useTodoStore()
+    store.todos = [
+      makeTodo({ id: 'done', title: '引用 已完成', status: 'completed' }),
+      makeTodo({ id: 'open', title: '引用 未完成' }),
+    ]
+    expect(store.searchForReference('').map(t => t.id)).toEqual(['open'])
+    expect(store.searchForReference('  ').map(t => t.id)).toEqual(['open'])
+    expect(store.searchForReference('已完成').map(t => t.id)).toEqual(['done'])
+  })
+
   it('clearError dismisses the banner', async () => {
     const store = useTodoStore()
     store.error = 'conflict'
