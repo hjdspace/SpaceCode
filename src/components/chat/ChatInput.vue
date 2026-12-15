@@ -104,7 +104,7 @@
 
       <div class="input-entry-row">
         <!-- 文本输入区域 — contenteditable 支持内联 chip -->
-        <div class="textarea-wrapper" :class="{ 'has-optimize-btn': showActions }" @click="focusEditor">
+        <div class="textarea-wrapper" @click="focusEditor">
         <div
             ref="editorRef"
             class="inline-editor"
@@ -149,18 +149,6 @@
               <span>{{ thinkingHint.text }}</span>
             </div>
           </Transition>
-          <!-- 提示词优化按钮 — 悬浮在输入区右上角 -->
-          <button
-            v-if="showActions && appearance !== 'im'"
-            class="optimize-btn"
-            :class="{ 'is-optimizing': isOptimizing }"
-            :disabled="isOptimizing || props.isSending || !hasContent"
-            :title="t('chatInput.optimizePrompt')"
-            @click.stop.prevent="handleOptimizePrompt"
-          >
-            <Loader2 v-if="isOptimizing" :size="16" class="spin" />
-            <Sparkles v-else :size="16" />
-          </button>
         </div>
 
         <!-- 语音输入提示：权限指引 / 无语音 / 安装进度与失败 -->
@@ -244,8 +232,21 @@
             <slot name="toolbar-extra"></slot>
           </div>
 
-        <!-- 右侧按钮组：语音输入 + 发送/停止 -->
+        <!-- 右侧按钮组：优化提示词 + 语音输入 + 发送/停止 -->
         <div class="toolbar-right">
+          <!-- 提示词优化按钮 -->
+          <button
+            v-if="showActions && appearance !== 'im'"
+            class="optimize-btn"
+            :class="{ 'is-optimizing': isOptimizing }"
+            :disabled="isOptimizing || props.isSending || !hasContent"
+            :title="t('chatInput.optimizePrompt')"
+            @click.stop.prevent="handleOptimizePrompt"
+          >
+            <Loader2 v-if="isOptimizing" :size="16" class="spin" />
+            <Sparkles v-else :size="16" />
+          </button>
+
           <!-- 语音输入：录音中显示电平波形与停止方块 -->
           <ComposerVoiceControls
             v-if="voiceSupported"
@@ -2354,11 +2355,7 @@ defineExpose({ getContent, setContent, focus: focusEditor })
     line-height: var(--leading-relaxed);
     max-height: 200px;
     padding: 0;
-    // 右上角悬浮优化按钮，文字为它让出横向空间，避免首行被遮住。
-    // padding 放在编辑器上而非 wrapper 上，让滚动条延伸到输入框边沿。
-    @at-root .textarea-wrapper.has-optimize-btn & {
-      padding-right: 36px;
-    }
+    // 编辑器不再为悬浮优化按钮让位（按钮已移入底部工具栏）。
     overflow-y: auto;
     @include scrollbar-overlay;
     word-wrap: break-word;
@@ -2543,14 +2540,6 @@ defineExpose({ getContent, setContent, focus: focusEditor })
     color: #a3a3a3;
     cursor: not-allowed;
   }
-}
-
-// 优化提示词按钮（悬浮在输入区右上角）
-.textarea-wrapper > .optimize-btn {
-  position: absolute;
-  top: -4px;
-  right: 0;
-  z-index: 2;
 }
 
 .toolbar-right {
