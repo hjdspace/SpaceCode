@@ -28,6 +28,7 @@
         :working-directory="workingDirectory"
         :placeholder="inputPlaceholder"
         :session-id="sessionId"
+        :show-next-reply="false"
       />
     </div>
   </div>

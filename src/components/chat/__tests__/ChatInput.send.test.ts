@@ -18,12 +18,22 @@ import type { SlashCommand } from '@/composables/useSlashCommands'
 import { useAppStore } from '@/stores/app'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useTurnStore } from '@/stores/turn'
+import { useSettingsStore } from '@/stores/settings'
 import { api } from '@/services/electronAPI'
 import enUS from '@/i18n/locales/en-US'
 
 vi.mock('@/services/llm', () => ({
   initLLMService: vi.fn(),
   llmState: { provider: ref(''), isConfigured: ref(false) },
+}))
+
+const aiNextReplyMocks = vi.hoisted(() => ({
+  getNextReplySuggestion: vi.fn(),
+}))
+
+vi.mock('@/services/aiNextReply', () => ({
+  extractLastTurnPair: vi.fn().mockReturnValue({ userMessage: 'hi', assistantMessage: 'ok' }),
+  getNextReplySuggestion: aiNextReplyMocks.getNextReplySuggestion,
 }))
 
 const Stub = defineComponent({ render: () => '' })
@@ -131,6 +141,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   useAppStore().projectRoot = '/proj'
   vi.spyOn(api, 'httpFetch').mockResolvedValue(null)
+  aiNextReplyMocks.getNextReplySuggestion.mockReset()
+  aiNextReplyMocks.getNextReplySuggestion.mockResolvedValue(null)
   turnStore = useTurnStore()
 })
 
@@ -534,5 +546,134 @@ describe('ChatInput · 宿主直读直写', () => {
 
     wrapper.vm.setContent('scratch')
     expect(useChatSessionStore().getDraft(SESSION)).toBeUndefined()
+  })
+})
+
+describe('ChatInput · 下一步建议', () => {
+  /** 建议只在有历史消息的会话上出现：往 store 里塞一个带 assistant 尾消息的会话并挂载 */
+  async function mountWithLastAssistant(content: string, metadata?: Record<string, unknown>) {
+    const sessionStore = useChatSessionStore()
+    sessionStore.createSession('S', '/proj', SESSION)
+    sessionStore.sessions[0].messages.push(
+      { id: 'u1', role: 'user', content: 'hi', timestamp: 1 },
+      { id: 'a1', role: 'assistant', content, timestamp: 2, ...(metadata ? { metadata } : {}) },
+    )
+    const wrapper = mountInput()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('空闲且有 assistant 尾消息时显示建议，Tab 采纳进草稿不发送', async () => {
+    const wrapper = await mountWithLastAssistant('All checks passed.')
+    const suggestion = wrapper.find('[data-testid="next-reply-suggestion"]')
+    expect(suggestion.exists()).toBe(true)
+
+    await wrapper.find('.inline-editor').trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+
+    expect(emitOf(wrapper, 'send')).toHaveLength(0)
+    expect(editorEl(wrapper).textContent).toContain('Summarize the current result')
+  })
+
+  it('报错尾消息选排查建议文案', async () => {
+    const wrapper = await mountWithLastAssistant('failed', { error: { message: 'boom' } })
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').text()).toContain('Analyze this failure first')
+  })
+
+  it('开始输入即消失；Esc 隐藏本轮候选', async () => {
+    const wrapper = await mountWithLastAssistant('done')
+
+    wrapper.vm.setContent('typing')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').exists()).toBe(false)
+
+    wrapper.vm.setContent('')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').exists()).toBe(true)
+
+    await wrapper.find('.inline-editor').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').exists()).toBe(false)
+  })
+
+  it('showNextReply=false 的宿主不渲染建议', async () => {
+    const sessionStore = useChatSessionStore()
+    sessionStore.createSession('S', '/proj', SESSION)
+    sessionStore.sessions[0].messages.push(
+      { id: 'u1', role: 'user', content: 'hi', timestamp: 1 },
+      { id: 'a1', role: 'assistant', content: 'ok', timestamp: 2 },
+    )
+    const wrapper = mountInput({ showNextReply: false })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').exists()).toBe(false)
+  })
+
+  it('设置开启时发起 AI 建议生成，结果回来替换静态文案', async () => {
+    const settings = useSettingsStore()
+    settings.aiNextReplyEnabled = true
+    let resolveRpc: ((v: string) => void) = () => {}
+    aiNextReplyMocks.getNextReplySuggestion.mockImplementation(
+      () => new Promise((resolve) => { resolveRpc = resolve }),
+    )
+
+    const wrapper = await mountWithLastAssistant('All checks passed.')
+    // 静态候选先出（zero-delay 兜底）：AI 在途时文案仍是静态规则建议
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').text()).toContain('Summarize')
+
+    // AI 结果异步替换
+    resolveRpc('把吸顶导航改成滚动隐藏')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').text()).toContain('把吸顶导航改成滚动隐藏')
+    expect(aiNextReplyMocks.getNextReplySuggestion).toHaveBeenCalledWith(
+      'session-1:a1',
+      { userMessage: 'hi', assistantMessage: 'ok' },
+      false,
+    )
+  })
+
+  it('AI 生成失败时静态文案保持显示', async () => {
+    const settings = useSettingsStore()
+    settings.aiNextReplyEnabled = true
+    aiNextReplyMocks.getNextReplySuggestion.mockResolvedValue(null)
+
+    const wrapper = await mountWithLastAssistant('All checks passed.')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').text()).toContain('Summarize')
+  })
+
+  it('AI 结果到达时候选已切换（新一轮回复）则丢弃', async () => {
+    const settings = useSettingsStore()
+    settings.aiNextReplyEnabled = true
+    // 每次调用各自一个 deferred：mock 两次调用不能共用 resolveRpc，
+    // 否则第二次请求（新候选）也会被同一个 resolve 喂进「过期建议」。
+    const deferreds: Array<(v: string) => void> = []
+    aiNextReplyMocks.getNextReplySuggestion.mockImplementation(
+      () => new Promise((resolve) => { deferreds.push(resolve) }),
+    )
+    const wrapper = await mountWithLastAssistant('All checks passed.')
+    await vi.waitFor(() => {
+      expect(aiNextReplyMocks.getNextReplySuggestion).toHaveBeenCalled()
+    })
+    const staleCandidateId = aiNextReplyMocks.getNextReplySuggestion.mock.calls[0][0]
+    expect(staleCandidateId).toBe('session-1:a1')
+
+    // 新一轮回复落地 → 候选 id 变化（session-1:a1 → session-1:a2），触发第二次生成
+    const sessionStore = useChatSessionStore()
+    sessionStore.sessions[0].messages.push(
+      { id: 'u2', role: 'user', content: 'go on', timestamp: 3 },
+      { id: 'a2', role: 'assistant', content: 'second', timestamp: 4 },
+    )
+    await flushPromises()
+    expect(deferreds.length).toBe(2)
+
+    // 只 resolve 旧候选（gen=1）的请求：gen token 守卫必须拦住它
+    deferreds[0]('过期建议')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').text()).not.toContain('过期建议')
+
+    // 新候选的请求正常落位
+    deferreds[1]('新一轮建议')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="next-reply-suggestion"]').text()).toContain('新一轮建议')
   })
 })

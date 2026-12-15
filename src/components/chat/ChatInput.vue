@@ -109,7 +109,7 @@
             ref="editorRef"
             class="inline-editor"
             :contenteditable="isEditorEditable"
-            :data-placeholder="placeholder"
+            :data-placeholder="nextReply ? '' : placeholder"
             @input="handleEditorInput"
             @keydown="handleEditorKeydown"
             @click="handleEditorClick"
@@ -117,6 +117,24 @@
             @focus="handleEditorFocus"
             @blur="handleEditorBlur"
           ></div>
+          <!-- 下一步建议：ghost text 覆盖在空编辑器第一行，Tab 采纳 -->
+          <Transition name="next-reply-fade">
+            <div
+              v-if="nextReply"
+              class="next-reply-suggestion"
+              data-testid="next-reply-suggestion"
+            >
+              <span class="next-reply-label">{{ t('chatInput.nextReplyLabel') }}</span>
+              <button
+                type="button"
+                class="next-reply-text"
+                :title="t('chatInput.nextReplyAccept', { text: nextReply.text })"
+                @mousedown.prevent
+                @click="acceptNextReply"
+              >{{ nextReply.text }}</button>
+              <span class="next-reply-tab"><kbd>Tab</kbd></span>
+            </div>
+          </Transition>
           <!-- 语音实时转写：纯文本追加在快照之后，不进入编辑器 DOM -->
           <div v-if="voiceLiveTranscript" class="voice-live-transcript" aria-live="polite">{{ voiceLiveTranscript }}</div>
           <!-- 提示词优化 shimmer 扫光层 -->
@@ -387,6 +405,11 @@ import { captureCaret, restoreCaret } from '@/lib/voice/caretSnapshot'
 import { voiceTargetRegistry } from '@/lib/voice/voiceTargetRegistry'
 import type { VoiceInputTarget } from '@/lib/voice/voiceTargetRegistry'
 import { buildDictationAppend } from '@/lib/voice/mergeDictation'
+import { nextReply as pickNextReply } from '@/lib/nextReply'
+import {
+  extractLastTurnPair,
+  getNextReplySuggestion,
+} from '@/services/aiNextReply'
 import type { VoiceComposerTarget, VoiceSnapshot } from '@/lib/voice/voiceDictation'
 import type { VoiceModelInstallInfo } from '@/shared/channels/voice'
 import type { ImageAttachment, AllAttachments, SendOptions } from '@/composables/types'
@@ -455,6 +478,8 @@ const props = withDefaults(defineProps<{
   teammateMentions?: Array<{ id: string; name: string; title?: string }>
   enableTeammateMentions?: boolean
   appearance?: 'standard' | 'im'
+  /** false = 不在输入框里渲染「下一步建议」ghost text（无引擎会话的宿主） */
+  showNextReply?: boolean
 }>(), {
   draftScope: 'session',
   showActions: true,
@@ -464,6 +489,7 @@ const props = withDefaults(defineProps<{
   teammateMentions: () => [],
   enableTeammateMentions: false,
   appearance: 'standard',
+  showNextReply: true,
 })
 
 // ── Stores ───────────────────────────────────────────────────────
@@ -473,7 +499,7 @@ const sessionStore = useChatSessionStore()
 const turnStore = useTurnStore()
 const queueStore = useQueueStore()
 const todoStore = useTodoStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { openProjectFromPicker } = useOpenProjectWorkflow()
 const { pendingFile, consumePendingFile } = useFileToChat()
 
@@ -903,6 +929,84 @@ function closeImagePreview() {
 // ── Computed ─────────────────────────────────────────────────────
 const hasContent = computed(() => editorHasContent(attachedFiles.value, attachedImages.value) || attachedQuotes.value.length > 0)
 
+// ── Next reply suggestion（下一步建议，参考 PiBot next-reply + soc-verify followUps）──
+// 静态规则候选秒出兜底；AI 建议（设置开启时）异步生成、回来后替换候选文案。
+// Tab 采纳进草稿（不发送）；Esc 隐藏本轮候选；开始输入即消失。
+const nextReplyDismissedId = ref<string | null>(null)
+const aiNextReplyText = ref<string | null>(null)
+const aiNextReplyCandidateId = ref<string | null>(null)
+/** 静态规则候选：零延迟先出，AI 建议回来前 UI 一直显示它 */
+const nextReplyCandidate = computed(() => {
+  if (!props.showNextReply || props.disabled || props.isSending) return null
+  if (showSlashCommandMenu.value || showContextMenu.value || showTeammateMentionMenu.value) return null
+  if (voiceActive.value || isOptimizing.value) return null
+  // hasContent 读 inputText（响应式）：打字/采纳即触发重算，建议随之消失
+  if (hasContent.value) return null
+  const sid = editorSessionId.value
+  if (!sid) return null
+  const session = sessionStore.getSession(sid)
+  if (session?.observedSession) return null
+  return pickNextReply(sid, sessionStore.getDisplayMessages(sid))
+})
+const nextReply = computed(() => {
+  const candidate = nextReplyCandidate.value
+  if (!candidate || candidate.id === nextReplyDismissedId.value) return null
+  // 排队消息在场时建议退位：pending 计算依赖 usePendingMessages（声明在其后），
+  // 若放到候选 computed 里会形成 TDZ 引用，这里顺带保持候选与文案分离。
+  if (currentPendingMessages.value.length > 0) return null
+  // AI 建议属于当前候选且已生成 → 替换静态文案；否则继续显示静态规则建议
+  const aiText = aiNextReplyCandidateId.value === candidate.id ? aiNextReplyText.value : null
+  if (aiText) return { id: candidate.id, text: aiText }
+  const keyMap = {
+    investigate: 'chatInput.nextReplyInvestigate',
+    clarify: 'chatInput.nextReplyClarify',
+    nextSteps: 'chatInput.nextReplyNextSteps',
+  } as const
+  return { id: candidate.id, text: t(keyMap[candidate.key]) }
+})
+
+// AI 建议生成（fire-and-forget，失败静默）：候选变化时触发，同一候选只请求一次。
+// 写回前过期守卫（soc-verify 同款）：结果必须仍属于触发它的候选 —— 候选已换、
+// 已被用户 dismiss、或排队消息在场，都不落状态。请求代次 token：只有发起本次
+// 请求的那轮 watch 才允许写回，旧请求的结果自然作废（共享 mock/竞态下最硬的一档）。
+let nextReplyRequestGen = 0
+watch(nextReplyCandidate, (candidate, previousCandidate) => {
+  // 同一候选重算（输入态抖动等）：AI 状态不打断在途请求
+  if (candidate?.id === previousCandidate?.id) return
+  aiNextReplyText.value = null
+  aiNextReplyCandidateId.value = null
+  if (!candidate || !settingsStore.aiNextReplyEnabled) return
+  const pair = extractLastTurnPair(sessionStore.getDisplayMessages(editorSessionId.value))
+  if (!pair) return
+  const isZh = String(locale.value).toLowerCase().startsWith('zh')
+  const candidateId = candidate.id
+  const gen = ++nextReplyRequestGen
+  void getNextReplySuggestion(candidateId, pair, isZh).then((suggestion) => {
+    if (!suggestion) return
+    if (gen !== nextReplyRequestGen) return
+    if (nextReplyCandidate.value?.id !== candidateId || candidateId === nextReplyDismissedId.value) return
+    if (currentPendingMessages.value.length > 0) return
+    aiNextReplyText.value = suggestion
+    aiNextReplyCandidateId.value = candidateId
+  })
+})
+
+function acceptNextReply() {
+  const suggestion = nextReply.value
+  if (!suggestion) return
+  const editorEl = editorRef.value
+  if (!editorEl) return
+  editorEl.focus()
+  editorEl.appendChild(document.createTextNode(suggestion.text))
+  inputText.value = getEditorPlainText()
+  setCursorToEnd()
+  autoResize()
+}
+
+function dismissNextReply() {
+  if (nextReply.value) nextReplyDismissedId.value = nextReply.value.id
+}
+
 // ── Pending Messages ─────────────────────────────────────────────
 // 排队消息按本输入框绑定的会话寻址，逻辑见 usePendingMessages。
 const {
@@ -919,6 +1023,16 @@ const {
   collectAllAttachments,
   focusEditor,
   onSend: (content, attachments) => emit('send', content, attachments),
+})
+
+// ── 下一步建议联动 ──────────────────────────────────────────────
+// 编辑器一有内容建议就该消失；候选换了（新一轮回复）重置隐藏状态。
+// acceptNextReply 的输入动作同样经由这条 watcher 清状态，不会残留 dismissed id。
+watch(inputText, (text) => {
+  if (text.trim()) nextReplyDismissedId.value = null
+})
+watch(nextReply, (current, previous) => {
+  if (previous && current && current.id !== previous.id) nextReplyDismissedId.value = null
 })
 
 // ── Thinking toggle ──────────────────────────────────────────────
@@ -1165,6 +1279,20 @@ function handleEditorKeydown(event: KeyboardEvent) {
   if (voiceActive.value) {
     event.preventDefault()
     return
+  }
+
+  // 下一步建议：Tab 采纳、Esc 隐藏（仅在建议可见时接管按键）
+  if (nextReply.value) {
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      acceptNextReply()
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      dismissNextReply()
+      return
+    }
   }
 
   if (showTeammateMentionMenu.value) {
@@ -2210,6 +2338,75 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 .stash-fade-leave-to {
   opacity: 0;
   transform: translateX(-50%) translateY(4px);
+}
+
+// 下一步建议：ghost text 覆盖在空编辑器第一行（PiBot next-reply 同款形态）
+.next-reply-suggestion {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  pointer-events: none;
+  z-index: 3;
+
+  .next-reply-label {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-secondary));
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .next-reply-text {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--text-base-plus);
+    line-height: var(--leading-relaxed);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    pointer-events: auto;
+
+    &:hover {
+      color: var(--text-secondary);
+    }
+  }
+
+  .next-reply-tab {
+    flex-shrink: 0;
+    margin-left: auto;
+
+    kbd {
+      padding: 1px 6px;
+      font-size: 11px;
+      font-family: inherit;
+      color: var(--text-muted);
+      background: var(--bg-secondary, var(--bg-primary));
+      border: 1px solid var(--surface-border);
+      border-radius: 4px;
+    }
+  }
+}
+
+.next-reply-fade-enter-active,
+.next-reply-fade-leave-active {
+  transition: opacity 0.18s ease;
+}
+.next-reply-fade-enter-from,
+.next-reply-fade-leave-to {
+  opacity: 0;
 }
 
 // Steering 提示浮层

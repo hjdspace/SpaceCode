@@ -92,6 +92,8 @@ export interface AuthSettings {
   rtkEnabled?: boolean
   /** 是否用 AI 总结首条消息生成会话标题；关闭时沿用截取命名 */
   aiSessionTitleEnabled?: boolean
+  /** 是否在回合结束后用 AI 生成「下一步建议」（LLM 版）；关闭时只显示静态规则建议 */
+  aiNextReplyEnabled?: boolean
   /** 是否在侧边栏显示技能管理器入口；默认隐藏 */
   showSkillsManagerEntry?: boolean
   /** 自动归档阈值（天）：超过这么多天未更新的会话自动归档。0 = 禁用（默认）。 */
@@ -378,6 +380,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const modelDetectedCapabilities = ref<Record<string, ModelDetectedCapabilities>>(saved.modelDetectedCapabilities || {})
   const rtkEnabled = ref<boolean>(saved.rtkEnabled ?? false)
   const aiSessionTitleEnabled = ref<boolean>(saved.aiSessionTitleEnabled ?? false)
+  const aiNextReplyEnabled = ref<boolean>(saved.aiNextReplyEnabled ?? false)
   const showSkillsManagerEntry = ref<boolean>(saved.showSkillsManagerEntry ?? false)
   // 默认禁用：升级后若默认开启，超过阈值的旧会话会在首次启动时集体从侧栏消失。
   const archiveAfterDays = ref<number>(saved.archiveAfterDays ?? 0)
@@ -639,6 +642,7 @@ export const useSettingsStore = defineStore('settings', () => {
       modelDetectedCapabilities: { ...modelDetectedCapabilities.value },
       rtkEnabled: rtkEnabled.value,
       aiSessionTitleEnabled: aiSessionTitleEnabled.value,
+      aiNextReplyEnabled: aiNextReplyEnabled.value,
       showSkillsManagerEntry: showSkillsManagerEntry.value,
       archiveAfterDays: archiveAfterDays.value,
       superAgentMaxWorkers: superAgentMaxWorkers.value,
@@ -936,6 +940,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (settings.installedCliPath !== undefined) installedCliPath.value = settings.installedCliPath
     if (settings.rtkEnabled !== undefined) rtkEnabled.value = settings.rtkEnabled
     if (settings.aiSessionTitleEnabled !== undefined) aiSessionTitleEnabled.value = settings.aiSessionTitleEnabled
+    if (settings.aiNextReplyEnabled !== undefined) aiNextReplyEnabled.value = settings.aiNextReplyEnabled
     if (settings.showSkillsManagerEntry !== undefined) showSkillsManagerEntry.value = settings.showSkillsManagerEntry
     if (settings.archiveAfterDays !== undefined) archiveAfterDays.value = settings.archiveAfterDays
     if (settings.superAgentMaxWorkers !== undefined) {
@@ -965,6 +970,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (settings.modelDetectedCapabilities !== undefined) modelDetectedCapabilities.value = { ...settings.modelDetectedCapabilities }
     if (settings.rtkEnabled !== undefined) rtkEnabled.value = settings.rtkEnabled
     if (settings.aiSessionTitleEnabled !== undefined) aiSessionTitleEnabled.value = settings.aiSessionTitleEnabled
+    if (settings.aiNextReplyEnabled !== undefined) aiNextReplyEnabled.value = settings.aiNextReplyEnabled
     if (settings.showSkillsManagerEntry !== undefined) showSkillsManagerEntry.value = settings.showSkillsManagerEntry
     if (settings.archiveAfterDays !== undefined) archiveAfterDays.value = settings.archiveAfterDays
     if (settings.superAgentMaxWorkers !== undefined) {
@@ -1152,6 +1158,7 @@ export const useSettingsStore = defineStore('settings', () => {
     getModelWith1mSuffix,
     rtkEnabled,
     aiSessionTitleEnabled,
+    aiNextReplyEnabled,
     showSkillsManagerEntry,
     archiveAfterDays,
     superAgentMaxWorkers,
