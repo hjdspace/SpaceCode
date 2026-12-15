@@ -116,7 +116,7 @@ function pick(value: string): void {
   min-width: 0;
 }
 
-// 与 TeamSettings 的 .field-input 同款外观 + 右侧给箭头留位
+// 与 AgentSettingsPanel 的 .field-input 同款外观 + 右侧给箭头留位
 .select-trigger {
   display: flex;
   align-items: center;

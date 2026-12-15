@@ -64,6 +64,37 @@
             </div>
           </Transition>
         </div>
+        <!-- 迁移与模板文件：原「设置 → 个人助手团队」页的独立入口 -->
+        <div class="more-menu-wrap" ref="moreMenuWrap">
+          <button
+            class="new-button"
+            :title="t('common.moreOptions')"
+            :aria-label="t('common.moreOptions')"
+            aria-haspopup="menu"
+            :aria-expanded="moreMenuOpen"
+            data-testid="bot-more-menu"
+            @click="toggleMoreMenu"
+          >
+            <MoreHorizontal :size="16" />
+          </button>
+          <Transition name="dropdown">
+            <div v-if="moreMenuOpen" class="new-menu" role="menu">
+              <button class="new-menu-item" role="menuitem" data-testid="bot-export-transfer" @click="openTransferExport">
+                <Download :size="14" />
+                <span>{{ t('team.transfer.exportAction') }}</span>
+              </button>
+              <button class="new-menu-item" role="menuitem" data-testid="bot-import-transfer" @click="openTransferImport">
+                <Upload :size="14" />
+                <span>{{ t('team.transfer.importTitle') }}</span>
+              </button>
+              <div class="new-menu-divider" />
+              <button class="new-menu-item" role="menuitem" data-testid="bot-import-template" @click="openTemplateImport">
+                <FileUp :size="14" />
+                <span>{{ t('team.transfer.templateImport') }}</span>
+              </button>
+            </div>
+          </Transition>
+        </div>
       </div>
     </div>
 
@@ -383,6 +414,23 @@
       @cancel="closeTemplateDialog"
       @done="closeTemplateDialog"
     />
+
+    <!-- 迁移与模板文件导入 -->
+    <TeamTransferExportDialog
+      :visible="transferExportOpen"
+      @cancel="transferExportOpen = false"
+    />
+    <TeamTransferImportDialog
+      :visible="transferImportOpen"
+      @cancel="transferImportOpen = false"
+      @done="transferImportOpen = false"
+    />
+    <TeamTemplateDialog
+      :visible="templateImportOpen"
+      intent="import"
+      @cancel="templateImportOpen = false"
+      @done="templateImportOpen = false"
+    />
   </aside>
 </template>
 
@@ -396,13 +444,16 @@ import {
   ChevronDown,
   CircleDot,
   Copy,
+  Download,
   FileDown,
+  FileUp,
   Folder,
   FolderInput,
   FolderPlus,
   Hash,
   MessageCirclePlus,
   Moon,
+  MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
@@ -411,6 +462,7 @@ import {
   Search,
   Ticket as TicketIcon,
   Trash2,
+  Upload,
   UserPlus,
   Bot,
   X,
@@ -442,6 +494,8 @@ import BotChannelRow from './BotChannelRow.vue'
 import SidebarContextMenu from '../team/SidebarContextMenu.vue'
 import TeamDeleteDialog from '../team/TeamDeleteDialog.vue'
 import TeamTemplateDialog from '../team/TeamTemplateDialog.vue'
+import TeamTransferExportDialog from '../team/TeamTransferExportDialog.vue'
+import TeamTransferImportDialog from '../team/TeamTransferImportDialog.vue'
 
 const emit = defineEmits(['addAgent', 'addChannel', 'addFolder'])
 
@@ -478,6 +532,11 @@ const selectedId = computed(() => {
 })
 const newMenuOpen = ref(false)
 const newMenuWrap = ref<HTMLElement | null>(null)
+const moreMenuOpen = ref(false)
+const moreMenuWrap = ref<HTMLElement | null>(null)
+const transferExportOpen = ref(false)
+const transferImportOpen = ref(false)
+const templateImportOpen = ref(false)
 
 // ── 数据加载 ──
 onMounted(() => {
@@ -487,6 +546,7 @@ onMounted(() => {
 
 // ── 新建菜单（参考 openbot SidebarSearch 的 DropdownMenu）──
 function toggleNewMenu() {
+  moreMenuOpen.value = false
   newMenuOpen.value = !newMenuOpen.value
 }
 
@@ -509,10 +569,38 @@ function handleNewFolder() {
   emit('addFolder')
 }
 
+// ── 迁移/模板菜单（承接原「设置 → 个人助手团队」页的导入导出入口）──
+function toggleMoreMenu() {
+  newMenuOpen.value = false
+  moreMenuOpen.value = !moreMenuOpen.value
+}
+
+function closeMoreMenu() {
+  moreMenuOpen.value = false
+}
+
+function openTransferExport() {
+  closeMoreMenu()
+  transferExportOpen.value = true
+}
+
+function openTransferImport() {
+  closeMoreMenu()
+  transferImportOpen.value = true
+}
+
+function openTemplateImport() {
+  closeMoreMenu()
+  templateImportOpen.value = true
+}
+
 // 点击外部关闭下拉菜单
 function handleClickOutside(e: MouseEvent) {
   if (newMenuWrap.value && !newMenuWrap.value.contains(e.target as Node)) {
     closeNewMenu()
+  }
+  if (moreMenuWrap.value && !moreMenuWrap.value.contains(e.target as Node)) {
+    closeMoreMenu()
   }
 }
 
@@ -1311,7 +1399,8 @@ function closeTeammateTabs(teammateId: string): void {
 }
 
 // ── 新建按钮 + 下拉菜单（参考 openbot SidebarSearch 的 + 按钮）──
-.new-menu-wrap {
+.new-menu-wrap,
+.more-menu-wrap {
   position: relative;
   flex-shrink: 0;
 }

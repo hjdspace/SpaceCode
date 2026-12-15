@@ -17,12 +17,12 @@
     <div v-else class="settings-content">
       <div class="avatar-block">
         <TeammateAvatar
-          :seed="teammate.avatarSeed"
+          :seed="avatar.seed || teammate.avatarSeed"
           :hue="avatar.hue"
           :color="avatar.color"
           :shape="avatar.shape"
           :face="avatar.face"
-          :url="teammate.avatarUrl"
+          :url="avatar.url || null"
           :size="62"
           :label="form.name"
         />
@@ -38,6 +38,26 @@
       </div>
 
       <div v-if="avatarOpen" class="avatar-editor">
+        <div class="avatar-selects">
+          <label class="field compact">
+            <span class="field-label">{{ t('team.avatarSeed') }}</span>
+            <input
+              v-model="avatar.seed"
+              class="field-input"
+              spellcheck="false"
+              @blur="saveAvatarSeed"
+            />
+          </label>
+          <label class="field compact">
+            <span class="field-label">{{ t('team.avatarUrl') }}</span>
+            <input
+              v-model="avatar.url"
+              class="field-input"
+              spellcheck="false"
+              @blur="saveAvatarUrl"
+            />
+          </label>
+        </div>
         <div class="swatches">
           <button
             type="button"
@@ -469,6 +489,7 @@ import {
   TEAMMATE_AVATAR_HUES,
   TEAMMATE_AVATAR_HUE_COLORS,
   TEAMMATE_AVATAR_SHAPES,
+  isTeammateAvatarSeed,
   type TeammateAvatarFace,
   type TeammateAvatarHue,
   type TeammateAvatarShape,
@@ -505,11 +526,13 @@ const form = reactive({
 })
 
 const avatar = reactive<{
+  seed: string
+  url: string
   hue: TeammateAvatarHue | null
   color: string | null
   shape: TeammateAvatarShape | null
   face: TeammateAvatarFace | null
-}>({ hue: null, color: null, shape: null, face: null })
+}>({ seed: '', url: '', hue: null, color: null, shape: null, face: null })
 
 const avatarOpen = ref(false)
 const directoryDialogOpen = ref(false)
@@ -547,6 +570,8 @@ function syncFrom(teammateValue: TeammateSummary): void {
   form.directoryBindings = [...teammateValue.directoryBindings]
   form.skills = [...teammateValue.skills]
   form.mcpServers = [...teammateValue.mcpServers]
+  avatar.seed = teammateValue.avatarSeed
+  avatar.url = teammateValue.avatarUrl ?? ''
   avatar.hue = teammateValue.avatarHue
   avatar.color = teammateValue.avatarColor
   avatar.shape = teammateValue.avatarShape
@@ -962,6 +987,32 @@ function saveAvatar(): void {
     avatarShape: avatar.shape,
     avatarFace: avatar.face,
   })
+}
+
+/** 头像种子：空串表示恢复默认种子（主进程按 teammateId 生成）。 */
+function saveAvatarSeed(): void {
+  const tm = current()
+  if (!tm) return
+  const seed = avatar.seed.trim()
+  if (seed === tm.avatarSeed) return
+  // 与服务端同一约束（小写字母、数字、冒号、连字符），避免提交后只看到错误码
+  if (seed !== '' && !isTeammateAvatarSeed(seed)) {
+    avatar.seed = tm.avatarSeed
+    errorText.value = t('team.errors.invalidAvatar')
+    return
+  }
+  avatar.seed = seed
+  void savePatch({ avatarSeed: seed })
+}
+
+/** 头像图片 URL：空串落库为 null，回退到生成的头像。 */
+function saveAvatarUrl(): void {
+  const tm = current()
+  if (!tm) return
+  const url = avatar.url.trim()
+  if (url === (tm.avatarUrl ?? '')) return
+  avatar.url = url
+  void savePatch({ avatarUrl: url || null })
 }
 
 function setAvatarHue(hue: TeammateAvatarHue | null): void {

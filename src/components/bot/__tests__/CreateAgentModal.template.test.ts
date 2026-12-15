@@ -10,6 +10,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 const H = vi.hoisted(() => ({
   locale: 'zh-CN',
+  commands: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -34,10 +35,20 @@ vi.mock('@/services/electronAPI', () => ({
             agentPath: 'lib/architect.md',
             isInstalled: false,
             category: 'architect',
+            model: 'claude-opus-4',
+            skills: ['officecli'],
+            mcps: ['github'],
+            permission: 'acceptEdits',
           },
         ],
       })),
       getInstalled: vi.fn(async () => ({ agents: [] })),
+    },
+    team: {
+      command: vi.fn(async (command: Record<string, unknown>) => {
+        H.commands.push(command)
+        return { ok: true, value: { id: 'tm-1', name: 'x' } }
+      }),
     },
   },
 }))
@@ -77,5 +88,30 @@ describe('CreateAgentModal 内置模板中英文', () => {
 
     expect((wrapper.get('[data-testid="create-agent-name"]').element as HTMLInputElement).value).toBe('architect')
     expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('full prompt')
+  })
+
+  /**
+   * 「设置 → 个人助手团队」页删除后，模板导入只剩这里；原页面会带过来的
+   * 模型 / 技能 / MCP / 权限 / 角色标签都必须在创建命令里出现。
+   */
+  it('点选模板后创建命令带上模板的模型、技能、MCP、权限与角色标签', async () => {
+    H.locale = 'zh-CN'
+    H.commands = []
+    const wrapper = await mountAndUseFirstTemplate()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(H.commands).toHaveLength(1)
+    const command = H.commands[0] as {
+      teammate: Record<string, unknown>
+    }
+    expect(command.teammate).toMatchObject({
+      name: '系统架构师',
+      title: '负责系统设计、可扩展性与技术决策的软件架构专家',
+      model: 'claude-opus-4',
+      skills: ['officecli'],
+      mcpServers: ['github'],
+      permissionProfile: 'acceptEdits',
+    })
   })
 })

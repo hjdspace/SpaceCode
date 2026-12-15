@@ -182,6 +182,8 @@ import {
   type TeammateDraft,
   type TeammateSummary,
 } from '@/shared/channels/team'
+import { TEAMMATE_PERMISSION_PROFILES } from '@/shared/channels/team'
+import type { PermissionMode } from '@/shared/channels/claudeCode'
 import {
   TEAMMATE_AVATAR_HUES,
   TEAMMATE_AVATAR_HUE_COLORS,
@@ -204,6 +206,7 @@ const errorText = ref('')
 
 interface AgentFormState {
   name: string
+  title: string
   instructions: string
   avatarSeed: string
   avatarHue: TeammateAvatarHue | null
@@ -211,10 +214,14 @@ interface AgentFormState {
   avatarShape: null
   avatarFace: null
   model: string
+  skills: string[]
+  mcpServers: string[]
+  permissionProfile: PermissionMode
 }
 
 const form = reactive<AgentFormState>({
   name: '',
+  title: '',
   instructions: '',
   avatarSeed: 'new-agent:violet',
   avatarHue: null,
@@ -222,6 +229,9 @@ const form = reactive<AgentFormState>({
   avatarShape: null,
   avatarFace: null,
   model: '',
+  skills: [],
+  mcpServers: [],
+  permissionProfile: 'default',
 })
 
 const isZh = computed(() => String(locale.value).toLowerCase().startsWith('zh'))
@@ -329,10 +339,30 @@ function useTemplate(agent: AgentDef) {
   form.avatarSeed = templateSeed(agent)
   form.avatarShape = null
   form.avatarFace = null
+  // 原「设置 → 个人助手团队」页的模板导入会一并带过来的字段
+  form.model = agent.model || form.model
+  form.skills = [...(agent.skills ?? [])]
+  form.mcpServers = [...(agent.mcps ?? [])]
+  form.permissionProfile = permissionForAgent(agent)
+  form.title = templateTitle(agent)
+}
+
+/** 角色标签取描述首行（与原模板导入一致），上限由主进程校验。 */
+function templateTitle(agent: AgentDef): string {
+  const text = isZh.value ? (agent.descriptionZh || agent.description || '') : (agent.description || '')
+  return (text.split(/[\n。.]/)[0]?.trim() || agent.category || '').slice(0, 200)
 }
 
 function templateSeed(agent: AgentDef): string {
   return `template:${agent.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-').slice(0, 110)}`
+}
+
+/** 模板里的权限值域与队友档位一致时才采用，其余落回默认档位。 */
+function permissionForAgent(agent: AgentDef): PermissionMode {
+  const value = agent.permission
+  return (TEAMMATE_PERMISSION_PROFILES as readonly string[]).includes(value || '')
+    ? (value as PermissionMode)
+    : 'default'
 }
 
 function errorMessage(error: TeamErrorPayload): string {
@@ -342,6 +372,7 @@ function errorMessage(error: TeamErrorPayload): string {
 function buildDraft(): TeammateDraft {
   return {
     name: form.name.trim(),
+    title: form.title.trim() || undefined,
     instructions: form.instructions.trim() || undefined,
     model: form.model || settingsStore.getSonnetModel?.() || '',
     provider: settingsStore.provider,
@@ -350,6 +381,9 @@ function buildDraft(): TeammateDraft {
     avatarColor: form.avatarColor,
     avatarShape: form.avatarShape,
     avatarFace: form.avatarFace,
+    skills: form.skills,
+    mcpServers: form.mcpServers,
+    permissionProfile: form.permissionProfile,
   }
 }
 
