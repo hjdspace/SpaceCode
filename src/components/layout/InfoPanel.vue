@@ -7,7 +7,10 @@
       <PanelLauncher v-else-if="showLauncher" />
 
       <!-- Terminal: always mounted to preserve terminal state across panel switches -->
-      <TerminalPanel v-show="!showLauncher && mode === 'terminal'" class="info-terminal-panel" />
+      <div v-show="!showLauncher && mode === 'terminal'" class="info-terminal-wrapper">
+        <TerminalTabBar />
+        <TerminalPanel class="info-terminal-panel" />
+      </div>
 
       <!-- Non-terminal modes -->
       <template v-if="!showLauncher && mode !== 'terminal'">
@@ -196,6 +199,7 @@ import ArtifactsPanel from '../work/ArtifactsPanel.vue'
 import PreviewPanel from '../work/PreviewPanel.vue'
 import DesignFileWorkspace from '../design/DesignFileWorkspace.vue'
 import TerminalPanel from '../terminal/TerminalPanel.vue'
+import TerminalTabBar from '../terminal/TerminalTabBar.vue'
 import DiffViewer from '../common/DiffViewer.vue'
 import CodeViewer from '../common/CodeViewer.vue'
 import MarkdownViewer from '../common/MarkdownViewer.vue'
@@ -586,6 +590,13 @@ watch(() => appStore.webviewUrl, () => {
   flex-direction: column;
   min-height: 0;
   @include scrollbar-overlay;
+}
+
+.info-terminal-wrapper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .info-terminal-panel {
