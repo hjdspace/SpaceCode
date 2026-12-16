@@ -238,6 +238,7 @@
                 compact
                 :show-actions="false"
                 :enter-submits="false"
+                :show-next-reply="false"
                 :working-directory="effectiveWorkspace"
                 :model-value="form.model"
                 :permission-mode="form.permissionMode"

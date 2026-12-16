@@ -91,6 +91,7 @@ import {
   saveCollapsedProjects,
   COLLAPSED_INITIALIZED_KEY
 } from '@/utils/chat-list-utils'
+import { normalizeAbsolutePath } from '@/utils/normalizePath'
 
 const { t } = useI18n()
 
@@ -147,10 +148,15 @@ let _cachedProjectGroups: ReturnType<typeof groupSessionsByProject> | null = nul
 let _cachedSessionsKey = ''
 
 function buildProjectGroups(sessions: Session[]) {
-  // 生成缓存key：会话数量 + 第一条和最后一条会话ID
-  const key = sessions.length > 0
-    ? `${sessions.length}-${sessions[0]?.id}-${sessions[sessions.length - 1]?.id}`
-    : 'empty'
+  // 缓存键必须覆盖分组真正的输入：会话数量、每条会话的 id + 目录、以及登记的项目列表。
+  // 只比「数量 + 首尾 id」会漏掉中间会话原地换目录（switchWorkAssistant /
+  // 远端消息写入）与项目增删，命中的是过期分组 —— 表现为「刚添加的项目不出现」。
+  const key = [
+    props.currentProject,
+    `${sessions.length}`,
+    props.projects.join(','),
+    ...sessions.slice(0, MAX_TOTAL_SESSIONS).map(s => `${s.id}@${s.workingDirectory || ''}`),
+  ].join('|')
 
   if (_cachedProjectGroups && _cachedSessionsKey === key) {
     return _cachedProjectGroups
@@ -162,6 +168,21 @@ function buildProjectGroups(sessions: Session[]) {
     : sessions
 
   const groups = groupSessionsByProject(limitedSessions)
+
+  // 已登记但没有可见会话的项目也要出组头：侧栏是「添加项目」唯一的可见反馈，
+  // 只按会话分组会让「添加了目录、还没发消息」看起来像没生效。
+  const groupedDirs = new Set(groups.map(g => g.workingDirectory))
+  for (const project of props.projects) {
+    const dir = normalizeAbsolutePath(project || '')
+    if (!dir || groupedDirs.has(dir)) continue
+    groupedDirs.add(dir)
+    groups.push({
+      workingDirectory: dir,
+      displayName: dir.split(/[\\/]/).filter(Boolean).pop() || dir,
+      sessions: [],
+      latestUpdatedAt: 0,
+    })
+  }
 
   // Pin current project to top
   if (props.currentProject) {

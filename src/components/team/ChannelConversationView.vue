@@ -183,6 +183,7 @@
         :working-directory="effectiveDirectory"
         :show-work-gallery-action="false"
         :draft-scope="'none'"
+        :show-next-reply="false"
         appearance="im"
         :enable-teammate-mentions="true"
         :teammate-mentions="channelTeammateMentions"

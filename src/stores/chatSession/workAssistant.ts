@@ -143,7 +143,10 @@ export function createWorkAssistantSlice(deps: WorkAssistantSliceDeps) {
     const session = targetSessionId ? getSession(targetSessionId) : currentSession.value
     if (!session) return
 
-    const cwd = appStore.workWorkspace || appStore.projectRoot || undefined
+    // 会话自己的目录优先：用户可能刚在侧栏「添加项目」选了新目录，产物区（workWorkspace）
+    // 只是「以后新建会话」的默认值。让产物区盖掉已选目录，新项目就永远没有会话落进去，
+    // 侧栏也就永远不出现该项目组。
+    const cwd = session.workingDirectory || appStore.workWorkspace || appStore.projectRoot || undefined
 
     // 技能可用性校验 + 降级回退（与 startWorkAssistantSession 一致）
     let effectiveSkills = assistant.skills ? [...assistant.skills] : undefined

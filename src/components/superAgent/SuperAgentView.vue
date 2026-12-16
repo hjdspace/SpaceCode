@@ -196,6 +196,7 @@
         :placeholder="t('superAgent.composerPlaceholder')"
         :session-id="routerSessionId"
         :show-work-gallery-action="false"
+        :show-next-reply="false"
         :excluded-commands="routerExcludedCommands"
       >
         <!-- Agent 上下文行：工作区 / 目录 / 分支，挂在 composer 上方 -->

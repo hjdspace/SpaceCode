@@ -216,6 +216,13 @@
         </div>
         <div class="s-toggle-wrapper">
           <div class="s-toggle-info">
+            <span class="s-toggle-label">{{ $t('settings.aiNextReply') }}</span>
+            <span class="s-toggle-description">{{ $t('settings.aiNextReplyDesc') }}</span>
+          </div>
+          <input type="checkbox" class="s-toggle-switch" v-model="aiNextReplyEnabled" />
+        </div>
+        <div class="s-toggle-wrapper">
+          <div class="s-toggle-info">
             <span class="s-toggle-label">{{ $t('settings.skillsManagerEntry') }}</span>
             <span class="s-toggle-description">{{ $t('settings.skillsManagerEntryDesc') }}</span>
           </div>
@@ -330,6 +337,15 @@ const aiSessionTitleEnabled = computed({
   get: () => settingsStore.aiSessionTitleEnabled,
   set: (val: boolean) => {
     settingsStore.aiSessionTitleEnabled = val
+    settingsStore.saveSettings()
+    emit('change')
+  }
+})
+
+const aiNextReplyEnabled = computed({
+  get: () => settingsStore.aiNextReplyEnabled,
+  set: (val: boolean) => {
+    settingsStore.aiNextReplyEnabled = val
     settingsStore.saveSettings()
     emit('change')
   }

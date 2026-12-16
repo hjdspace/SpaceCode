@@ -28,6 +28,7 @@
       :is-sending="isLoading"
       :disabled="isLoading"
       :placeholder="t('design.emptyChatHint')"
+      :show-next-reply="false"
     >
       <!-- toolbar 左侧扩展：模板选择器 -->
       <template #toolbar-extra>

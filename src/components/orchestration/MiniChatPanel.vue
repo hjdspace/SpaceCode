@@ -28,6 +28,7 @@
         :working-directory="workingDirectory"
         :placeholder="inputPlaceholder"
         :session-id="sessionId"
+        :show-next-reply="false"
       />
     </div>
   </div>
@@ -358,10 +359,6 @@ function handleRewind(_message: Message) {
   :deep(.optimize-btn) {
     width: 26px;
     height: 26px;
-  }
-
-  :deep(.textarea-wrapper.has-optimize-btn) {
-    padding-right: 30px;
   }
 
   :deep(.context-toolbar-row) {

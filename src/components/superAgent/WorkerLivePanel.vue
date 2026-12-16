@@ -72,6 +72,7 @@
       :placeholder="t('superAgent.worker.composerPlaceholder')"
       :show-work-gallery-action="false"
       :show-open-project-action="false"
+      :show-next-reply="false"
       @send="handleWorkerSend"
     />
   </section>

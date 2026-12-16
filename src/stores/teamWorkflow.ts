@@ -25,6 +25,14 @@ function unknownError(): TeamErrorPayload {
   }
 }
 
+/**
+ * 送进 IPC 前剥掉 Vue 的响应式 Proxy：contextBridge 的结构化克隆遇到 Proxy
+ * 会直接抛 “An object could not be cloned”。graph 只含 JSON 可表示的值。
+ */
+function toPlainGraph(graph: WorkflowGraph): WorkflowGraph {
+  return JSON.parse(JSON.stringify(graph)) as WorkflowGraph
+}
+
 export const useTeamWorkflowStore = defineStore('teamWorkflow', () => {
   const workflows = ref<WorkflowSummary[]>([])
   const selectedId = ref<string | null>(null)
@@ -69,7 +77,7 @@ export const useTeamWorkflowStore = defineStore('teamWorkflow', () => {
       const result = await api.team.command({
         type: 'team.workflow.create',
         name,
-        ...(graph ? { graph } : { steps }),
+        ...(graph ? { graph: toPlainGraph(graph) } : { steps }),
       })
       if (!result.ok) {
         lastError.value = result.error
@@ -101,7 +109,7 @@ export const useTeamWorkflowStore = defineStore('teamWorkflow', () => {
         workflowId,
         name: patch.name,
         steps: patch.steps,
-        graph: patch.graph,
+        graph: patch.graph ? toPlainGraph(patch.graph) : undefined,
       })
       if (!result.ok) {
         lastError.value = result.error

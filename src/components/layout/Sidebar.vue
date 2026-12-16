@@ -267,7 +267,7 @@
               :active-id="sessionStore.currentSessionId || undefined"
               :active-streaming-sessions="streamingSessions"
               :pending-approval-sessions="pendingApprovalSessions"
-              :projects="sessionStore.allProjects"
+              :projects="sidebarProjects"
               :current-project="sessionStore.currentProjectRoot"
               :show-remove-button="true"
               :loading-session-id="switchingSession"
@@ -421,6 +421,7 @@ import { isH5Mode, h5ApiClient } from '@/services/h5ApiClient'
 import { useOpenProjectWorkflow } from '@/composables/useOpenProjectWorkflow'
 import { useFileToChat } from '@/composables/useFileToChat'
 import { pathsEqual } from '@/utils/recentProjectRoots'
+import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { useDialog } from '@/composables/useDialog'
 
 const FileTree = defineAsyncComponent(() => import('../explorer/FileTree.vue'))
@@ -462,6 +463,19 @@ const filteredSessions = computed(() => {
   const query = sessionSearchQuery.value.trim().toLowerCase()
   if (!query) return byMode
   return byMode.filter(s => s.title.toLowerCase().includes(query))
+})
+
+/**
+ * 侧栏要渲染的项目：登记过的项目减去已归档工作区。
+ * 搜索态只列出有命中的项目 —— 否则「搜索 A」会带出全部空项目组头。
+ */
+const sidebarProjects = computed(() => {
+  const projects = sessionStore.allProjects.filter(p => !sessionStore.isWorkspaceArchived(p))
+  if (!sessionSearchQuery.value.trim()) return projects
+  const withMatches = new Set(
+    filteredSessions.value.map(s => normalizeAbsolutePath(s.workingDirectory || '')),
+  )
+  return projects.filter(p => withMatches.has(normalizeAbsolutePath(p)))
 })
 
 // Work 工作区目录显示名

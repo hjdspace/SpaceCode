@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   getTurnCheckpoints: vi.fn().mockResolvedValue({ ok: true, checkpoints: [], error: null }),
   getTurnRewindPreviewFiles: vi.fn().mockResolvedValue({ ok: true, files: [], error: null }),
   rewindTurn: vi.fn().mockResolvedValue({ ok: true, error: null }),
+  installLocal: vi.fn().mockResolvedValue({ success: true }),
 }))
 
 vi.mock('@/services/electronAPI', () => ({
@@ -44,7 +45,7 @@ vi.mock('@/services/electronAPI', () => ({
     },
     image: null,
     agents: { install: vi.fn().mockResolvedValue({ success: true }) },
-    skills: { installLocal: vi.fn().mockResolvedValue({ success: true }) },
+    skills: { installLocal: mocks.installLocal },
     trace: { event: mocks.traceEvent },
     session: {
       getTurnCheckpoints: mocks.getTurnCheckpoints,
@@ -575,13 +576,34 @@ describe('chatSession canSwitchWorkingDirectory', () => {
 })
 
 describe('chatSession switchWorkAssistant', () => {
-  it('rebinds the empty session to the workspace its skills were just installed into', async () => {
+  it('installs skills into the session directory and never drags the session to the work workspace', async () => {
     const { normalizeAbsolutePath } = await import('@/utils/normalizePath')
     const { useAppStore } = await import('../app')
     const app = useAppStore()
     const store = await loadStore()
-    const session = store.createSession('Work', 'D:/old')
+    // 用户刚在侧栏「添加项目」选了新目录，产物区仍是旧目录
+    const session = store.createSession('Work', 'D:/just-added')
     session.mode = 'work'
+    app.setWorkWorkspace('D:/workspace')
+
+    await store.switchWorkAssistant({ name: 'Docx Writer', skills: ['docx'] })
+
+    // 产物区只决定「以后的空会话默认去哪」，不得覆盖用户显式选中的目录，
+    // 否则新项目永远没有会话落进去，侧栏也就永远不出现该项目组。
+    expect(session.workingDirectory).toBe(normalizeAbsolutePath('D:/just-added'))
+    expect(session.assistantId).toBe('Docx Writer')
+    // 技能装到会话真正运行的那个目录（安装用的是写入前的原始字符串）
+    expect(mocks.installLocal).toHaveBeenCalledWith('docx', 'project', 'D:/just-added')
+  })
+
+  it('falls back to the work workspace when the session carries no directory', async () => {
+    const { normalizeAbsolutePath } = await import('@/utils/normalizePath')
+    const { useAppStore } = await import('../app')
+    const app = useAppStore()
+    const store = await loadStore()
+    const session = store.createSession('Work')
+    session.mode = 'work'
+    session.workingDirectory = undefined
     app.setWorkWorkspace('D:/workspace')
 
     await store.switchWorkAssistant({ name: 'Docx Writer' })
