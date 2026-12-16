@@ -161,4 +161,19 @@ describe('ChatContextToolbar 工作区锁定', () => {
     await btn.trigger('mouseenter')
     expect(hintText()).toContain('当前会话的工作目录不变')
   })
+
+  it('code 模式显示当前会话的真实目录，而不是 app 级 projectRoot', async () => {
+    const app = useAppStore()
+    app.setMode('code')
+    addSession('code', 'D:/AI/SpaceCode', false)
+    // app 级项目根指向另一个项目：引擎 cwd 来自会话快照，徽章必须报会话的
+    app.setProjectRoot('D:/AI/PiBot')
+
+    const w = await mountToolbar()
+
+    // 只显示 projectRoot 时会出现「写着 PiBot、消息却落进 SpaceCode」，
+    // 而且此时选 SpaceCode 还会被 isCurrent 判成“已经是当前项目”而 no-op
+    expect(projectTrigger(w).text()).toContain('SpaceCode')
+    expect(projectTrigger(w).text()).not.toContain('PiBot')
+  })
 })

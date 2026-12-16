@@ -840,6 +840,7 @@ describe('会话控制面', () => {
       engineSessionId: null,
       status: 'active',
       isRunning: true,
+      cwd: '/workspace',
       engineVersion: '1.3.0',
       engineVersionCompatible: true,
       // 没选过模式的会话：意图为空，verified 只能报 null（default 在 Pi 侧没有闸可验）
@@ -896,8 +897,8 @@ describe('会话控制面', () => {
     FakePiProcess.instances[1].engineVersionCompatible = null
 
     expect(pool.getActiveSessions()).toEqual([
-      { sessionId: 'seed-0', engineSessionId: null, status: 'idle', isRunning: true, engineVersion: '1.3.0', engineVersionCompatible: true, permissionMode: undefined, permissionModeVerified: null, agentApplied: null },
-      { sessionId: 'seed-1', engineSessionId: null, status: 'idle', isRunning: false, engineVersion: null, engineVersionCompatible: null, permissionMode: undefined, permissionModeVerified: null, agentApplied: null },
+      { sessionId: 'seed-0', engineSessionId: null, status: 'idle', isRunning: true, cwd: '/workspace', engineVersion: '1.3.0', engineVersionCompatible: true, permissionMode: undefined, permissionModeVerified: null, agentApplied: null },
+      { sessionId: 'seed-1', engineSessionId: null, status: 'idle', isRunning: false, cwd: '/workspace', engineVersion: null, engineVersionCompatible: null, permissionMode: undefined, permissionModeVerified: null, agentApplied: null },
     ])
     expect(pool.getActiveCount()).toBe(1)
   })

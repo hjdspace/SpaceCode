@@ -202,6 +202,8 @@ export class ClaudeCodeEngine implements IEngine {
       engineSessionId: status.engineSessionId,
       status: status.status,
       isRunning: status.isRunning,
+      cwd: status.cwd,
+      warmed: status.warmed,
       permissionMode: status.permissionMode as PermissionMode | undefined,
       permissionModeVerified: status.permissionModeVerified,
     }
@@ -213,6 +215,8 @@ export class ClaudeCodeEngine implements IEngine {
       engineSessionId: s.engineSessionId,
       status: s.status,
       isRunning: s.isRunning,
+      cwd: s.cwd,
+      warmed: s.warmed,
       permissionMode: s.permissionMode as PermissionMode | undefined,
       permissionModeVerified: s.permissionModeVerified,
     }))

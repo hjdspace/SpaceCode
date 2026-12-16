@@ -188,6 +188,24 @@ describe('chatSession deleteSession', () => {
     expect(store.currentSessionId).toBeNull()
   })
 
+  it('moves the project pointer onto the successor so the next 新对话 does not inherit the deleted directory', async () => {
+    const { useAppStore } = await import('../app')
+    const app = useAppStore()
+    const store = await loadStore()
+    store.createSession('Keep', 'D:/AI/SpaceCode', 'sc')
+    store.createSession('Old', 'D:/AI/PiBot', 'pi') // pi is current
+    store.switchProject('D:/AI/PiBot')
+    expect(store.currentProjectRoot).toBe('D:\\AI\\PiBot')
+
+    await store.deleteSession('pi')
+
+    // createSession 的目录来自 currentProjectRoot：指针留在被删会话的目录上，
+    // 下一条「新对话」就会在用户已经看不见的项目里跑起来。
+    expect(store.currentSessionId).toBe('sc')
+    expect(store.currentProjectRoot).toBe('D:/AI/SpaceCode')
+    expect(app.projectRoot).toBe('D:/AI/SpaceCode')
+  })
+
   it('does not select a router session when the last normal chat is deleted', async () => {
     const store = await loadStore()
     const chat = store.createSession('Chat', 'D:/repo')

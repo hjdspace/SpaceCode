@@ -54,6 +54,13 @@ export interface SessionStatusInfo {
   engineSessionId: string | null
   status: ProcessStatus
   isRunning: boolean
+  /** 进程 spawn 时的工作目录（见 EngineSessionStatus.cwd）。 */
+  cwd: string
+  /**
+   * 是否「预热拉起且还没转发过任何用户消息」。只有这种进程可以按新目录重起 ——
+   * 一旦跑过回合，转录就落在旧目录下了。
+   */
+  warmed: boolean
   permissionMode?: string
   /**
    * 引擎侧是否已确认运行在 permissionMode（用户意图）上。
@@ -710,6 +717,8 @@ export class ClaudeCodeProcessPool {
       engineSessionId: proc.engineSessionId,
       status: proc.status,
       isRunning: proc.isRunning(),
+      cwd: proc.config.cwd,
+      warmed: this.warmedSessions.has(sessionId),
       permissionMode: proc.currentPermissionMode,
       permissionModeVerified: proc.permissionModeVerified
     }
@@ -721,6 +730,8 @@ export class ClaudeCodeProcessPool {
       engineSessionId: proc.engineSessionId,
       status: proc.status,
       isRunning: proc.isRunning(),
+      cwd: proc.config.cwd,
+      warmed: this.warmedSessions.has(proc.sessionId),
       permissionMode: proc.currentPermissionMode,
       permissionModeVerified: proc.permissionModeVerified
     }))

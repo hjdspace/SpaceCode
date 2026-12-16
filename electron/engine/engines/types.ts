@@ -130,6 +130,18 @@ export interface EngineSessionStatus {
   engineSessionId: string | null
   status: 'starting' | 'active' | 'idle' | 'suspended' | 'exited'
   isRunning: boolean
+  /**
+   * 进程真正 spawn 时使用的工作目录。引擎只在这一刻认目录（相对路径解析、
+   * JSONL 落在哪个项目目录），之后改会话记录都到不了运行中的进程 —— 渲染层
+   * 靠它判断「记录说的目录」和「引擎实际读的目录」是否已经漂移。
+   * null/undefined = 该引擎不报或还没起过进程。
+   */
+  cwd?: string | null
+  /**
+   * 进程是预热拉起的、且从未转发过任何用户消息。这种进程没有历史要保，
+   * 渲染层可以按新的工作目录直接重起它。
+   */
+  warmed?: boolean
   permissionMode?: PermissionMode
   /** 引擎是否已确认运行在 permissionMode 上；null/undefined = 无从核验，按 spawn 参数采信 */
   permissionModeVerified?: boolean | null

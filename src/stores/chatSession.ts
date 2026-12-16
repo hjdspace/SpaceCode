@@ -24,6 +24,7 @@ import {
 } from './chatSession/hydrationRetention'
 import { useSplitLayoutStore } from './splitLayout'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
+import { pathsEqual } from '@/utils/recentProjectRoots'
 import { collectAutoArchiveIds, getArchivedAt } from '@/utils/sessionArchive'
 import { buildStartupFingerprint, diffStartupConfig } from '@/utils/sessionStartup'
 import {
@@ -943,6 +944,14 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     const desiredEngine = session.engineType ?? settingsStore.engineType
     const desiredEngineSource = session.engineSource ?? settingsStore.engineSource
     const status = await claudeCode.getSessionStatus(sessionId)
+    // 引擎只在 spawn 那一刻认工作目录：进程起来之后再改会话记录，它收不到。
+    // 记录与进程实际目录一旦不一致（新建会话时指针漂移、切项目、恢复历史），
+    // 必须在这里对账 —— 否则接下来的工具会一直读写旧项目，界面却写着新项目。
+    // 只认「用户选过 / 本次显式指定」的目录：currentProjectRoot 只是指针，兜底算出的
+    // 目录（api.getCwd()、'/'）不参与对账，也不回写进记录（与下方 cwd 兜底链同口径）。
+    const intendedCwd = normalizeAbsolutePath(overrides?.cwd || session.workingDirectory || '')
+    const engineCwd = typeof status?.cwd === 'string' ? normalizeAbsolutePath(status.cwd) : ''
+    const cwdDrifted = !!intendedCwd && !!engineCwd && !pathsEqual(intendedCwd, engineCwd)
     if (status?.isRunning) {
       const currentEngine = session.engineType
       const currentEngineSource = session.engineSource
@@ -969,11 +978,33 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         // 会话类型变化（理论上不会）也会触发一次重启对齐。
         teamAgentTeammateId: session.sessionType === 'teammateDm' ? session.dmTeammateId : undefined,
       }
+      // 换目录能不能安全重起，只看进程有没有真正跑过用户消息：预热进程的转录
+      // 还是空的，换个目录重起不丢东西；调用方显式指定了 cwd 也一样 —— 那是它
+      // 自己已经承担了「旧目录的历史带不过去」的判断（见 useDesignSession）。
+      // 跑过回合的会话转录落在旧项目目录下，--resume 在新目录找不到它 ——
+      // 那种情况记录服从引擎，不再硬搬，界面据此显示引擎的真实目录。
+      let cwdRestart = false
+      if (cwdDrifted) {
+        if (opts?.warmup) {
+          // 预热只做顺势拉起，对账留给真正发送时。
+          logger.info('ChatStore', `initClaudeCodeSession: warmup skipped, running session is in another cwd (${engineCwd} → ${intendedCwd}) | id=${sessionId.slice(0, 8)}`)
+          return
+        }
+        if (status.warmed === true || overrides?.cwd) {
+          cwdRestart = true
+          logger.info('ChatStore', `initClaudeCodeSession: running session is in another cwd (${engineCwd} → ${intendedCwd}), restarting | id=${sessionId.slice(0, 8)}`)
+        } else {
+          logger.warn('ChatStore', `initClaudeCodeSession: running session has history in another cwd (${engineCwd} ≠ ${intendedCwd}), aligning the record to the engine | id=${sessionId.slice(0, 8)}`)
+          session.workingDirectory = engineCwd
+          saveToStorage()
+        }
+      }
       const restartReasons = [
         engineChanged ? `engine(${currentEngine}→${desiredEngine})` : '',
         engineSourceChanged ? `engineSource(${currentEngineSource}→${desiredEngineSource})` : '',
         providerChanged ? 'provider' : '',
         baseUrlChanged ? 'baseUrl' : '',
+        cwdRestart ? `cwd(${engineCwd}→${intendedCwd})` : '',
         ...diffStartupConfig(session.startupFingerprint, desiredStartup),
       ].filter(Boolean)
       if (restartReasons.length > 0) {
@@ -990,7 +1021,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         } catch (e) {
           logger.warn('ChatStore', `initClaudeCodeSession: stop failed before engine switch | id=${sessionId.slice(0, 8)}`, { error: String(e) })
         }
-        session._resumeSessionId = resumeId || undefined
+        // 换目录时不能带旧目录的 resume id：CLI 按 cwd 找项目目录，新目录下没有那份转录。
+        session._resumeSessionId = cwdRestart ? undefined : (resumeId || undefined)
       } else {
         logger.info('ChatStore', `initClaudeCodeSession: session already running | id=${sessionId.slice(0, 8)}`)
         // 已在运行的会话：若后端模式与用户偏好不一致，则下发用户偏好
@@ -1636,6 +1668,14 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       if (!removed?.ephemeral) rememberDeletedSession(sessionId)
       if (currentSessionId.value === sessionId) {
         currentSessionId.value = normalSessions.value[0]?.id || null
+        // 删掉当前会话后，「新对话」跟着指针走（createSession 读 currentProjectRoot）。
+        // 指针留在被删会话的目录上，下一次「新对话」就会在用户看着的另一个项目里
+        // 悄悄跑起来 —— 与 selectSession 同口径，落到接棒会话的目录。
+        const next = getSession(currentSessionId.value)
+        if (next?.workingDirectory) {
+          currentProjectRoot.value = next.workingDirectory
+          appStore.setProjectRoot(next.workingDirectory)
+        }
       }
       hydratedSessionIds.delete(sessionId)
       needsHydrationIds.delete(sessionId)

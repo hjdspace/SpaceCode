@@ -275,7 +275,7 @@ export class ImServer {
   private async handleListRecentProjects(res: ServerResponse): Promise<void> {
     try {
       const sessions = engineGateway.getActiveSessions()
-      const projects = sessions.map((s: { sessionId: string; cwd?: string }) => ({
+      const projects = sessions.map((s: { sessionId: string; cwd?: string | null }) => ({
         name: s.cwd ? s.cwd.split(/[/\\]/).pop() ?? s.cwd : 'unknown',
         path: s.cwd ?? '',
       }))

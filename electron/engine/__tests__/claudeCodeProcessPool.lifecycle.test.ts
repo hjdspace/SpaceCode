@@ -637,8 +637,24 @@ describe('状态查询', () => {
       engineSessionId: 'engine-1',
       status: 'active',
       isRunning: true,
+      // spawn 时的 cwd 必须回给渲染层：引擎只在 spawn 那一刻认目录，
+      // 记录与它不一致时就靠这个字段判断要不要重起
+      cwd: '/repo',
+      warmed: false,
       permissionMode: 'plan',
     })
+  })
+
+  it('warmed 反映「预热拉起且还没转发过用户消息」', async () => {
+    const pool = new ClaudeCodeProcessPool()
+    await pool.startSession(SID, baseConfig({ warmed: true }))
+
+    expect(pool.getSessionStatus(SID)).toMatchObject({ cwd: '/repo', warmed: true })
+
+    await pool.sendMessage(SID, 'hello')
+
+    // 用过就不再是预热进程：它的转录已经落在当前目录下，不能按新目录随意重起
+    expect(pool.getSessionStatus(SID)).toMatchObject({ warmed: false })
   })
 
   it('getActiveSessions 列出全部会话', async () => {

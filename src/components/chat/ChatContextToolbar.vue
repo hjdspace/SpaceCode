@@ -183,7 +183,10 @@ const currentWorkspacePath = computed(() => {
   // 工具栏必须显示会话的真实目录，否则切了产物区会看起来"切不动"。
   if (isWorkMode.value) return sessionStore.currentSession?.workingDirectory || appStore.workWorkspace
   if (isDesignMode.value) return designStore.designWorkspace
-  return appStore.projectRoot
+  // code 模式同理：引擎 cwd 来自会话快照，不是 app 级 projectRoot。只显示 projectRoot
+  // 会出现「底部写着 A 项目、消息却落进 B 项目」—— 而且此时选 A 还会被 isCurrent 判成
+  // “已经是当前项目”直接 no-op，用户根本切不回来。
+  return sessionStore.currentSession?.workingDirectory || appStore.projectRoot
 })
 
 /**

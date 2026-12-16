@@ -646,14 +646,89 @@ describe('chat session startup', () => {
     mocks.getSessionStatus.mockResolvedValueOnce({ isRunning: false })
     await store.initClaudeCodeSession(session.id, { systemPrompt: 'OLD', agent: 'ui-ux-pro-max' })
 
-    mocks.getSessionStatus.mockResolvedValueOnce({ isRunning: true, engineSessionId: 'engine-in-old-dir' })
+    mocks.getSessionStatus.mockResolvedValueOnce({ isRunning: true, engineSessionId: 'engine-in-old-dir', cwd: '/tmp/old' })
     await store.initClaudeCodeSession(session.id, { systemPrompt: 'NEW', cwd: '/tmp/new', agent: 'ui-ux-pro-max' })
 
-    // 现状钉死（不在本票修复范围）：引擎按 cwd 解析 ~/.claude/projects/<sanitized-cwd>/<id>.jsonl，
-    // 在新目录里找不到旧目录的 transcript，--resume 会静默落空 → 切目录即丢上下文。
+    // 引擎按 cwd 解析 ~/.claude/projects/<sanitized-cwd>/<id>.jsonl，在新目录里找不到
+    // 旧目录的 transcript，--resume 会静默落空。换目录的重起必须丢掉这个 id。
+    expect(mocks.stop).toHaveBeenCalledTimes(1)
     expect(mocks.startSession).toHaveBeenLastCalledWith(session.id, expect.objectContaining({
       cwd: '/tmp/new',
-      resumeSessionId: 'engine-in-old-dir',
+      resumeSessionId: undefined,
     }))
+  })
+
+  // ── cwd 与进程实际目录对账 ──
+  // 引擎只在 spawn 时认 cwd，进程起来之后再改会话记录它收不到。不对账的表现是
+  // 「输入框底部写着 A 项目，LLM 却一直在读 B 项目」。
+
+  it('预热进程拉起在别的目录：发送时按记录目录重起，不把旧目录的历史交接过去', async () => {
+    const { useSettingsStore } = await import('../settings')
+    const settings = useSettingsStore()
+    settings.authMethod = 'anthropic_compatible'
+    settings.anthropicConfig = { baseUrl: '', apiKey: 'key-A', haikuModel: '', sonnetModel: 'claude-sonnet', opusModel: '' }
+    const { useChatSessionStore } = await import('../chatSession')
+    const store = useChatSessionStore()
+    const session = store.createSession('Chat', 'D:/AI/SpaceCode', 'cwd-warm-drift')
+
+    // 先正常起一次，把指纹与 provider 快照写齐 —— 下面只看 cwd 这一个变量
+    mocks.getSessionStatus.mockResolvedValueOnce({ isRunning: false })
+    await store.initClaudeCodeSession(session.id)
+    mocks.stop.mockClear()
+    mocks.startSession.mockClear()
+
+    // 预热那一次 spawn 拿到的是旧指针（PiBot），用户随后把项目切到了 SpaceCode
+    mocks.getSessionStatus.mockResolvedValueOnce({
+      isRunning: true, warmed: true, cwd: 'D:/AI/PiBot', engineSessionId: 'engine-in-pibot',
+    })
+    await store.initClaudeCodeSession(session.id)
+
+    expect(mocks.stop).toHaveBeenCalledTimes(1)
+    expect(mocks.startSession).toHaveBeenLastCalledWith(session.id, expect.objectContaining({
+      cwd: 'D:\\AI\\SpaceCode',
+      resumeSessionId: undefined,
+    }))
+    expect(session.workingDirectory).toBe('D:/AI/SpaceCode')
+  })
+
+  it('跑过回合的进程在别的目录：记录服从引擎，既不重启也不把目录硬搬过去', async () => {
+    const { useSettingsStore } = await import('../settings')
+    const settings = useSettingsStore()
+    settings.authMethod = 'anthropic_compatible'
+    settings.anthropicConfig = { baseUrl: '', apiKey: 'key-A', haikuModel: '', sonnetModel: 'claude-sonnet', opusModel: '' }
+    const { useChatSessionStore } = await import('../chatSession')
+    const store = useChatSessionStore()
+    const session = store.createSession('Chat', 'D:/AI/SpaceCode', 'cwd-used-drift')
+
+    mocks.getSessionStatus.mockResolvedValueOnce({ isRunning: false })
+    await store.initClaudeCodeSession(session.id)
+    mocks.stop.mockClear()
+    mocks.startSession.mockClear()
+
+    mocks.getSessionStatus.mockResolvedValueOnce({
+      isRunning: true, warmed: false, cwd: 'D:/AI/PiBot', engineSessionId: 'engine-in-pibot',
+    })
+    await store.initClaudeCodeSession(session.id)
+
+    // 转录已经落在 PiBot 目录下了，换目录等于 --resume 找不到它
+    expect(mocks.stop).not.toHaveBeenCalled()
+    expect(mocks.startSession).not.toHaveBeenCalled()
+    expect(session.workingDirectory).toBe('D:\\AI\\PiBot')
+  })
+
+  it('warmup 不对账 cwd：运行中进程在别的目录时只跳过，不重启', async () => {
+    const { useSettingsStore } = await import('../settings')
+    const settings = useSettingsStore()
+    settings.authMethod = 'anthropic_compatible'
+    settings.anthropicConfig = { baseUrl: '', apiKey: 'key-A', haikuModel: '', sonnetModel: 'claude-sonnet', opusModel: '' }
+    const { useChatSessionStore } = await import('../chatSession')
+    const store = useChatSessionStore()
+    const session = store.createSession('Chat', 'D:/AI/SpaceCode', 'cwd-warmup-drift')
+
+    mocks.getSessionStatus.mockResolvedValue({ isRunning: true, warmed: true, cwd: 'D:/AI/PiBot' })
+    await store.initClaudeCodeSession(session.id, undefined, { warmup: true })
+
+    expect(mocks.stop).not.toHaveBeenCalled()
+    expect(mocks.startSession).not.toHaveBeenCalled()
   })
 })

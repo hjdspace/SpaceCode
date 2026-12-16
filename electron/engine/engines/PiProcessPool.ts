@@ -86,6 +86,7 @@ export class PiProcessPool {
       engineSessionId: null,
       status: proc.status,
       isRunning: proc.isRunning(),
+      cwd: proc.config.cwd,
       engineVersion: proc.engineVersion,
       engineVersionCompatible: proc.engineVersionCompatible,
       permissionMode: intent,
