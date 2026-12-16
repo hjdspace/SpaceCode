@@ -619,7 +619,11 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
 
     const s = sink.get(sessionId)
     if (s) {
-      s.processStatus = 'exited'
+      // 回合失败（限流 / 网络 / 上游 5xx）不等于引擎进程死了：回合收口后进程只是回到
+      // idle，与用户中止路径一致。误标 exited 会让侧边栏把活着的会话显示成已退出，
+      // 并让 activateSession 走「重新 init」而不是复用进程。真正的进程退出由
+      // handleExit / init 失败负责标记。
+      s.processStatus = 'idle'
       sink.persist(sessionId)
     }
 
@@ -656,9 +660,29 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
         ? `Process exited with code ${exitCode}: ${detail}`
         : `Process exited with code ${exitCode}`
       handleError(sessionId, ts, new Error(msg))
+      // 进程真的非零退出 —— 这才是 exited 的来源。handleError 会把回合按失败收口成
+      // idle（引擎仍活着的假设），这里必须以 exit 事实覆盖。
+      const s = sink.get(sessionId)
+      if (s) {
+        s.processStatus = 'exited'
+        sink.persist(sessionId)
+      }
       return
     }
   }
 
-  return { handleResult, handleError, handleExit }
+  /**
+   * 引擎有任何真实产出（助手消息 / 工具调用 / 流事件）时调用。
+   *
+   * 「空转 result 后 120s 没有后续 result」只是"引擎这一轮什么都没做"的推断；
+   * 一旦有产出就说明推断不成立。长工具（npm build 实测 9 分钟）期间渲染层收不到
+   * result，若只按时间判死，会把一个正在跑工具的健康回合误报成
+   * "engine produced no output"，并提前结算 turn —— 之后引擎再产出的事件就落到
+   * 一个已经结束的回合上，用户重发还会和引擎里排队的 prompt 抢同一个会话。
+   */
+  const noteTurnActivity = (sessionId: string) => {
+    disarmNoOpResultFallback(sessionId)
+  }
+
+  return { handleResult, handleError, handleExit, noteTurnActivity }
 }

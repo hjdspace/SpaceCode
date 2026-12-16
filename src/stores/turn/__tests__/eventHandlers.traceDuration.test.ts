@@ -158,6 +158,45 @@ describe('assistant_turn trace 事件的耗时字段', () => {
     expect(reportError).toHaveBeenCalled()
   })
 
+  it('请求失败只收口回合，进程回到 idle 而不是 exited', async () => {
+    const classified: ClassifiedError = {
+      category: ErrorCategory.UNKNOWN,
+      title: '请求失败',
+      message: '请求失败',
+      technicalDetail: 'bad request',
+      retryable: false,
+      originalError: new Error('bad request'),
+      timestamp: BASE,
+    }
+    vi.spyOn(errorHandler, 'classifyError').mockReturnValue(classified)
+    vi.spyOn(errorHandler, 'handleError').mockReturnValue(classified)
+
+    const fake = await startTurn('sess-fail-status')
+    fake.fire('onError', { sessionId: 'sess-fail-status', data: { message: 'bad request' } })
+
+    // 限流 / 网络 / 上游 5xx 时进程还在，只是回到 idle；exited 只能来自进程生命周期事件。
+    expect(useChatSessionStore().getSession('sess-fail-status')?.processStatus).toBe('idle')
+  })
+
+  it('引擎进程非零退出仍然标记 exited（exited 的真实来源）', async () => {
+    const classified: ClassifiedError = {
+      category: ErrorCategory.UNKNOWN,
+      title: '进程退出',
+      message: '进程退出',
+      technicalDetail: 'exit code 1',
+      retryable: false,
+      originalError: new Error('exit code 1'),
+      timestamp: BASE,
+    }
+    vi.spyOn(errorHandler, 'classifyError').mockReturnValue(classified)
+    vi.spyOn(errorHandler, 'handleError').mockReturnValue(classified)
+
+    const fake = await startTurn('sess-exit-status')
+    fake.fire('onExit', { sessionId: 'sess-exit-status', data: { code: 1, stderr: 'boom' } })
+
+    expect(useChatSessionStore().getSession('sess-exit-status')?.processStatus).toBe('exited')
+  })
+
   it('started 事件不带耗时（回合尚未结束，不能显示成 0ms）', async () => {
     await startTurn('sess-dur-started')
 

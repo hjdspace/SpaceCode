@@ -412,6 +412,9 @@ export const claudeCodeNamespace = defineNamespace({
     onSystem: { channel: 'system', args: [] as unknown as [data: EngineEvent] },
     onToolUse: { channel: 'tool_use', args: [] as unknown as [data: EngineEvent] },
     onToolResult: { channel: 'tool_result', args: [] as unknown as [data: EngineEvent] },
+    // 长工具的 30s 心跳（引擎侧 tool_progress）。不是 UI 内容，只用来证明「引擎还在干活」：
+    // 回合活性 / 兜底计时器需要它，否则长工具会被当成引擎沉默。
+    onToolProgress: { channel: 'tool_progress', args: [] as unknown as [data: EngineEvent] },
     onResult: { channel: 'result', args: [] as unknown as [data: EngineEvent] },
     onStreamEvent: { channel: 'stream_event', args: [] as unknown as [data: EngineEvent] },
     onLog: { channel: 'log', args: [] as unknown as [data: EngineLogEvent] },

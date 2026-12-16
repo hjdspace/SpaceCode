@@ -332,6 +332,11 @@ export interface EventReducer {
   handleResult: (sessionId: string, ts: TurnState, result: EngineResultPayload) => void
   handleError: (sessionId: string, ts: TurnState, error: unknown) => void
   handleExit: (sessionId: string, ts: TurnState, data: number | null | { code?: number | null; signal?: string | null; stderr?: string }) => void
+  /**
+   * 引擎有真实产出时通知收口域：撤销"空转 result 后无后续"的兜底计时器。
+   * 计时器只该在引擎彻底沉默时生效，不能把长工具运行当成沉默。
+   */
+  noteTurnActivity: (sessionId: string) => void
   /** 上下文压缩帧（system / /compact 回显文本）的消费入口。 */
   compaction: CompactionHandlers
 }

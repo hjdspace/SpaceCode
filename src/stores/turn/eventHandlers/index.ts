@@ -84,7 +84,7 @@ export function createEventHandlers(opts: EventReducerOptions): EventReducer {
   const { handleAssistant } = createAssistantHandlers(ctx)
   const { handleToolUse, handleToolResult } = createToolHandlers(ctx)
   const { handleRemoteUserMessage, handleUser } = createUserHandlers(ctx)
-  const { handleResult, handleError, handleExit } = createTurnEndHandlers(ctx)
+  const { handleResult, handleError, handleExit, noteTurnActivity } = createTurnEndHandlers(ctx)
   const compaction = createCompactionHandlers(ctx)
 
   return {
@@ -97,6 +97,7 @@ export function createEventHandlers(opts: EventReducerOptions): EventReducer {
     handleResult,
     handleError,
     handleExit,
+    noteTurnActivity,
     compaction,
   }
 }

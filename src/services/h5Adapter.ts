@@ -219,6 +219,9 @@ export function createH5Adapter(): ElectronClaudeCodeAPI {
     onToolResult: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('tool_result', callback),
 
+    onToolProgress: (callback: (data: { sessionId: string; data: unknown }) => void) =>
+      h5WebSocketClient.on('tool_progress', callback),
+
     onResult: (callback: (data: { sessionId: string; data: unknown }) => void) =>
       h5WebSocketClient.on('result', callback),
 

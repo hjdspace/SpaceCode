@@ -1637,6 +1637,8 @@ export function useTurnStore(injectedApi?: unknown) {
       claudeCodeApi.onStreamEvent((event) => {
         // ★ 不在此处清除重试状态：stream_event 可能是 CLI 初始化 / 系统消息等
         // 非 LLM 事件，过早清除会导致重试计数永远不递增（无限重试 bug）。
+        // 引擎在动 → 撤销空转 result 的"无后续"兜底计时器（长工具期间不能按时间判死）。
+        handlers.noteTurnActivity(event.sessionId)
         const ts = ensureTurn(event.sessionId)
         if (ts.settled) return
         handleStreamEvent(event.sessionId, ts, event.data as EngineStreamEventPayload)
@@ -1645,6 +1647,8 @@ export function useTurnStore(injectedApi?: unknown) {
         const data = event.data as EngineAssistantPayload
         // 助手消息开始流动 = 引擎早已就绪，「启动引擎中」阶段到此为止
         engineStartingSessions.value.delete(event.sessionId)
+        // 子智能体的产出同样证明引擎没沉默：先撤销兜底计时器再分流。
+        handlers.noteTurnActivity(event.sessionId)
         if (isTeammateRawMessage(data)) {
           sessionStore.recordTeammateMessage(data, event.sessionId)
           return
@@ -1668,6 +1672,8 @@ export function useTurnStore(injectedApi?: unknown) {
       })
       claudeCodeApi.onToolUse((event) => {
         const data = event.data as EngineToolUsePayload
+        // 工具开始执行 = 引擎在本轮有真实动作；长工具期间不会有 result。
+        handlers.noteTurnActivity(event.sessionId)
         if (isTeammateRawMessage(data)) {
           sessionStore.recordTeammateMessage(data, event.sessionId)
           return
@@ -1684,6 +1690,8 @@ export function useTurnStore(injectedApi?: unknown) {
       })
       claudeCodeApi.onToolResult((event) => {
         const data = event.data as EngineToolResultPayload
+        // 工具回包 = 回合仍在推进，不能按沉默判死。
+        handlers.noteTurnActivity(event.sessionId)
         if (isTeammateRawMessage(data)) {
           sessionStore.recordTeammateMessage(data, event.sessionId)
           return
@@ -1696,6 +1704,12 @@ export function useTurnStore(injectedApi?: unknown) {
         if (!ts || ts.settled) return
         handleToolResult(event.sessionId, ts, data)
       })
+      if (typeof claudeCodeApi.onToolProgress === 'function') {
+        claudeCodeApi.onToolProgress((event) => {
+          // 长工具每 30s 的心跳：只用来证明回合还在推进，不产生任何 UI 内容。
+          handlers.noteTurnActivity(event.sessionId)
+        })
+      }
       claudeCodeApi.onUser((event) => {
         // user 帧要么是 h5 远端推送（__h5RemoteUserMessage）要么是引擎 user 消息，
         // 两者字段不相交，取交集承载两种读法。
