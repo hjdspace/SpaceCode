@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { openTeamDatabase, type TeamDatabase } from '../database'
 import { createTeamService } from '../service'
 import {
@@ -110,6 +110,9 @@ const BASE_DRAFT: TeammateDraft = {
   avatarSeed: 'teammate:scout',
   skills: ['my-skill', 'officecli'],
 }
+
+/** 平台相关的绝对路径：目录绑定校验用的是 path.isAbsolute，Windows 盘符在 Linux 上不成立。 */
+const ABS_DIR = resolve('work')
 
 beforeEach(() => {
   savedMcp.length = 0
@@ -373,7 +376,7 @@ describe('template export and import', () => {
       now: () => new Date('2026-12-13T00:00:00.000Z'),
       newTeammateId: () => 'tm-1',
     })
-    service.execute({ type: 'team.teammate.create', teammate: { ...BASE_DRAFT, directoryBindings: ['C:\\work'] } })
+    service.execute({ type: 'team.teammate.create', teammate: { ...BASE_DRAFT, directoryBindings: [ABS_DIR] } })
     service.execute({ type: 'team.memory.remember', teammateId: 'tm-1', text: 'User prefers terse replies', inclusion: 'essential' })
 
     const path = join(source.dir, 'template.json')
@@ -388,7 +391,8 @@ describe('template export and import', () => {
       { name: 'officecli', markdown: SKILLS['officecli'] },
     ])
     expect(JSON.stringify(raw)).not.toContain('User prefers terse replies')
-    expect(JSON.stringify(raw)).not.toContain('C:\\\\work')
+    // 模板导出不含目录绑定：用 JSON 转义后的形式断言（Windows 反斜杠会被二次转义）
+    expect(JSON.stringify(raw)).not.toContain(JSON.stringify(ABS_DIR))
 
     const targetDir = makeTempDir()
     const targetDb = openTeamDatabase({ userDataDir: targetDir })
