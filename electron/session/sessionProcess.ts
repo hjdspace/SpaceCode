@@ -146,6 +146,33 @@ const PROXY_HAIKU_MODEL = 'claude-haiku-4-8'
 const MAX_INLINE_ARGS_LENGTH = 24_000
 const MAX_STDERR_BUFFER_LENGTH = 8 * 1024
 
+/**
+ * 会话 spawn 最多为 officecli 的用户级同步等这么久。
+ *
+ * 那次同步要跑两个 `officecli --version` 子进程（各 33MB），在 Windows 上会吃
+ * 杀毒软件的文件扫描。正常 1–2s，但实测过一次 155s 的挂起：它和启动期的
+ * ensureOfficeCliInstalled 共用一个 in-flight promise，导致「重启后首条消息」
+ * 整段卡在宿主准备阶段。同步本身是最佳努力（拷贝/升级用户目录里的副本），
+ * 不该拥有拖住引擎启动的权力 —— 超时后放行，后台继续跑。
+ */
+const OFFICE_CLI_SYNC_WAIT_MS = 3_000
+
+/**
+ * 最佳努力的前置步骤最多等这么久：超时或失败都返回 null，让调用方按"没等到"降级。
+ * 底层 promise 不被取消（后台继续完成），只是不再占用 spawn 路径。
+ */
+function waitAtMost<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms)
+    ;(timer as { unref?: () => void }).unref?.()
+    const settle = (value: T | null) => {
+      clearTimeout(timer)
+      resolve(value)
+    }
+    promise.then(settle, () => settle(null))
+  })
+}
+
 export interface SessionConfig {
   cwd: string
   model?: string
@@ -2148,11 +2175,15 @@ export class SessionProcess extends EventEmitter {
     // launch pins every session to that version forever. Await the shared async sync so
     // the file is there before the first Bash tool call without blocking the event loop.
     const officeCliInstallDir = getOfficeCliInstallDir()
-    const officeCliSync = await syncInstalledOfficeCli()
-    if (officeCliSync.copied) {
+    // 有预算地等：同步挂住（探测二进制被 AV 扫描、后台 install 没结束）时不能让
+    // spawn 一起挂。超时后路径照常注入，后台的拷贝完成后对后续 Bash 调用生效。
+    const officeCliSync = await waitAtMost(syncInstalledOfficeCli(), OFFICE_CLI_SYNC_WAIT_MS)
+    if (officeCliSync?.copied) {
       info('SessionProcess', `[${this.sessionId.slice(0, 8)}] Synced officecli binary | reason=${officeCliSync.reason} | version=${officeCliSync.bundledVersion}`)
-    } else if (officeCliSync.reason === 'copy-failed') {
+    } else if (officeCliSync?.reason === 'copy-failed') {
       warn('SessionProcess', `[${this.sessionId.slice(0, 8)}] Failed to sync officecli binary | ${officeCliSync.bundledVersion} → ${officeCliSync.installedVersion}`)
+    } else if (!officeCliSync) {
+      warn('SessionProcess', `[${this.sessionId.slice(0, 8)}] officecli sync still pending after ${OFFICE_CLI_SYNC_WAIT_MS}ms — spawning without waiting`)
     }
 
     // Inject ~/.officecli/bin into PATH

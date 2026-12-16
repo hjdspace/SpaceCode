@@ -91,13 +91,13 @@ const officeCli = vi.hoisted(() => ({
     reason: 'up-to-date' as string,
     bundledVersion: '1.0.157' as string | null,
     installedVersion: '1.0.157' as string | null,
-  },
+  } as unknown,
 }))
 vi.mock('../../tools/officeCliService', () => ({
   getOfficeCliInstallDir: () => '/office/bin',
   syncInstalledOfficeCli: () => {
     officeCli.syncCalls++
-    return officeCli.result
+    return Promise.resolve(officeCli.result)
   },
 }))
 
@@ -165,6 +165,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
   for (const k of ENV_KEYS) {
     if (savedEnv[k] === undefined) delete process.env[k]
@@ -316,6 +317,18 @@ describe('buildEnv — tool directory PATH injection', () => {
     const env = await buildEnv({ provider: 'anthropic' })
     expect(officeCli.syncCalls).toBe(1)
     expect(env.PATH?.split(path.delimiter)[0]).toBe('/office/bin')
+  })
+
+  it('gives up waiting for a hung officecli sync instead of blocking the spawn', async () => {
+    // 实测故障：officecli --version 探测被 Windows 杀毒扫描卡住 155s，而启动期的
+    // ensureOfficeCliInstalled 与这里共用同一个 in-flight promise —— 引擎 spawn
+    // 整段被一个最佳努力的二进制同步拖住。等待必须有预算。
+    officeCli.result = new Promise(() => {})
+    vi.useFakeTimers()
+    const pending = buildEnv({ provider: 'anthropic' })
+    await vi.advanceTimersByTimeAsync(5_000)
+    const env = await pending
+    expect(env.LLM_PROVIDER).toBe('anthropic')
   })
 
   it('prepends the RTK bin dir only when the RTK binary is actually installed', async () => {
