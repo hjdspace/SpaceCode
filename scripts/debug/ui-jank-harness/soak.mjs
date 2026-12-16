@@ -14,6 +14,7 @@
 //   --duration 0         采样时长（分钟），0 = 直到 Ctrl+C
 //   --out <path>         采样 JSONL 输出路径（默认只打印摘要）
 //   --match <regex>      匹配空间主进程的进程名正则（默认 SpaceCode|electron）
+//   --pid <n>            只采指定根 PID 的进程树（避免混入其它 electron/SpaceCode 实例）
 //   --log <path>         可选：应用日志文件，统计采样窗口内新增的 Window unresponsive 行
 //   --once               只采一次后退出（用于冒烟 / 画当前基线）
 
@@ -35,6 +36,7 @@ function parseArgs(argv) {
     duration: 0,
     out: '',
     match: 'SpaceCode|electron',
+    pid: 0,
     log: '',
     once: false,
     label: 'soak',
@@ -47,7 +49,7 @@ function parseArgs(argv) {
     else if (a.startsWith('--')) {
       const key = a.slice(2)
       const value = argv[++i]
-      if (key === 'port' || key === 'interval' || key === 'duration') out[key] = Number(value)
+      if (key === 'port' || key === 'interval' || key === 'duration' || key === 'pid') out[key] = Number(value)
       else if (key in out) out[key] = value
     }
   }
@@ -110,8 +112,13 @@ async function connectRenderer(port) {
 const PS_SAMPLE = String.raw`
 $ErrorActionPreference = 'SilentlyContinue'
 $match = '__MATCH__'
+$pidArg = __PID__
 $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name
-$roots = @($all | Where-Object { $_.Name -match $match } | ForEach-Object { [int]$_.ProcessId })
+if ($pidArg -gt 0) {
+  $roots = @($pidArg)
+} else {
+  $roots = @($all | Where-Object { $_.Name -match $match } | ForEach-Object { [int]$_.ProcessId })
+}
 $ids = New-Object 'System.Collections.Generic.HashSet[int]'
 foreach ($r in $roots) { [void]$ids.Add($r) }
 $changed = $true
@@ -178,7 +185,9 @@ $mem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory | Select-Object -Fi
 function sampleOs() {
   if (process.platform !== 'win32') return Promise.resolve(null)
   return new Promise((resolve) => {
-    const script = PS_SAMPLE.replace('__MATCH__', args.match.replace(/'/g, "''"))
+    const script = PS_SAMPLE
+      .replace('__MATCH__', args.match.replace(/'/g, "''"))
+      .replace('__PID__', String(Math.max(0, Math.floor(Number(args.pid) || 0))))
     const encoded = Buffer.from(script, 'utf16le').toString('base64')
     execFile(
       'powershell.exe',
