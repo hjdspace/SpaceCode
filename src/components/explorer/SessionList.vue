@@ -95,8 +95,11 @@ import { normalizeAbsolutePath } from '@/utils/normalizePath'
 
 const { t } = useI18n()
 
+// 组内超过 10 条截断成「展开更多」—— 这是唯一的渲染上限。不设全局会话数上限：
+// 曾有 slice(0, 100) 的静默全局截断，100 名开外的项目组整组消失、搜索也搜不到，
+// 用户无法分辨「会话被隐藏」还是「真没有会话」（#174）。DOM 规模由每组 10 条
+// 兜底（组数 = 项目数，量级远小于会话数），不需要第二层全局截断。
 const SESSION_TRUNCATE_LIMIT = 10
-const MAX_TOTAL_SESSIONS = 100 // 全局最大会话数限制
 
 interface Props {
   sessions: Session[]
@@ -155,19 +158,14 @@ function buildProjectGroups(sessions: Session[]) {
     props.currentProject,
     `${sessions.length}`,
     props.projects.join(','),
-    ...sessions.slice(0, MAX_TOTAL_SESSIONS).map(s => `${s.id}@${s.workingDirectory || ''}`),
+    ...sessions.map(s => `${s.id}@${s.workingDirectory || ''}`),
   ].join('|')
 
   if (_cachedProjectGroups && _cachedSessionsKey === key) {
     return _cachedProjectGroups
   }
 
-  // 限制总会话数，避免DOM膨胀
-  const limitedSessions = sessions.length > MAX_TOTAL_SESSIONS
-    ? sessions.slice(0, MAX_TOTAL_SESSIONS)
-    : sessions
-
-  const groups = groupSessionsByProject(limitedSessions)
+  const groups = groupSessionsByProject(sessions)
 
   // 已登记但没有可见会话的项目也要出组头：侧栏是「添加项目」唯一的可见反馈，
   // 只按会话分组会让「添加了目录、还没发消息」看起来像没生效。
