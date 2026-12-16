@@ -5,12 +5,14 @@ const {
   switchProjectSpy,
   selectSessionSpy,
   createSessionSpy,
+  unarchiveWorkspaceSpy,
   state,
 } = vi.hoisted(() => ({
   setProjectRootSpy: vi.fn(),
   switchProjectSpy: vi.fn(),
   selectSessionSpy: vi.fn(),
   createSessionSpy: vi.fn(),
+  unarchiveWorkspaceSpy: vi.fn(),
   state: { sessions: [] as Array<{ id: string; workingDirectory?: string; updatedAt?: number }> },
 }))
 
@@ -41,6 +43,8 @@ vi.mock('@/stores/chatSession', () => ({
     createSession: createSessionSpy,
     selectSession: selectSessionSpy,
     sessions: state.sessions,
+    // 显式打开目录 = 用户主动找回，必须解除归档，否则新会话仍被整组隐藏。
+    unarchiveWorkspace: unarchiveWorkspaceSpy,
   }),
 }))
 
@@ -70,5 +74,11 @@ describe('useOpenProjectWorkflow.openProjectByPath', () => {
 
     expect(selectSessionSpy).not.toHaveBeenCalled()
     expect(createSessionSpy).toHaveBeenCalledWith('common.newChat', 'D:\\AI\\SpaceCode')
+  })
+
+  it('打开已归档的目录会先解除归档，新建的会话才不会被整组藏起来', () => {
+    useOpenProjectWorkflow().openProjectByPath('D:/AI/SpaceCode')
+
+    expect(unarchiveWorkspaceSpy).toHaveBeenCalledWith('D:\\AI\\SpaceCode')
   })
 })

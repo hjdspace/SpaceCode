@@ -42,6 +42,9 @@ export function useOpenProjectWorkflow() {
       const folderPath = result.filePaths[0]
       appStore.setProjectRoot(folderPath)
       recordRecentProjectRoot(folderPath)
+      // 用户重新添加一个曾被归档的目录：这一步是显式的找回动作，必须解除归档，
+      // 否则新会话仍被 normalSessions 的归档过滤整组藏起来（无归档时静默返回 false）。
+      sessionStore.unarchiveWorkspace(folderPath)
       sessionStore.addProject(folderPath)
       syncProjectRootToSettings(folderPath)
       sessionStore.createSession(t('common.newChat'), folderPath)
@@ -64,6 +67,8 @@ export function useOpenProjectWorkflow() {
       const projectPath = normalizeAbsolutePath(path)
       appStore.setProjectRoot(projectPath)
       recordRecentProjectRoot(projectPath)
+      // 同 openProjectFromPicker：显式打开一个目录也要解除归档。
+      sessionStore.unarchiveWorkspace(projectPath)
       sessionStore.addProject(projectPath)
       sessionStore.switchProject(projectPath)
       syncProjectRootToSettings(projectPath)
