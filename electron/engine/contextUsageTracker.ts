@@ -17,7 +17,7 @@ import {
   type ContextUsageRuntimeState,
   type RawRuntimeUsage,
 } from '@/shared/contextUsage'
-import { getContextWindowForModel } from '@/utils/contextUsage'
+import { getContextWindowForModel, getMaxOutputTokensForModel } from '@/utils/contextUsage'
 import { parseCompactDisplayTokens } from '@/utils/compactDisplay'
 import {
   createCompactionGuard,
@@ -76,14 +76,24 @@ function normalizeUsage(value: unknown): ContextApiUsage | null {
   return normalizeRuntimeUsage(asRecord(value) as RawRuntimeUsage | null)
 }
 
+/**
+ * 合并同一 API 调用的两次 usage 帧：message_start 给输入侧，message_delta 给最终值。
+ *
+ * message_delta 报出正数的字段就是最终口径，必须覆盖 message_start —— 后者只是占位：
+ * 兼容网关的代理层会按 chars/4 估算把整个 prompt 塞进 input_tokens（实测 1.01M vs 真实
+ * 20.9k+642.6k 缓存）。原先逐字段取 Math.max 会让估算值赢下真实值，再经
+ * getContextFillFromApiUsage 的嵌套口径判据误判，芯片直接顶到窗口 100%、还误触发自动压缩。
+ * 字段保持「新值为正才覆盖」的语义：message_delta 对这些字段会发显式 0。
+ */
 function mergeUsage(base: ContextApiUsage, delta: ContextApiUsage): ContextApiUsage {
+  const keepPositive = (next: number, prev: number): number => (next > 0 ? next : prev)
   return {
-    input_tokens: Math.max(base.input_tokens, delta.input_tokens),
-    output_tokens: Math.max(base.output_tokens, delta.output_tokens),
-    cache_read_input_tokens: Math.max(base.cache_read_input_tokens, delta.cache_read_input_tokens),
-    cache_creation_input_tokens: Math.max(
-      base.cache_creation_input_tokens,
+    input_tokens: keepPositive(delta.input_tokens, base.input_tokens),
+    output_tokens: keepPositive(delta.output_tokens, base.output_tokens),
+    cache_read_input_tokens: keepPositive(delta.cache_read_input_tokens, base.cache_read_input_tokens),
+    cache_creation_input_tokens: keepPositive(
       delta.cache_creation_input_tokens,
+      base.cache_creation_input_tokens,
     ),
   }
 }
@@ -331,6 +341,17 @@ export class ContextUsageTracker {
   private recordUsage(record: SessionRecord, usage: ContextApiUsage): void {
     const total = usageFillTokens(usage)
     if (total <= 0) return
+    // 单次调用的上下文占用不可能超过「窗口 + 本次输出上限」：prompt 本身受窗口约束，
+    // 多出来的只有本次生成的 output。超过这个上限的样本是坏的（兼容网关把累计 prompt
+    // 数塞进 input_tokens），采信它会让芯片钉在 100% 并误触发自动压缩 —— 跳过这一帧，
+    // 保留上一次可信读数。
+    const maxPlausibleFill = record.contextWindow + getMaxOutputTokensForModel(record.model)
+    if (total > maxPlausibleFill) {
+      this.deps.warn?.(
+        `implausible usage sample ignored | sid=${record.sessionId} | fill=${total} > ${maxPlausibleFill}`,
+      )
+      return
+    }
     record.totalTokens = total
     record.isEstimated = false
     record.updatedAt = this.now()

@@ -23,8 +23,10 @@ function createHarness(overrides: Partial<{
   isSessionRunning: (sessionId: string) => boolean
   hasSession: (sessionId: string) => boolean
   sendCompact: (sessionId: string) => Promise<void>
+  contextWindow: number
 }> = {}) {
   const states: ContextUsageRuntimeState[] = []
+  const warnings: string[] = []
   const sendCompact = vi.fn(overrides.sendCompact ?? (async () => {}))
   const timers: Array<{ fn: () => void; handle: unknown }> = []
   const tracker = new ContextUsageTracker({
@@ -42,14 +44,18 @@ function createHarness(overrides: Partial<{
       const at = timers.findIndex(timer => timer.handle === handle)
       if (at >= 0) timers.splice(at, 1)
     },
-    warn: () => {},
+    warn: (message) => warnings.push(message),
   })
-  tracker.noteSessionStart(SID, { model: 'claude-sonnet-4-6', contextWindow: WINDOW })
+  tracker.noteSessionStart(SID, {
+    model: 'claude-sonnet-4-6',
+    contextWindow: overrides.contextWindow ?? WINDOW,
+  })
   return {
     tracker,
     sendCompact,
     states,
     timers,
+    warnings,
     fireTimers: () => {
       const pending = [...timers]
       timers.length = 0
@@ -86,6 +92,42 @@ describe('ContextUsageTracker — 用量落账', () => {
     emitUsage(tracker, 90_000, 5_000, 88_000)
 
     expect(tracker.getState(SID)?.totalTokens).toBe(95_000)
+  })
+
+  it('message_start 的估算输入不覆盖 message_delta 的真实值（代理按 chars/4 塞占位）', () => {
+    const { tracker } = createHarness({ contextWindow: 1_000_000 })
+    // 实测样本（会话 b7023953）：代理把估算的 1,013,484 塞进 message_start，
+    // 同一次调用的 message_delta 才报真实值 input 20,898 + cache_read 642,560。
+    tracker.handleEvent(SID, 'stream_event', {
+      type: 'message_start',
+      message: { usage: usage(1_013_484, 0) },
+    })
+    tracker.handleEvent(SID, 'stream_event', {
+      event: { type: 'message_delta', usage: usage(20_898, 5_846, 642_560) },
+    })
+
+    const state = tracker.getState(SID)
+    // 原生口径 = 20,898 + 642,560 + 5,846；估算值若胜出会被当成嵌套口径算出 100%
+    expect(state?.totalTokens).toBe(669_304)
+    expect(state?.percentage).toBe(67)
+  })
+
+  it('超过窗口 + 输出上限的坏样本被丢弃，保留上一次读数', () => {
+    const { tracker, warnings } = createHarness()
+    emitUsage(tracker, 60_000, 5_000)
+    expect(tracker.getState(SID)?.totalTokens).toBe(65_000)
+
+    // 兼容网关的累计 prompt 数：远超 200k 窗口
+    tracker.handleEvent(SID, 'stream_event', {
+      type: 'message_start',
+      message: { usage: usage(1_082_277, 0) },
+    })
+    tracker.handleEvent(SID, 'stream_event', {
+      event: { type: 'message_delta', usage: usage(0, 400) },
+    })
+
+    expect(tracker.getState(SID)?.totalTokens).toBe(65_000)
+    expect(warnings.some(message => message.includes('implausible usage sample'))).toBe(true)
   })
 
   it('没有流式帧时 assistant 帧兜底（pi 的 message_end）', () => {
