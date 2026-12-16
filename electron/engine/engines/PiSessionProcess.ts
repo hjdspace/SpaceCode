@@ -16,6 +16,7 @@ import { redactArgsForLog } from '../../infra/redactArgs'
 import {
   killTree as engineKillTree,
 } from '../../session/engineChildProcess'
+import { forgetEngineProcess, recordEngineProcess } from '../engineProcessLedger'
 import { toBase64ImagePayload } from '../../session/imageContentBlock'
 import { engineBlockedError } from '@/shared/engineErrors'
 import { readSideTaskContextFile, discardSideTaskContextFile } from '../../session/transcriptDigest'
@@ -312,6 +313,14 @@ export class PiSessionProcess extends EventEmitter {
         stdio: ['pipe', 'pipe', 'pipe'],
       })
 
+      // 台账：崩溃 / 被强杀时 before-quit 不会执行，只有这份记录能让下次启动
+      // 找到并清掉这个 CLI（Windows 上父进程死亡不带走子进程）。pid 存成局部量，
+      // exit 闭包不能再去读可能已被置空的 this._process。
+      const procPid = this._process.pid
+      if (procPid) {
+        recordEngineProcess({ pid: procPid, sessionId: this.sessionId, startedAtMs: Date.now(), engine: 'pi' })
+      }
+
       this._process.stdout?.on('data', (data: Buffer | string) => {
         this._stdoutBuffer += typeof data === 'string' ? data : this._stdoutDecoder.write(data)
 
@@ -345,6 +354,7 @@ export class PiSessionProcess extends EventEmitter {
 
       this._process.on('exit', (code, signal) => {
         removeTempFiles(spawnArtifacts)
+        forgetEngineProcess(procPid)
         info('PiSessionProcess', `[${this.sessionId.slice(0, 8)}] Process exited with code ${code}${signal ? ` | signal=${signal}` : ''}`)
         this.status = 'exited'
         this._isProcessing = false
@@ -365,6 +375,10 @@ export class PiSessionProcess extends EventEmitter {
         // 进程没了，还没答的对话框就永远收不到回帧：先收账再发 exit，
         // 否则界面留着一张谁也点不动的卡片，而扩展那侧早就散了 (#54)。
         this.cancelPendingExtensionDialogs('process_exit')
+
+        // 进程都没了，在飞的工具不可能再回报结果：不清掉的话这条会话
+        // 永远 canSafelySuspend()=false，空闲回收对它彻底失效（Claude 侧同源 bug）。
+        this._pendingToolCalls.clear()
 
         this.emit('exit', code, signal, this._stderrBuffer.trim())
       })
@@ -847,6 +861,8 @@ export class PiSessionProcess extends EventEmitter {
     // 在 stdin 关掉之前把在飞的对话框结掉：回帧要写进这条管道，晚一步就只写在空气里。
     // 恢复后 pi 不会重发这些帧，所以它们是随这次挂起一起过期了，不是「用户拒了」。
     this.cancelPendingExtensionDialogs('suspended')
+    // 挂起 = 主动收掉进程：台账立刻注销，别等异步 exit（更别让下次启动再杀一遍）
+    forgetEngineProcess(proc.pid)
     proc.stdin?.end()
     this._process = null
   }
@@ -861,6 +877,8 @@ export class PiSessionProcess extends EventEmitter {
     // 底下那个 exit 监听器随后也会扫一遍，map 已空，重复调用没有副作用。
     this.cancelPendingExtensionDialogs('process_exit')
     if (this._process) {
+      // 先注销再拆树：pid 为 null 时 forget 本身是空操作
+      forgetEngineProcess(this._process.pid)
       engineKillTree(this._process, `PiSessionProcess[${this.sessionId.slice(0, 8)}]`)
       this._process = null
     }

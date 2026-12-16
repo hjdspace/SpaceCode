@@ -89,7 +89,7 @@ describe('启动清扫', () => {
     return { startedAtMs, commandLine }
   }
 
-  function seed(records: Array<{ pid: number; sessionId: string; startedAtMs: number }>): void {
+  function seed(records: Array<{ pid: number; sessionId: string; startedAtMs: number; engine?: 'claude-code' | 'pi' }>): void {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'engine-processes.json'), JSON.stringify({ version: 1, processes: records }), 'utf8')
   }
@@ -194,14 +194,14 @@ describe('启动清扫', () => {
     expect(readProcessInfo).not.toHaveBeenCalled()
   })
 
-  it('非 Windows 上保留台账、不杀也不清（没有创建时刻来源）', async () => {
+  it('没有可用进程枚举的平台（如 freebsd）保留台账、不杀也不清', async () => {
     ledger.configureEngineProcessLedger({ dir, enableWatchdog: false })
     seed([{ pid: 521, sessionId: 's1', startedAtMs: 1_000_000 }])
     const killTree = vi.fn()
     const readProcessInfo = vi.fn(async () => new Map<number, never>())
 
     const result = await ledger.sweepStaleEngineProcesses({
-      platform: 'linux',
+      platform: 'freebsd',
       readProcessInfo,
       killTree,
     })
@@ -212,6 +212,28 @@ describe('启动清扫', () => {
     // 记录必须还在：否则 macOS/Linux 上的孤儿永远失去线索
     const onDisk = JSON.parse(readFileSync(join(dir, 'engine-processes.json'), 'utf8'))
     expect(onDisk.processes.map((r: { pid: number }) => r.pid)).toEqual([521])
+  })
+
+  it('按记录的引擎类型选指纹：pi 会话认 --mode rpc', async () => {
+    ledger.configureEngineProcessLedger({ dir, enableWatchdog: false })
+    seed([
+      { pid: 531, sessionId: 's1', startedAtMs: 1_000_000, engine: 'pi' },
+      { pid: 532, sessionId: 's2', startedAtMs: 1_000_000 },
+    ])
+    const killTree = vi.fn()
+
+    const result = await ledger.sweepStaleEngineProcesses({
+      platform: 'win32',
+      readProcessInfo: async () => new Map([
+        [531, live(1_000_100, 'node /app/cli.js --mode rpc --provider openai')],
+        // 老记录没有 engine 字段：按 claude-code 处理，pi 的命令行对不上，不能杀
+        [532, live(1_000_100, 'node /app/cli.js --mode rpc --provider openai')],
+      ]),
+      killTree,
+    })
+
+    expect(killTree.mock.calls).toEqual([[531]])
+    expect(result).toEqual({ swept: 1, skipped: 1 })
   })
 
   it('一次枚举覆盖所有记录（不按 pid 逐个起 powershell）', async () => {
@@ -267,6 +289,19 @@ describe('同步退出兜底', () => {
     const second = ledger.installEngineProcessExitGuard()
 
     expect(second).toBe(first)
+  })
+})
+
+describe('ps etime 解析', () => {
+  it('三种形状都换算成毫秒', () => {
+    expect(ledger.parsePosixElapsedMs('05:23')).toBe((5 * 60 + 23) * 1000)
+    expect(ledger.parsePosixElapsedMs('01:05:23')).toBe((3600 + 5 * 60 + 23) * 1000)
+    expect(ledger.parsePosixElapsedMs('2-01:05:23')).toBe(((2 * 24 + 1) * 3600 + 5 * 60 + 23) * 1000)
+  })
+
+  it('非法输入返回 null（整行跳过，不瞎猜）', () => {
+    expect(ledger.parsePosixElapsedMs('')).toBeNull()
+    expect(ledger.parsePosixElapsedMs('n/a')).toBeNull()
   })
 })
 

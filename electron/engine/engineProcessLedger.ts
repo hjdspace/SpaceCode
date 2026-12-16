@@ -29,7 +29,11 @@ export interface EngineProcessRecord {
   sessionId: string
   /** spawn 成功时刻（epoch ms）；用于在清扫时识别「这个 pid 已经换了主人」。 */
   startedAtMs: number
+  /** 哪个引擎拉起的；决定清扫时的命令行指纹（老记录缺省按 claude-code 处理）。 */
+  engine?: EngineKind
 }
+
+export type EngineKind = 'claude-code' | 'pi'
 
 export interface EngineProcessLedgerOptions {
   dir: string
@@ -141,9 +145,10 @@ export async function sweepStaleEngineProcesses(deps: SweepDeps = {}): Promise<S
     return { swept: 0, skipped: 0 }
   }
 
-  // 非 Windows 没有创建时刻来源：保留台账（宁可不清），别把记录白白抹掉
-  if ((deps.platform ?? process.platform) !== 'win32') {
-    warn('EngineLedger', `Skipping stale engine sweep: unsupported platform | pending=${stale.length}`)
+  // 既没有 Win32 的 CIM、也没有 POSIX 的 ps：保留台账（宁可不清），别把记录白白抹掉
+  const platform = deps.platform ?? process.platform
+  if (platform !== 'win32' && platform !== 'darwin' && platform !== 'linux') {
+    warn('EngineLedger', `Skipping stale engine sweep: unsupported platform=${platform} | pending=${stale.length}`)
     return { swept: 0, skipped: 0 }
   }
 
@@ -280,21 +285,73 @@ export function listWindowsProcessInfo(pids: readonly number[]): Promise<Map<num
 }
 
 /**
- * 引擎会话进程的命令行指纹：buildArgs 对 Claude 引擎恒定带这两个参数
- * （见 sessionProcess.buildArgs）。只靠 pid + 创建时间不够 —— 崩溃后两分钟内
- * 重启时，系统可能已把同一个 pid 分给别的进程，必须再确认它确实是引擎。
+ * 各引擎会话进程的命令行指纹：只靠 pid + 创建时间不够 —— 崩溃后很快重启时，
+ * 系统可能已把同一个 pid 分给别的进程，必须再确认它确实是引擎。
  */
-const ENGINE_COMMAND_MARKERS = ['--input-format stream-json', '--output-format stream-json']
+const ENGINE_COMMAND_MARKERS: Record<EngineKind, readonly string[]> = {
+  // sessionProcess.buildArgs 对 Claude 引擎恒定带这两个参数
+  'claude-code': ['--input-format stream-json', '--output-format stream-json'],
+  // PiSessionProcess 恒定以 `--mode rpc` 起 pi CLI
+  pi: ['--mode rpc'],
+}
 
 function looksLikeOurEngineProcess(record: EngineProcessRecord, info: LiveProcessInfo): boolean {
   if (Math.abs(info.startedAtMs - record.startedAtMs) > START_TIME_TOLERANCE_MS) return false
   // 读不到命令行（权限不足）时保守跳过，宁可留一个孤儿也不误杀
   if (!info.commandLine) return false
-  return ENGINE_COMMAND_MARKERS.every(marker => info.commandLine.includes(marker))
+  const markers = ENGINE_COMMAND_MARKERS[record.engine ?? 'claude-code']
+  return markers.every(marker => info.commandLine.includes(marker))
 }
 
 const defaultReadProcessInfo = (pids: number[]): Promise<Map<number, LiveProcessInfo>> =>
-  listWindowsProcessInfo(pids)
+  process.platform === 'win32' ? listWindowsProcessInfo(pids) : listPosixProcessInfo(pids)
+
+/**
+ * 批量读取进程存活信息（POSIX / ps）。`etime` 是已运行时长，反向算出创建时刻；
+ * 输出语言无关（不像 lstart 那样随 LC_TIME 变），macOS 与 Linux 都支持。
+ */
+export function listPosixProcessInfo(pids: readonly number[]): Promise<Map<number, LiveProcessInfo>> {
+  const out = new Map<number, LiveProcessInfo>()
+  if (pids.length === 0) return Promise.resolve(out)
+
+  return new Promise(resolve => {
+    execFile(
+      'ps',
+      ['-p', pids.join(','), '-o', 'pid=,etime=,args='],
+      { encoding: 'utf8', timeout: 10_000 },
+      (err: ExecFileException | null, stdout: string) => {
+        if (err) {
+          // ps 对已退出的 pid 会返回非零；stdout 里仍可能有其它行的结果
+          if (!stdout) {
+            warn('EngineLedger', `Failed to list process info | ${String(err)}`)
+            resolve(out)
+            return
+          }
+        }
+        for (const line of String(stdout ?? '').split(/\r?\n/)) {
+          const match = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line)
+          if (!match) continue
+          const pid = Number(match[1])
+          const elapsedMs = parsePosixElapsedMs(match[2])
+          if (!Number.isInteger(pid) || elapsedMs === null) continue
+          out.set(pid, { startedAtMs: Date.now() - elapsedMs, commandLine: match[3].trim() })
+        }
+        resolve(out)
+      },
+    )
+  })
+}
+
+/** `ps -o etime=` 的三种形状：MM:SS / HH:MM:SS / DD-HH:MM:SS → 毫秒。 */
+export function parsePosixElapsedMs(text: string): number | null {
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text.trim())
+  if (!match) return null
+  const days = Number(match[1] ?? 0)
+  const hours = Number(match[2] ?? 0)
+  const minutes = Number(match[3])
+  const seconds = Number(match[4])
+  return (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000
+}
 
 /** 同步杀整棵进程树；返回 false 表示明显失败（保留记录等下轮）。 */
 function killProcessTreeSync(pid: number): boolean {
