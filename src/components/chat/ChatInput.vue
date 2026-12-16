@@ -2032,6 +2032,11 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 
 .chat-input-container {
   padding: 16px 20px 20px;
+  // 输入框与消息列同宽同中线（900px 见 MessageList 的 .messages-container）：
+  // 超宽窗口下正文两侧有白边时，输入框不再顶到边沿。
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
   // 输入区不再是独立色带，跟随面板底色，由输入框自身的描边承担层次
   background: transparent;
   flex-shrink: 0;
@@ -2049,6 +2054,8 @@ defineExpose({ getContent, setContent, focus: focusEditor })
 
 .chat-input-container.is-im {
   padding: 8px 16px 12px;
+  // 与 IM 消息列（.messages-container.im 的 1120px）同宽
+  max-width: 1120px;
 
   // openbot compact composer：48px 高、24px 胶囊、28px + / 发送圆钮
   .input-wrapper {
