@@ -380,7 +380,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const modelDetectedCapabilities = ref<Record<string, ModelDetectedCapabilities>>(saved.modelDetectedCapabilities || {})
   const rtkEnabled = ref<boolean>(saved.rtkEnabled ?? false)
   const aiSessionTitleEnabled = ref<boolean>(saved.aiSessionTitleEnabled ?? false)
-  const aiNextReplyEnabled = ref<boolean>(saved.aiNextReplyEnabled ?? false)
+  // 下一步建议只剩 LLM 一条来源，默认开启；保存过 false 的老配置仍尊重其关闭。
+  const aiNextReplyEnabled = ref<boolean>(saved.aiNextReplyEnabled ?? true)
   const showSkillsManagerEntry = ref<boolean>(saved.showSkillsManagerEntry ?? false)
   // 默认禁用：升级后若默认开启，超过阈值的旧会话会在首次启动时集体从侧栏消失。
   const archiveAfterDays = ref<number>(saved.archiveAfterDays ?? 0)

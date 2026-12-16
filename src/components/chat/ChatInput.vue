@@ -125,13 +125,8 @@
               data-testid="next-reply-suggestion"
             >
               <span class="next-reply-label">{{ t('chatInput.nextReplyLabel') }}</span>
-              <button
-                type="button"
-                class="next-reply-text"
-                :title="t('chatInput.nextReplyAccept', { text: nextReply.text })"
-                @mousedown.prevent
-                @click="acceptNextReply"
-              >{{ nextReply.text }}</button>
+              <!-- 只读 ghost text：不响应鼠标，采纳只能走 Tab（点击不写入草稿） -->
+              <span class="next-reply-text">{{ nextReply.text }}</span>
               <span class="next-reply-tab"><kbd>Tab</kbd></span>
             </div>
           </Transition>
@@ -405,7 +400,6 @@ import { captureCaret, restoreCaret } from '@/lib/voice/caretSnapshot'
 import { voiceTargetRegistry } from '@/lib/voice/voiceTargetRegistry'
 import type { VoiceInputTarget } from '@/lib/voice/voiceTargetRegistry'
 import { buildDictationAppend } from '@/lib/voice/mergeDictation'
-import { nextReply as pickNextReply } from '@/lib/nextReply'
 import {
   extractLastTurnPair,
   getNextReplySuggestion,
@@ -929,13 +923,13 @@ function closeImagePreview() {
 // ── Computed ─────────────────────────────────────────────────────
 const hasContent = computed(() => editorHasContent(attachedFiles.value, attachedImages.value) || attachedQuotes.value.length > 0)
 
-// ── Next reply suggestion（下一步建议，参考 PiBot next-reply + soc-verify followUps）──
-// 静态规则候选秒出兜底；AI 建议（设置开启时）异步生成、回来后替换候选文案。
-// Tab 采纳进草稿（不发送）；Esc 隐藏本轮候选；开始输入即消失。
+// ── Next reply suggestion（下一步建议：只显示 LLM 生成的内容）──
+// 候选（会话 + 最后一条 assistant 消息）变化时请求一次建议；生成中/失败的候选
+// 不显示任何内容。Tab 采纳进草稿（不发送）；Esc 隐藏本轮候选；开始输入即消失。
 const nextReplyDismissedId = ref<string | null>(null)
 const aiNextReplyText = ref<string | null>(null)
 const aiNextReplyCandidateId = ref<string | null>(null)
-/** 静态规则候选：零延迟先出，AI 建议回来前 UI 一直显示它 */
+/** 候选身份：只决定「当前轮到哪一轮回复」，文案完全来自 LLM */
 const nextReplyCandidate = computed(() => {
   if (!props.showNextReply || props.disabled || props.isSending) return null
   if (showSlashCommandMenu.value || showContextMenu.value || showTeammateMentionMenu.value) return null
@@ -946,7 +940,10 @@ const nextReplyCandidate = computed(() => {
   if (!sid) return null
   const session = sessionStore.getSession(sid)
   if (session?.observedSession) return null
-  return pickNextReply(sid, sessionStore.getDisplayMessages(sid))
+  const messages = sessionStore.getDisplayMessages(sid)
+  const latest = messages[messages.length - 1]
+  if (!latest || latest.role !== 'assistant') return null
+  return { id: `${sid}:${latest.id}` }
 })
 const nextReply = computed(() => {
   const candidate = nextReplyCandidate.value
@@ -954,18 +951,12 @@ const nextReply = computed(() => {
   // 排队消息在场时建议退位：pending 计算依赖 usePendingMessages（声明在其后），
   // 若放到候选 computed 里会形成 TDZ 引用，这里顺带保持候选与文案分离。
   if (currentPendingMessages.value.length > 0) return null
-  // AI 建议属于当前候选且已生成 → 替换静态文案；否则继续显示静态规则建议
-  const aiText = aiNextReplyCandidateId.value === candidate.id ? aiNextReplyText.value : null
-  if (aiText) return { id: candidate.id, text: aiText }
-  const keyMap = {
-    investigate: 'chatInput.nextReplyInvestigate',
-    clarify: 'chatInput.nextReplyClarify',
-    nextSteps: 'chatInput.nextReplyNextSteps',
-  } as const
-  return { id: candidate.id, text: t(keyMap[candidate.key]) }
+  if (!aiNextReplyText.value || aiNextReplyCandidateId.value !== candidate.id) return null
+  return { id: candidate.id, text: aiNextReplyText.value }
 })
 
-// AI 建议生成（fire-and-forget，失败静默）：候选变化时触发，同一候选只请求一次。
+// AI 生成（fire-and-forget，失败静默）：候选变化时触发，同一候选只请求一次；
+// immediate 让挂载/切会话时已有的候选也立即发起（静态兜底已删除，不请求就没内容）。
 // 写回前过期守卫（soc-verify 同款）：结果必须仍属于触发它的候选 —— 候选已换、
 // 已被用户 dismiss、或排队消息在场，都不落状态。请求代次 token：只有发起本次
 // 请求的那轮 watch 才允许写回，旧请求的结果自然作废（共享 mock/竞态下最硬的一档）。
@@ -989,7 +980,7 @@ watch(nextReplyCandidate, (candidate, previousCandidate) => {
     aiNextReplyText.value = suggestion
     aiNextReplyCandidateId.value = candidateId
   })
-})
+}, { immediate: true })
 
 function acceptNextReply() {
   const suggestion = nextReply.value
@@ -2365,23 +2356,12 @@ defineExpose({ getContent, setContent, focus: focusEditor })
   .next-reply-text {
     flex: 0 1 auto;
     min-width: 0;
-    padding: 0;
-    border: none;
-    background: transparent;
     color: var(--text-muted);
-    font-family: inherit;
     font-size: var(--text-base-plus);
     line-height: var(--leading-relaxed);
-    text-align: left;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    cursor: pointer;
-    pointer-events: auto;
-
-    &:hover {
-      color: var(--text-secondary);
-    }
   }
 
   .next-reply-tab {

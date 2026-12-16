@@ -2,7 +2,7 @@
  * AI 下一步建议 — 参考 soc-verify 的 followup-generator（LLM 动态生成）。
  *
  * 输入「最后一轮 user + assistant」生成一条贴合会话内容的追问建议；失败静默
- * 返回 null，UI 继续显示静态规则候选。与 aiSessionTitle 同一条直连 LLM 通路
+ * 返回 null，UI 不显示任何建议。与 aiSessionTitle 同一条直连 LLM 通路
  * （services/llm.ts），走 haiku 快速模型槽位控制成本。
  */
 import { initLLMService, sendMessage } from '@/services/llm'
@@ -15,7 +15,7 @@ const MAX_ASSISTANT_INPUT_CHARS = 3000
 // finish_reason=length 而 content 始终为空（aiSessionTitle 同款教训）。
 const NEXT_REPLY_MAX_TOKENS = 1024
 const NEXT_REPLY_TIMEOUT_MS = 20_000
-// 后台补写不重试：拿不到就继续显示静态规则建议，不值得烧重试风暴。
+// 后台补写不重试：拿不到就不显示建议，不值得烧重试风暴。
 const NEXT_REPLY_MAX_RETRIES = 0
 const MAX_SUGGESTION_LENGTH = 120
 const NONE_SENTINELS = new Set(['none', 'null', '无', '没有'])
