@@ -239,9 +239,39 @@ describe('SessionProcess state machine — message type drives status & pending 
     feed(proc, '{"type":"result","result":"done","num_turns":3}\n')
 
     expect(proc.status).toBe('idle')
-    // result alone does NOT clear the pending set — only a tool_result frame does,
-    // so a turn that ended without its tool_result keeps the tool in-flight.
+    // 轮次收口即安全点：中断/失败的工具不会再有 tool_result 回来，残留 id 必须
+    // 在这里清掉，否则 canSafelySuspend 永久为 false，空闲回收再也挂不起这个会话。
+    expect(proc.getPendingToolCount()).toBe(0)
+    expect(proc.canSafelySuspend()).toBe(true)
+  })
+
+  it('clears a pending tool when its result arrives inside a user message (official CLI shape)', () => {
+    proc = wired()
+
+    // 官方 CLI 的真实形状：tool_result 不是独立帧，而是 user 消息 content 里的 block。
+    // 只认顶层 tool_result 的话，pending 集合只会增不会减。
+    feed(proc, '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-u1","name":"Bash","input":{}}]}}\n')
     expect(proc.getPendingToolCount()).toBe(1)
+    expect(proc.canSafelySuspend()).toBe(false)
+
+    feed(proc, '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-u1","content":"ok","is_error":false}]}}\n')
+
+    expect(proc.getPendingToolCount()).toBe(0)
+
+    // 工具收口 + 轮次收口之后才可挂起（工具还在跑时 status 仍为 active）
+    feed(proc, '{"type":"result","result":"done","num_turns":2}\n')
+    expect(proc.canSafelySuspend()).toBe(true)
+  })
+
+  it('keeps the pending set across a no-op result so the queued prompt is still protected', () => {
+    proc = wired()
+
+    feed(proc, '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-4","name":"Bash","input":{}}]}}\n')
+    // 空转 result 只说明引擎这轮没调 API，后面的 prompt 还在排队：不能当成安全点。
+    feed(proc, '{"type":"result","result":"","num_turns":0}\n')
+
+    expect(proc.getPendingToolCount()).toBe(1)
+    expect(proc.canSafelySuspend()).toBe(false)
   })
 
   it('keeps the session busy on a no-op empty result (num_turns=0) and settles on the follow-up', () => {

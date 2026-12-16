@@ -16,6 +16,7 @@ import {
   resolveBunPathForPackagedDesktop as engineResolveBunPathForPackagedDesktop,
   resolveCliRoot as engineResolveCliRoot,
 } from './engineChildProcess'
+import { forgetEngineProcess, recordEngineProcess } from '../engine/engineProcessLedger'
 import {
   ControlProtocolHandler,
   buildInitializeRequest,
@@ -733,8 +734,14 @@ export class SessionProcess extends EventEmitter {
 
   private attachProcessListeners(proc: ChildProcess, artifacts: readonly string[]): void {
     const generation = this.processGeneration
+    // 台账：崩溃 / 被强杀时 before-quit 不会执行，只有这份记录能让下次启动
+    // 找到并清掉这个 CLI（Windows 上父进程死亡不带走子进程）。
+    if (proc.pid) {
+      recordEngineProcess({ pid: proc.pid, sessionId: this.sessionId, startedAtMs: Date.now() })
+    }
     proc.on('error', (err) => {
       removeTempFiles(artifacts)
+      forgetEngineProcess(proc.pid)
       if (generation !== this.processGeneration) return
       this.status = 'exited'
       error('SessionProcess', `[${this.sessionId.slice(0, 8)}] Process error | pid=${proc.pid}`, { error: err.message, stack: err.stack })
@@ -769,6 +776,8 @@ export class SessionProcess extends EventEmitter {
 
     proc.on('exit', (code, signal) => {
       removeTempFiles(artifacts)
+      // 注销与 generation 无关：旧一代进程的 pid 同样不该留在台账里
+      forgetEngineProcess(proc.pid)
       if (generation !== this.processGeneration) return
       const stderrTail = this.stderrBuffer.split(/\r?\n/).filter(Boolean).slice(-5).join('\n')
       info('SessionProcess', `[${this.sessionId.slice(0, 8)}] Process exited | code=${code} | signal=${signal} | pid=${this.process?.pid}${stderrTail ? ` | stderr=${stderrTail.slice(0, 200)}` : ''}`)
@@ -786,6 +795,9 @@ export class SessionProcess extends EventEmitter {
       // Reject pending outbound control_requests and emit cancellation events
       // for any open inbound permission prompts so the UI can clean up.
       this.controlProtocol.rejectAllPending(`process_exit (code=${code}, signal=${signal})`)
+      // 进程都没了，在飞的工具不可能再回报结果：不清掉的话这个会话
+      // 永远 canSafelySuspend()=false，空闲回收对它彻底失效。
+      this.pendingToolCalls.clear()
       this.controlReady = false
       this.settleInitWaiters(false)
       this.emit('exit', { code, signal, stderr: stderrTail })
@@ -1164,10 +1176,14 @@ export class SessionProcess extends EventEmitter {
   suspend(): void {
     if (!this.process) return
     info('SessionProcess', `[${this.sessionId.slice(0, 8)}] Suspending process | pid=${this.process.pid} | pendingTools=${this.pendingToolCalls.size}`)
+    // 挂起 = 主动收掉进程：台账立刻注销，别等异步 exit（更别让下次启动再杀一遍）
+    forgetEngineProcess(this.process.pid)
     this.liveToolOutput?.dispose()
     this.liveToolOutput = null
     this.status = 'suspended'
     this.controlProtocol.rejectAllPending('process suspended')
+    // 挂起会终止进程，在飞工具的结果不会再回来
+    this.pendingToolCalls.clear()
     this.controlReady = false
     this.settleInitWaiters(false)
     // 挂起要连 MCP / 浏览器子进程一起收掉：只 TerminateProcess 根进程会在
@@ -1180,10 +1196,12 @@ export class SessionProcess extends EventEmitter {
     this.liveToolOutput?.dispose()
     this.liveToolOutput = null
     if (this.process) {
+      forgetEngineProcess(this.process.pid)
       engineKillTree(this.process, 'SessionProcess')
       this.process = null
     }
     this.controlProtocol.rejectAllPending('process killed')
+    this.pendingToolCalls.clear()
     this.controlReady = false
     this.settleInitWaiters(false)
     this.status = 'exited'
@@ -1400,6 +1418,14 @@ export class SessionProcess extends EventEmitter {
       } else {
         this.status = 'idle'
         this.isProcessing = false
+        // 轮次真正收口 = 安全点：被中断 / 引擎提前结束的工具不会再有 tool_result
+        // 回来，残留 id 会让 canSafelySuspend 永久为 false，空闲回收再也挂不起
+        // 这个会话（实测一天下来进程池只增不减）。空转 result 走上面那条分支，
+        // 队列里还有 prompt，不能在这里清。
+        if (this.pendingToolCalls.size > 0) {
+          info('SessionProcess', `[${this.sessionId.slice(0, 8)}] Turn ended with pending tools | clearing=${this.pendingToolCalls.size}`)
+          this.pendingToolCalls.clear()
+        }
         if (resultIsError) {
           warn('SessionProcess', `[${this.sessionId.slice(0, 8)}] LLM response completed with error | result=${String(msg.result).slice(0, 200)} | costUsd=${msg.cost_usd} | durationMs=${msg.duration_ms} | numTurns=${msg.num_turns}`)
         } else {
@@ -1455,6 +1481,14 @@ export class SessionProcess extends EventEmitter {
           output: msg.output ?? msg.content ?? msg.tool_result?.output ?? msg.tool_result?.content,
           metadata: { toolId, isError: !!isError, pendingCount: this.pendingToolCalls.size },
         })
+      }
+    } else if (msg.type === 'user' && Array.isArray(msg.message?.content)) {
+      // 官方 CLI 的真实形状：tool_result 不是独立帧，而是 user 消息 content 里的
+      // block。只认顶层 tool_result 的话，pending 集合只增不减 —— 跑过一次工具的
+      // 会话就永远不可挂起，空闲回收形同虚设（进程池只增不减的根因）。
+      for (const block of msg.message.content) {
+        if (block?.type !== 'tool_result' || typeof block.tool_use_id !== 'string' || !block.tool_use_id) continue
+        this.pendingToolCalls.delete(block.tool_use_id)
       }
     }
 

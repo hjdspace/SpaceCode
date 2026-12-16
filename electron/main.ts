@@ -38,6 +38,13 @@ import { registerOfficeCliIPCHandlers, cleanupOfficeCli, ensureOfficeCliInstalle
 import { registerCuaDriverIPCHandlers, cleanupCuaDriverMcp } from './tools/cuaDriverService'
 import { registerBrowserUseIPCHandlers, cleanupBrowserUseMcp } from './tools/browserUseService'
 import { registerClaudeCodeIPC } from './engine/claudeCodeIPC'
+import {
+  configureEngineProcessLedger,
+  flushEngineProcessLedgerSync,
+  installEngineProcessExitGuard,
+  sweepStaleEngineProcesses,
+} from './engine/engineProcessLedger'
+import { disposeEngineWatchdog } from './engine/engineProcessWatchdog'
 import { registerContextUsageIPC, startContextUsageService } from './engine/contextUsageService'
 import { checkCliUpdate, getCliUpdateState, invalidateCliUpdateState } from './engine/cliDetector'
 import { initAutoUpdater, registerAutoUpdaterIPC, destroyAutoUpdater, installUpdateOnQuit } from './infra/autoUpdaterService'
@@ -325,6 +332,13 @@ app.whenReady().then(async () => {
     info('Startup', `Stale temp artifacts swept | removed=${sweptTempArtifacts.removed} | failed=${sweptTempArtifacts.failed}`)
   }
 
+  // 引擎进程台账：上一次实例被强杀时 before-quit 一步都执行不到，而 Windows 上
+  // 父进程死亡不会带走子进程 —— 进程池里每个会话的 CLI 就此变成孤儿（实测一次
+  // 异常退出漏 11 个、约 1.2GB，重开应用后仍常驻）。清场本身在建窗之后异步跑，
+  // 具体原因见下面的 sweep 调用点。
+  configureEngineProcessLedger({ dir: app.getPath('userData') })
+  installEngineProcessExitGuard()
+
   // 回放早期日志
   for (const earlyMsg of earlyLogs) {
     debug('Startup', earlyMsg)
@@ -395,6 +409,17 @@ app.whenReady().then(async () => {
   const { createMenu } = await import('./windows/menu')
   createWindow(terminalManager, createMenu)
   info('Startup', `Window created | elapsed=${Date.now() - startTime}ms`)
+
+  // 引擎孤儿清场：放在建窗之后、不 await —— 查询进程创建时刻要起一次 PowerShell
+  // （1~2s），压在开窗路径上就是可见的启动延迟。安全性由两点保证：候选名单取自
+  // 加载时读到的旧台账，且真正 kill 之前会再确认该 pid 没有被本实例登记过。
+  void sweepStaleEngineProcesses()
+    .then(swept => {
+      if (swept.swept > 0 || swept.skipped > 0) {
+        info('Startup', `Stale engine processes handled | killed=${swept.swept} | skipped=${swept.skipped}`)
+      }
+    })
+    .catch(err => warn('Startup', `Stale engine process sweep failed | ${String(err)}`))
 
   registerAgentWindowIPC()
   info('Startup', 'Agent window IPC registered')
@@ -1365,6 +1390,12 @@ app.on('before-quit', async () => {
     info('App', 'Killing all Claude Code sessions')
     const { getPool } = await import('./engine/claudeCodeIPC')
     getPool()?.killAll()
+  })
+  // 引擎进程台账：正常退出时这里已经是空的（kill/exit 都注销过），落一份空台账，
+  // 下次启动就零成本跳过清场；同时结束看门狗的 stdin 让它自行退出。
+  await runQuitStep('engineProcessLedger.flush', async () => {
+    flushEngineProcessLedgerSync()
+    disposeEngineWatchdog()
   })
   // 日志队列是异步落盘的：退出链走到这里时事件循环随时可能停，必须同步写空。
   await runQuitStep('flushLogs', async () => flushLogsSync())
