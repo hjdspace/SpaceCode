@@ -28,6 +28,98 @@ interface TodoItemLike {
   status?: unknown
 }
 
+export interface TaskReplayToolCall {
+  name: string
+  input?: Record<string, unknown>
+  output?: string
+}
+
+export interface TaskReplayMessage {
+  /** 仅为了兼容 Message 形状；收集步骤时刻意不读取它，避免正文 delta 触发重算。 */
+  content?: string
+  toolCalls?: ReadonlyArray<TaskReplayToolCall> | undefined
+}
+
+export interface TaskReplayTodo {
+  id?: unknown
+  content?: unknown
+  status?: unknown
+}
+
+export type TaskReplayStep =
+  | { kind: 'tool'; name: 'TaskCreate' | 'TaskUpdate' | 'TaskList'; input?: Record<string, unknown>; output: string }
+  | { kind: 'todo'; todos: TaskReplayTodo[] }
+
+/**
+ * 从消息历史抽取任务回放步骤。
+ *
+ * 只读取任务相关字段（工具名 / 任务工具 input+output / TodoWrite 条目字段），
+ * 因此放进 computed 时不会因普通正文流式更新而失效——这是 ChatPanel 去掉
+ * 全量 deep watch 后保持 O(1) 每 patch 的关键。
+ */
+export function collectTaskReplaySteps(messages: ReadonlyArray<TaskReplayMessage>): TaskReplayStep[] {
+  const steps: TaskReplayStep[] = []
+  for (const msg of messages) {
+    const toolCalls = msg?.toolCalls
+    if (!toolCalls || !Array.isArray(toolCalls)) continue
+    for (const tc of toolCalls) {
+      if (!tc) continue
+      if (tc.name === 'TodoWrite' && Array.isArray(tc.input?.todos)) {
+        const todos: TaskReplayTodo[] = []
+        for (const item of tc.input.todos as unknown[]) {
+          if (!item || typeof item !== 'object') continue
+          const record = item as Record<string, unknown>
+          todos.push({ id: record.id, content: record.content, status: record.status })
+        }
+        steps.push({ kind: 'todo', todos })
+      } else if (tc.name === 'TaskCreate' || tc.name === 'TaskUpdate' || tc.name === 'TaskList') {
+        // 显式读取会被回放消费的嵌套字段，保证原地修改 input 字段也能触发 computed 失效
+        const input = tc.input
+        if (input) {
+          void input.description
+          void input.taskId
+          void input.task_id
+          void input.status
+          void input.owner
+        }
+        steps.push({
+          kind: 'tool',
+          name: tc.name,
+          input,
+          output: tc.output || '',
+        })
+      }
+    }
+  }
+  return steps
+}
+
+/** 清空后按历史顺序回放；TodoWrite 是最新完整快照，最后统一覆盖（与旧 ChatPanel 语义一致）。 */
+export function applyTaskReplaySteps(taskManager: TaskSyncManager, steps: ReadonlyArray<TaskReplayStep>): void {
+  taskManager.clearTasks()
+  let latestTodos: TaskReplayTodo[] | null = null
+  for (const step of steps) {
+    if (step.kind === 'todo') {
+      latestTodos = step.todos
+    } else {
+      syncTaskStateFromToolCall(taskManager, { name: step.name, input: step.input ?? {} }, step.output)
+    }
+  }
+  if (latestTodos && latestTodos.length > 0) {
+    taskManager.syncTasksFromList(
+      latestTodos
+        .filter(t => t && typeof t.content === 'string')
+        .map(t => ({
+          id: String(t.id ?? t.content),
+          content: t.content as string,
+          status: (['pending', 'in_progress', 'completed'].includes(t.status as string)
+            ? t.status
+            : 'pending') as TaskStatus,
+        }))
+    )
+  }
+}
+
 export function syncTaskStateFromToolCall(
   taskManager: TaskSyncManager,
   toolCall: Pick<ToolCall, 'name' | 'input'>,

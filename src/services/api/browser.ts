@@ -15,6 +15,7 @@ const invokeApi = createRendererApi(
   {
     openPanel: () => ({ tabs: [], holds: [], activeTabId: null }),
     activateTab: () => undefined,
+    setPanelVisible: () => undefined,
     closeTab: () => false,
     navigate: () => false,
     history: () => false,

@@ -35,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useChatSessionStore } from '@/stores/chatSession'
 import { useTurnStore } from '@/stores/turn'
 import { useSettingsStore } from '@/stores/settings'
@@ -73,6 +73,23 @@ const emit = defineEmits<{
 const sessionStore = useChatSessionStore()
 const turnStore = useTurnStore()
 const settingsStore = useSettingsStore()
+
+// 直接按 sessionId 读取消息（不走 ChatPanel / selectSession）：钉住水合消息避免被 LRU 收敛成瘦身态
+let pinnedSessionId: string | null = null
+function retainHydration(sessionId: string): void {
+  const next = sessionId || null
+  if (next === pinnedSessionId) return
+  if (pinnedSessionId) sessionStore.unpinHydrationSession(pinnedSessionId)
+  pinnedSessionId = next
+  if (next) sessionStore.pinHydrationSession(next)
+}
+watch(() => props.sessionId, (id) => retainHydration(id), { immediate: true })
+onBeforeUnmount(() => {
+  if (pinnedSessionId) {
+    sessionStore.unpinHydrationSession(pinnedSessionId)
+    pinnedSessionId = null
+  }
+})
 
 // ── 会话数据 ──
 const session = computed(() => sessionStore.getSession(props.sessionId))

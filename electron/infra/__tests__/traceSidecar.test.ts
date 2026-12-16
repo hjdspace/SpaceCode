@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
+  MAX_TRACE_SIDECAR_STATES,
   initTraceSidecar,
   recordTraceEvent,
   getSidecarSummary,
@@ -179,5 +180,43 @@ describe('traceSidecar 磁盘持久化（冷启动）', () => {
     flushTraceSidecars()
     expect(existsSync(join(dir, 'session-sess-1.summary.json'))).toBe(false)
     expect(getSidecarSummary('sess-1', stat)).not.toBeNull() // 内存态照常工作
+  })
+})
+
+describe('traceSidecar 内存态有界（LRU）', () => {
+  const ev = (sid: string): AgentTraceEventForTrace => ({
+    sessionId: sid,
+    type: 'assistant_text',
+    actor: 'assistant',
+  })
+  const st = (n: number) => ({ size: n, modifiedAt: n })
+
+  it('超过上限后淘汰最久未访问；全部脏也不误删刚写入的状态', () => {
+    initTraceSidecar(dir)
+    for (let i = 0; i < MAX_TRACE_SIDECAR_STATES; i++) {
+      recordTraceEvent(`s${i}`, ev(`s${i}`), st(i + 1))
+    }
+    // 此时所有状态都在 flush 防抖窗口内（dirty）：新写入的不应被自身淘汰
+    recordTraceEvent('fresh', ev('fresh'), st(9999))
+    expect(getSidecarSummary('fresh', st(9999))).not.toBeNull()
+
+    flushTraceSidecars()
+    // flush 清空 dirty 后收敛到上限：最旧的 s0 被淘汰，最新的保留
+    expect(getSidecarSummary('s0', st(1))).toBeNull()
+    expect(getSidecarSummary('fresh', st(9999))).not.toBeNull()
+  })
+
+  it('读命中会刷新 LRU 访问顺序，最近访问的旧状态不被淘汰', () => {
+    initTraceSidecar(dir)
+    for (let i = 0; i < MAX_TRACE_SIDECAR_STATES; i++) {
+      recordTraceEvent(`s${i}`, ev(`s${i}`), st(i + 1))
+    }
+    expect(getSidecarSummary('s0', st(1))).not.toBeNull()
+    recordTraceEvent('fresh', ev('fresh'), st(9999))
+    flushTraceSidecars()
+
+    expect(getSidecarSummary('s0', st(1))).not.toBeNull()
+    expect(getSidecarSummary('s1', st(2))).toBeNull()
+    expect(getSidecarSummary('fresh', st(9999))).not.toBeNull()
   })
 })

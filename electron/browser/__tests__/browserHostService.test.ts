@@ -115,6 +115,39 @@ describe('tab 生命周期与归属', () => {
     }
   })
 
+  it('close 先 detach 视图再关闭 contents；getView 在关闭后返回 null', async () => {
+    const detached: unknown[] = []
+    const h = harness({ detachView: view => detached.push(view) })
+    try {
+      const tab = await h.service.open('https://example.com/', 'session-1')
+      const view = h.service.getView(tab.id)
+      expect(view).not.toBeNull()
+      expect(await h.service.close(tab.id, 'session-1')).toBe(true)
+      expect(detached).toEqual([view])
+      expect(h.service.getView(tab.id)).toBeNull()
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  it('activateTab 切换投影的 activeTabId 并保留未知 id 不切换', async () => {
+    const changes: number[] = []
+    const h = harness()
+    h.service.onChange(() => changes.push(1))
+    try {
+      const first = await h.service.open('https://example.com/1', 'session-1')
+      const second = await h.service.open('https://example.com/2', 'session-1')
+      expect(h.service.projection().activeTabId).toBe(second.id)
+      expect(h.service.activateTab(first.id)).toBe(true)
+      expect(h.service.projection().activeTabId).toBe(first.id)
+      expect(h.service.activateTab('missing')).toBe(false)
+      expect(h.service.projection().activeTabId).toBe(first.id)
+      expect(changes.length).toBeGreaterThanOrEqual(3)
+    } finally {
+      h.cleanup()
+    }
+  })
+
   it('close 校验归属：别的会话关不掉这个 tab', async () => {
     const h = harness()
     try {
@@ -205,6 +238,43 @@ describe('接管与 secret 的硬闸门', () => {
 })
 
 describe('空闲冻结/卸载', () => {
+  it('激活已睡眠的 tab 会重新建视图并切换 activeTabId', async () => {
+    let now = 1_000_000
+    const h = harness({ now: () => now, idleUnloadMs: () => 15 * 60_000 })
+    try {
+      const first = await h.service.open('https://example.com/1', 'session-1')
+      await h.service.open('https://example.com/2', 'session-1')
+      now += 16 * 60_000
+      h.service.sweepIdleTabs()
+      expect(h.service.getView(first.id)).toBeNull()
+      expect(h.service.activateTab(first.id)).toBe(true)
+      expect(h.service.projection().activeTabId).toBe(first.id)
+      expect(h.service.getView(first.id)).not.toBeNull()
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  it('空闲卸载先 detach 已挂载视图，getView 返回 null', async () => {
+    let now = 1_000_000
+    const detached: unknown[] = []
+    const h = harness({
+      now: () => now,
+      idleUnloadMs: () => 15 * 60_000,
+      detachView: view => detached.push(view),
+    })
+    try {
+      const tab = await h.service.open('https://example.com/', 'session-1')
+      const view = h.service.getView(tab.id)
+      now += 16 * 60_000
+      h.service.sweepIdleTabs()
+      expect(detached).toEqual([view])
+      expect(h.service.getView(tab.id)).toBeNull()
+    } finally {
+      h.cleanup()
+    }
+  })
+
   it('不可见且空闲超过阈值的 tab 被 unload，重新使用时恢复地址', async () => {
     let now = 1_000_000
     const h = harness({ now: () => now, idleUnloadMs: () => 15 * 60_000 })

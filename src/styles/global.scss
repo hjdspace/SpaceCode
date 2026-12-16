@@ -244,7 +244,7 @@ h6 { font-size: 0.75rem; }
     transparent 100%
   );
   background-size: 200% 100%;
-  animation: shimmer 2s infinite;
+  animation: skeleton-breathe 2s ease-in-out infinite;
 }
 
 .skeleton {
@@ -264,7 +264,17 @@ h6 { font-size: 0.75rem; }
       transparent 100%
     );
     background-size: 200% 100%;
-    animation: shimmer 1.5s infinite;
+    animation: skeleton-breathe 1.5s ease-in-out infinite;
+  }
+}
+
+@keyframes skeleton-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
   }
 }
 

@@ -303,7 +303,7 @@ import { useSessionFileChangesStore } from '@/stores/sessionFileChanges'
 import { sessionFilesSignature } from '@/lib/sessionFileChanges'
 import { useScmStore } from '@/stores/scm'
 import { useTaskManager } from '@/composables/useTaskManager'
-import { syncTaskStateFromToolCall } from '@/utils/taskToolSync'
+import { applyTaskReplaySteps, collectTaskReplaySteps } from '@/utils/taskToolSync'
 import { initLLMService, llmState } from '@/services/llm'
 import { pathsEqual } from '@/utils/recentProjectRoots'
 import { resolveModelAliasForEngine } from '@/utils/engineModel'
@@ -370,6 +370,24 @@ const props = defineProps<{
 
 /** 用 prop 或 current 解析出本 pane 实际绑定的会话 id（可能为空字符串） */
 const paneSessionId = computed(() => props.sessionId || sessionStore.currentSessionId || '')
+
+// 任何正在查看某会话的 ChatPanel（主 pane / 分屏 / MiniChatPanel / NodeDrawer 等）
+// 都钉住该会话的水合消息，避免被 LRU 收敛成瘦身态；卸载或切会话时释放。
+let pinnedHydrationSessionId: string | null = null
+function retainHydration(sessionId: string): void {
+  const next = sessionId || null
+  if (next === pinnedHydrationSessionId) return
+  if (pinnedHydrationSessionId) sessionStore.unpinHydrationSession(pinnedHydrationSessionId)
+  pinnedHydrationSessionId = next
+  if (next) sessionStore.pinHydrationSession(next)
+}
+watch(paneSessionId, (sessionId) => retainHydration(sessionId), { immediate: true })
+onBeforeUnmount(() => {
+  if (pinnedHydrationSessionId) {
+    sessionStore.unpinHydrationSession(pinnedHydrationSessionId)
+    pinnedHydrationSessionId = null
+  }
+})
 
 /** Pane-scoped 数据：始终响应式跟踪所在 session（无 prop 时即 current 行为） */
 const paneSession = computed(() =>
@@ -648,62 +666,19 @@ watch(
 )
 // Rebuild task state from the current session's message history.
 // Fires on session switch (to restore tasks that were previously created)
-// and on message changes (to pick up new TodoWrite/TaskCreate/TaskUpdate/
-// TaskList tool calls as they arrive during streaming).
+// and when a task-related tool call / result changes (to pick up new
+// TodoWrite/TaskCreate/TaskUpdate/TaskList events as they arrive).
 //
-// ★ This replaces the previous two-watcher design (one watching displayMessages,
-//   one clearing tasks on session switch) which had a race condition: the
-//   clear watcher ran AFTER the sync watcher (creation order), wiping tasks
-//   that had just been restored from the new session's message history.
-//   The unified watcher clears first, then rebuilds — no race.
+// ★ 不再 deep watch 整个消息数组：deep 遍历 + 每 token patch 全量回放让
+//   流式成本随历史长度线性增长。collectTaskReplaySteps 只追踪任务字段，
+//   普通正文 delta 不会触发重算；代价与历史中任务事件数相关，与 token 流无关。
+const taskReplaySteps = computed(() => collectTaskReplaySteps(paneMessages.value))
 watch(
-  () => [paneSessionId.value, paneMessages.value] as const,
-  ([_sid, msgs]) => {
+  () => [paneSessionId.value, taskReplaySteps.value] as const,
+  ([, steps]) => {
     // Clear stale tasks from the previous session, then rebuild from history.
-    taskManager.clearTasks()
-
-    // Replay all task-related tool calls in chronological order to reconstruct
-    // the task state. Handles both V1 (TodoWrite) and V2 (TaskCreate/TaskUpdate/
-    // TaskList) tool families.
-    // TodoWrite 的 input.todos 是宽松的历史记录形状，仅消费 id/content/status 三个字段
-    interface TodoRecord {
-      id?: unknown
-      content: string
-      status: string
-    }
-    let latestTodos: TodoRecord[] | null = null
-
-    for (const msg of msgs) {
-      if (!msg.toolCalls) continue
-      for (const tc of msg.toolCalls) {
-        if (tc.name === 'TodoWrite' && tc.input?.todos && Array.isArray(tc.input.todos)) {
-          latestTodos = tc.input.todos
-        } else if (tc.name === 'TaskCreate' || tc.name === 'TaskUpdate' || tc.name === 'TaskList') {
-          // Replay V2 task tool calls using their input + output (result).
-          // TaskList does a full syncFromList; TaskCreate/TaskUpdate are incremental.
-          syncTaskStateFromToolCall(taskManager, tc, tc.output || '')
-        }
-      }
-    }
-
-    // TodoWrite is a full-replace operation — apply the latest one last so
-    // it overwrites any incremental V2 state (the two families are mutually
-    // exclusive, but this guarantees correctness if both ever coexist).
-    if (latestTodos && latestTodos.length > 0) {
-      taskManager.syncTasksFromList(
-        latestTodos
-          .filter(t => t && typeof t.content === 'string')
-          .map(t => ({
-            id: String(t.id ?? t.content),
-            content: t.content,
-            status: (['pending', 'in_progress', 'completed'].includes(t.status)
-              ? t.status
-              : 'pending') as 'pending' | 'in_progress' | 'completed',
-          }))
-      )
-    }
+    applyTaskReplaySteps(taskManager, steps)
   },
-  { deep: true }
 )
 
 // Sync taskManager → sessionContext.tasks
@@ -711,6 +686,7 @@ watch(
 // TaskCreate/TaskUpdate/TaskList). This watcher propagates changes to the
 // sessionContext store, which drives the floating EnvPanel and right-side
 // TaskPanel. The panel stays collapsed by default; user can expand via capsule.
+// getAllTasks() 每次 Map 变更都返回新数组，监听数组引用即可，无需 deep 遍历。
 const _allManagerTasks = computed(() => taskManager.getAllTasks())
 watch(
   _allManagerTasks,
@@ -732,7 +708,6 @@ watch(
       sessionContext.updateTasks([])
     }
   },
-  { deep: true }
 )
 
 const {

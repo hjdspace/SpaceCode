@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { syncTaskStateFromToolCall } from '@/utils/taskToolSync'
+import { computed, reactive } from 'vue'
+import {
+  applyTaskReplaySteps,
+  collectTaskReplaySteps,
+  syncTaskStateFromToolCall,
+} from '@/utils/taskToolSync'
 
 type TaskStatus = 'pending' | 'in_progress' | 'completed'
 
@@ -241,5 +246,78 @@ describe('syncTaskStateFromToolCall — 其它工具', () => {
     expect(manager.updateTask).not.toHaveBeenCalled()
     expect(manager.clearTasks).not.toHaveBeenCalled()
     expect(manager.syncTasksFromList).not.toHaveBeenCalled()
+  })
+})
+
+describe('collectTaskReplaySteps / applyTaskReplaySteps', () => {
+  it('只收集任务类工具调用，忽略普通消息与工具', () => {
+    const steps = collectTaskReplaySteps([
+      { content: 'hi' },
+      { toolCalls: [{ name: 'Bash', input: { command: 'ls' }, output: 'out' }] },
+      { toolCalls: [{ name: 'TaskCreate', input: { description: 'x' }, output: 'Task #1 created successfully: 写测试' }] },
+      { toolCalls: [{ name: 'TaskUpdate', input: { taskId: '1', status: 'completed' }, output: 'Updated task #1' }] },
+      { toolCalls: [{ name: 'TodoWrite', input: { todos: [{ id: 't', content: '待办', status: 'in_progress' }] } }] },
+    ])
+
+    expect(steps).toEqual([
+      { kind: 'tool', name: 'TaskCreate', input: { description: 'x' }, output: 'Task #1 created successfully: 写测试' },
+      { kind: 'tool', name: 'TaskUpdate', input: { taskId: '1', status: 'completed' }, output: 'Updated task #1' },
+      { kind: 'todo', todos: [{ id: 't', content: '待办', status: 'in_progress' }] },
+    ])
+  })
+
+  it('应用时先清空，按顺序回放 V2 工具，最后以最新 TodoWrite 覆盖', () => {
+    const steps = collectTaskReplaySteps([
+      { toolCalls: [{ name: 'TaskCreate', input: { description: 'a' }, output: 'Task #1 created successfully: 一' }] },
+      { toolCalls: [{ name: 'TaskUpdate', input: { taskId: '1', status: 'completed' }, output: 'Updated task #1' }] },
+      { toolCalls: [{ name: 'TodoWrite', input: { todos: [{ id: 'x', content: '旧', status: 'pending' }] } }] },
+      { toolCalls: [{ name: 'TodoWrite', input: { todos: [{ id: 'y', content: '新', status: 'completed' }] } }] },
+    ])
+
+    applyTaskReplaySteps(manager, steps)
+
+    expect(manager.clearTasks).toHaveBeenCalledTimes(1)
+    expect(manager.createTask).toHaveBeenCalledWith('1', '一', 'a')
+    expect(manager.updateTask).toHaveBeenCalledWith('1', { status: 'completed' })
+    // TodoWrite 只在最后应用一次（最新快照）
+    expect(manager.syncTasksFromList).toHaveBeenCalledTimes(1)
+    expect(manager.syncTasksFromList).toHaveBeenCalledWith([
+      { id: 'y', content: '新', status: 'completed' },
+    ])
+  })
+
+  it('空消息列表也清空旧任务，不抛错', () => {
+    applyTaskReplaySteps(manager, collectTaskReplaySteps([]))
+    expect(manager.clearTasks).toHaveBeenCalledTimes(1)
+    expect(manager.syncTasksFromList).not.toHaveBeenCalled()
+  })
+
+  it('响应式追踪只关心任务字段：普通正文变化不触发重算，任务输出变化触发', () => {
+    const messages = reactive([
+      { content: 'streaming text', toolCalls: [{ name: 'TaskCreate', input: { description: 'd' }, output: '' }] },
+    ])
+    let runs = 0
+    const steps = computed(() => {
+      runs += 1
+      return collectTaskReplaySteps(messages)
+    })
+
+    steps.value
+    expect(runs).toBe(1)
+
+    messages[0].content = 'streaming text 2'
+    steps.value
+    expect(runs).toBe(1)
+
+    messages[0].toolCalls[0].output = 'Task #1 created successfully: 完成'
+    const next = steps.value
+    expect(runs).toBe(2)
+    expect(next[0]).toMatchObject({ kind: 'tool', output: 'Task #1 created successfully: 完成' })
+
+    // 原地修改 input 字段也要触发失效（旧 deep watch 会捕获）
+    messages[0].toolCalls[0].input.description = 'changed'
+    const afterInput = steps.value
+    expect(runs).toBe(3)
+    expect(afterInput[0]).toMatchObject({ kind: 'tool', input: { description: 'changed' } })
   })
 })

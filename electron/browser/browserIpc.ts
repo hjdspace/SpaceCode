@@ -23,6 +23,9 @@ const PROJECTION_CHANNEL = eventChannels(browserNamespace.events, 'browser:').on
 let hostService: BrowserHostService | null = null
 let takeoverService: BrowserTakeover | null = null
 let registered = false
+/** 面板是否处于可见状态；隐藏时不允许任何 WebContentsView 挂在主窗口上。 */
+let panelVisible = false
+let mountedView: Electron.WebContentsView | null = null
 
 function broadcast(channel: string, data: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -42,25 +45,55 @@ function tabBounds(win: BrowserWindow): Electron.Rectangle {
   return { x: 0, y: top, width: bounds.width, height: Math.max(0, bounds.height - top) }
 }
 
-function mountActiveView(win: BrowserWindow): void {
-  if (!hostService) return
-  const internals = hostService as unknown as {
-    tabForSession: (tabId: string, sessionId: string | null) => { view: Electron.WebContentsView | null } | undefined
-  }
-  const projection = hostService.projection()
-  const activeId = projection.activeTabId
-  if (!activeId) return
-  const tab = internals.tabForSession(activeId, null) ?? undefined
-  const view = tab?.view
+/** 把当前挂载的视图从主窗口摘除并隐藏；可重复调用。 */
+function detachMountedView(): void {
+  const view = mountedView
+  mountedView = null
   if (!view) return
-  const contentView = win.contentView
   try {
-    contentView.addChildView(view)
+    view.setVisible(false)
+  } catch {}
+  const win = BrowserWindow.getAllWindows()[0]
+  if (win && !win.isDestroyed()) {
+    try {
+      win.contentView.removeChildView(view)
+    } catch (err) {
+      warn('BrowserIpc', 'Unable to detach browser view', { error: String(err) })
+    }
+  }
+}
+
+function mountActiveView(win: BrowserWindow): void {
+  if (!hostService || !panelVisible) {
+    detachMountedView()
+    return
+  }
+  const activeId = hostService.projection().activeTabId
+  const view = activeId ? hostService.getView(activeId) : null
+  if (!view) {
+    detachMountedView()
+    return
+  }
+  if (mountedView && mountedView !== view) detachMountedView()
+  try {
+    if (mountedView !== view) win.contentView.addChildView(view)
     view.setBounds(tabBounds(win))
     view.setVisible(true)
+    mountedView = view
   } catch (err) {
     warn('BrowserIpc', 'Unable to mount browser view', { error: String(err) })
   }
+}
+
+/** 投影变化时同步挂载状态：切换/关闭/空闲卸载 tab 后，旧视图必须立刻从窗口摘除。 */
+function syncMountedView(): void {
+  const win = BrowserWindow.getAllWindows()[0]
+  if (!win || win.isDestroyed()) {
+    mountedView = null
+    return
+  }
+  if (panelVisible) mountActiveView(win)
+  else detachMountedView()
 }
 
 export function createBrowserTabFactory(): (url: string, sessionInfo: unknown) => { view: Electron.WebContentsView; contents: Electron.WebContents } {
@@ -109,6 +142,9 @@ export function startBrowserHost(stateDir: string): void {
     statePath: defaultBrowserStatePath(stateDir),
     mainWindow: () => BrowserWindow.getAllWindows()[0] ?? null,
     createTab: createBrowserTabFactory(),
+    detachView: view => {
+      if (mountedView === view) detachMountedView()
+    },
   })
   takeoverService = createBrowserTakeover({
     tabFor: tabId => hostService?.projection().tabs.find(tab => tab.id === tabId),
@@ -124,7 +160,10 @@ export function startBrowserHost(stateDir: string): void {
       broadcast(channel, { sessionId, data: event })
     },
   })
-  hostService.onChange(broadcastProjection)
+  hostService.onChange(() => {
+    broadcastProjection()
+    syncMountedView()
+  })
   info('BrowserIpc', 'Browser host started')
 }
 
@@ -145,8 +184,18 @@ export function registerBrowserIPCHandlers(): void {
       // 面板空态由 BrowserPanel.vue 的 empty-state 呈现，地址栏可开第一个页面。
       return hostService!.projection()
     },
-    activateTab: (_tabId: string) => {
+    activateTab: (tabId: string) => {
       if (!hostService) return
+      hostService.activateTab(tabId)
+      const win = BrowserWindow.getAllWindows()[0]
+      if (win && !win.isDestroyed()) mountActiveView(win)
+    },
+    setPanelVisible: (visible: boolean) => {
+      panelVisible = visible
+      if (!visible) {
+        detachMountedView()
+        return
+      }
       const win = BrowserWindow.getAllWindows()[0]
       if (win && !win.isDestroyed()) mountActiveView(win)
     },
@@ -201,6 +250,8 @@ export function registerBrowserIPCHandlers(): void {
 }
 
 export function stopBrowserHost(): void {
+  panelVisible = false
+  detachMountedView()
   if (hostService) {
     hostService.destroy()
     hostService = null

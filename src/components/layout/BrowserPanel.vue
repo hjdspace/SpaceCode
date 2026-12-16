@@ -83,20 +83,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft, ArrowRight, RotateCw, X, ShieldAlert, Lock } from 'lucide-vue-next'
 import { browser } from '@/services/api/browser'
 import { useChatSessionStore } from '@/stores/chatSession'
+import { useAppStore } from '@/stores/app'
 import type { BrowserProjectionPayload } from '@/shared/channels/browser'
 
 const { t } = useI18n()
 const sessionStore = useChatSessionStore()
+const appStore = useAppStore()
 
 const projection = ref<BrowserProjectionPayload>({ tabs: [], holds: [], activeTabId: null })
 const addressInput = ref('')
 const secretInput = ref('')
 let unsubscribe: (() => void) | null = null
+let disposed = false
 
 const tabs = computed(() => projection.value.tabs)
 const activeTabId = computed(() => projection.value.activeTabId)
@@ -109,7 +112,13 @@ const holdBanner = computed(() => {
 })
 
 function activate(tabId: string): void {
-  browser.activateTab(tabId)
+  void browser.activateTab(tabId)
+}
+
+/** InfoPanel 用 v-show 隐藏时组件不会卸载，必须显式同步可见性，否则 WebContentsView 仍盖在窗口上。 */
+function syncPanelVisible(): void {
+  if (disposed) return
+  void browser.setPanelVisible(appStore.infoPanelVisible === true)
 }
 
 function closeTab(tabId: string): void {
@@ -157,10 +166,20 @@ onMounted(() => {
   })
   void browser.openPanel(sessionStore.currentSessionId ?? null).then(data => {
     projection.value = data
-  }).catch(() => {})
+    syncPanelVisible()
+  }).catch(() => {
+    syncPanelVisible()
+  })
+})
+
+watch(() => appStore.infoPanelVisible, () => {
+  syncPanelVisible()
 })
 
 onUnmounted(() => {
+  disposed = true
+  // 卸载（切 mode / 关面板）必须把主进程挂载的 WebContentsView 摘下，否则它会一直盖在窗口上常驻合成
+  void browser.setPanelVisible(false)
   unsubscribe?.()
   unsubscribe = null
 })

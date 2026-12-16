@@ -175,7 +175,8 @@ const pattern = computed(() => patterns[props.variant])
   -webkit-background-clip: text;
   font-size: var(--text-md);
   font-weight: 500;
-  animation: shimmer-text 1.4s linear infinite;
+  /* opacity 动画走合成器，避免 background-position 每帧重绘文本 */
+  animation: loading-breathe 1.4s ease-in-out infinite;
 }
 
 .elapsed {
@@ -185,12 +186,13 @@ const pattern = computed(() => patterns[props.variant])
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes shimmer-text {
-  0% {
-    background-position: 150%;
-  }
+@keyframes loading-breathe {
+  0%,
   100% {
-    background-position: -50%;
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
   }
 }
 

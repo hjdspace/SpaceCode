@@ -521,9 +521,8 @@ watch(() => appStore.webviewUrl, () => {
   min-width: 300px;
   max-width: 90vw;
   height: 100%;
-  background: var(--surface-glass);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  // 常驻整高面板不做实时 backdrop blur：在流式/动画内容之上每帧重算模糊会持续占用 GPU/DWM
+  background: var(--shell-panel);
   border-left: 1px solid var(--surface-border);
   display: flex;
   flex-direction: column;

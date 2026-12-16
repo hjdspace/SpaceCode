@@ -52,6 +52,8 @@ export interface BrowserHostServiceOptions {
   statePath: string
   mainWindow: () => Electron.BrowserWindow | null
   createTab: (url: string, session: unknown) => TabFactoryResult
+  /** 把已挂载到窗口的视图摘下来（关闭/空闲卸载/销毁前调用）。 */
+  detachView?: (view: Electron.WebContentsView) => void
   maxTabsPerSession?: number
   idleUnloadMs?: () => number
   now?: () => number
@@ -81,6 +83,10 @@ export interface BrowserHostService {
   sweepIdleTabs: () => void
   destroy: () => void
   tabForSession: (tabId: string, sessionId: string | null) => BrowserHostTab | undefined
+  /** 取某个 tab 当前的真实视图（未创建/已卸载时为 null）。 */
+  getView: (tabId: string) => Electron.WebContentsView | null
+  /** 切换当前激活 tab（供面板点击 chip 使用）。 */
+  activateTab: (tabId: string) => boolean
 }
 
 /** 会话上下文（与 engineGateway 的会话域对齐；快照诊断与归属校验都按它来）。 */
@@ -131,6 +137,16 @@ export function createBrowserHostService(options: BrowserHostServiceOptions): Br
     tab.view = factory.view
     tab.contents = factory.contents
     tab.sleeping = false
+  }
+
+  function detachViewOf(tab: BrowserHostTab): void {
+    const view = tab.view
+    if (!view) return
+    try {
+      options.detachView?.(view)
+    } catch {
+      // 窗口已销毁等场景下摘除失败不影响关闭/卸载
+    }
   }
 
   function summary(tab: BrowserHostTab): BrowserTabSummary {
@@ -290,7 +306,10 @@ export function createBrowserHostService(options: BrowserHostServiceOptions): Br
         throw new Error(`Browser tab is under user takeover: ${tab.title || tabId}. 在用户交还之前，该标签页拒绝一切浏览器工具调用（包括 close）。等待，或告知用户。`)
       }
       tabs.delete(tabId)
+      detachViewOf(tab)
       tab.contents?.close?.()
+      tab.view = null
+      tab.contents = null
       if (activeTabId === tabId) activeTabId = [...tabs.keys()][0] ?? null
       persist()
       notify()
@@ -338,7 +357,8 @@ export function createBrowserHostService(options: BrowserHostServiceOptions): Br
         if (tab.hold) continue
         if (current - tab.lastUsedAt < threshold) continue
         if (tab.sleeping) continue
-        // 卸载页面释放渲染进程；tab 本体与地址保留
+        // 先摘视图再关 webContents：残留的 child view 仍占合成表面/窗口层级
+        detachViewOf(tab)
         tab.contents?.close?.()
         tab.view = null
         tab.contents = null
@@ -351,7 +371,12 @@ export function createBrowserHostService(options: BrowserHostServiceOptions): Br
       destroyed = true
       if (sweepTimer) clearInterval(sweepTimer)
       sweepTimer = null
-      for (const tab of tabs.values()) tab.contents?.close?.()
+      for (const tab of tabs.values()) {
+        detachViewOf(tab)
+        tab.contents?.close?.()
+        tab.view = null
+        tab.contents = null
+      }
       tabs.clear()
       listeners.clear()
     },
@@ -360,6 +385,22 @@ export function createBrowserHostService(options: BrowserHostServiceOptions): Br
       const tab = tabs.get(tabId)
       if (!tab || tab.ownerSessionId !== sessionId) return undefined
       return tab
+    },
+
+    getView(tabId) {
+      return tabs.get(tabId)?.view ?? null
+    },
+
+    activateTab(tabId) {
+      const tab = tabs.get(tabId)
+      if (!tab) return false
+      wake(tab)
+      if (activeTabId !== tabId) {
+        activeTabId = tabId
+        persist()
+      }
+      notify()
+      return true
     },
   }
 

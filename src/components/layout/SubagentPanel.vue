@@ -309,8 +309,8 @@ watch(() => appStore.subagentPanelState, (state) => {
 /* Hero */
 .subagent-hero {
   padding: 12px 16px;
-  background: var(--surface-glass);
-  backdrop-filter: blur(8px);
+  // 面板打开期间常驻的 sticky hero 改用不透明表面，避免持续模糊合成
+  background: var(--shell-panel);
   border-bottom: 1px solid var(--surface-border);
   flex-shrink: 0;
   position: sticky;

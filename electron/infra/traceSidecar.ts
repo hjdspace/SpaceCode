@@ -24,6 +24,8 @@ import {
 
 const SIDECAR_VERSION = 1
 const FLUSH_DEBOUNCE_MS = 1500
+/** 内存态最多保留的会话摘要数；超出后按 LRU 淘汰，磁盘侧车仍可冷启动恢复。 */
+export const MAX_TRACE_SIDECAR_STATES = 256
 
 /** 侧车内存态：聚合态 + 校验信息（对应哪一版 jsonl）。 */
 type SidecarState = TraceAggregate & {
@@ -38,7 +40,32 @@ type PersistedSidecar = Omit<SidecarState, 'modelCounts'>
 let sidecarDir: string | null = null
 const states = new Map<string, SidecarState>()
 const dirty = new Set<string>()
+/** 单调递增的访问序号，用于 LRU 淘汰（不随系统时钟回拨/跳变）。 */
+const touchedAt = new Map<string, number>()
+let touchClock = 0
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+
+function touchState(safeSessionId: string): void {
+  touchedAt.set(safeSessionId, ++touchClock)
+}
+
+function evictStaleStates(protectedId?: string): void {
+  while (states.size > MAX_TRACE_SIDECAR_STATES) {
+    let oldestId: string | null = null
+    let oldestAt = Infinity
+    for (const sid of states.keys()) {
+      if (dirty.has(sid) || sid === protectedId) continue
+      const at = touchedAt.get(sid) ?? 0
+      if (at < oldestAt) {
+        oldestAt = at
+        oldestId = sid
+      }
+    }
+    if (!oldestId) return
+    states.delete(oldestId)
+    touchedAt.delete(oldestId)
+  }
+}
 
 /** 由 initLogger 调用；传入后侧车才具备持久化能力。传 null 显式去初始化（单测隔离用）。 */
 export function initTraceSidecar(dir: string | null): void {
@@ -49,6 +76,8 @@ export function initTraceSidecar(dir: string | null): void {
 export function resetTraceSidecar(): void {
   states.clear()
   dirty.clear()
+  touchedAt.clear()
+  touchClock = 0
   if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
 }
 
@@ -83,7 +112,10 @@ export function recordTraceEvent(
   accumulateEvent(state, event)
   state.srcSize = stat.size
   state.srcModifiedAt = stat.modifiedAt
+  touchState(safeSessionId)
+  // 先标记脏再淘汰：容量满且其余状态都在防抖窗口内时，新写入的状态不会被自己淘汰
   markDirty(safeSessionId)
+  evictStaleStates()
 }
 
 /** 读侧首选：内存态存在且 (size, mtime) 与 jsonl 完全一致 → 零成本返回。 */
@@ -93,6 +125,7 @@ export function getSidecarSummary(
 ): TraceSummary | null {
   const state = states.get(safeSessionId)
   if (state && state.srcSize === stat.size && state.srcModifiedAt === stat.modifiedAt) {
+    touchState(safeSessionId)
     return finalizeSummary(state)
   }
   return null
@@ -116,6 +149,9 @@ export function adoptSidecarFromDisk(
       modelCounts: new Map((data.models || []).map(m => [m.model, m.calls])),
     }
     states.set(safeSessionId, state)
+    touchState(safeSessionId)
+    // adopt 出来的 state 是干净态；容量满且其余全脏时保护它，避免刚读回来就被自己淘汰
+    evictStaleStates(safeSessionId)
     return finalizeSummary(state)
   } catch {
     return null
@@ -131,7 +167,9 @@ export function backfillSidecar(
   const state = { ...emptyAggregate(), version: SIDECAR_VERSION, srcSize: stat.size, srcModifiedAt: stat.modifiedAt }
   for (const e of events) accumulateEvent(state, e)
   states.set(safeSessionId, state)
+  touchState(safeSessionId)
   markDirty(safeSessionId)
+  evictStaleStates()
   return finalizeSummary(state)
 }
 
@@ -158,4 +196,5 @@ export function flushTraceSidecars(): void {
     }
   } catch {}
   dirty.clear()
+  evictStaleStates()
 }

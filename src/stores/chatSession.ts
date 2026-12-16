@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import type { Session, SessionType, Message, ToolCall, SessionEngineType } from '@/types'
 import type { HistorySessionSummary } from '@/shared/channels/claudeCode'
 import { ErrorCategory } from '@/types'
@@ -18,6 +18,11 @@ import { errorHandler } from '@/services/errorHandler'
 import { generateSessionTitle } from '@/services/aiSessionTitle'
 import { createUuid } from '@/utils/uuid'
 import { MAX_MESSAGES_PER_SESSION, hydrateImageAttachments, hydrateSessionsFromJsonl } from './chatSession/hydration'
+import {
+  selectHydrationEvictions,
+  slimSessionForHydrationEviction,
+} from './chatSession/hydrationRetention'
+import { useSplitLayoutStore } from './splitLayout'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { collectAutoArchiveIds, getArchivedAt } from '@/utils/sessionArchive'
 import { buildStartupFingerprint, diffStartupConfig } from '@/utils/sessionStartup'
@@ -191,24 +196,143 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   // 会话在 selectSession 切换时按需恢复，避免启动阶段读取 JSONL 文件并
   // 解析重建消息阻塞首屏。
   const hydratedSessionIds = new Set<string>()
+  const hydratingSessionIds = new Set<string>()
+  /** 被 LRU 收敛成瘦身态、等待重新水合的会话（active 期间跳过覆盖，空闲后重试）。 */
+  const needsHydrationIds = reactive(new Set<string>())
+  /** 当前正在查看某会话的组件引用计数（主 pane / 分屏 / MiniChatPanel / NodeDrawer 等）。 */
+  const hydrationPinCounts = new Map<string, number>()
+  /** 最近一次水合/访问时间，用于有界收敛时保留最近 K 个会话。 */
+  const hydrationAccessAt = new Map<string, number>()
+
+  function touchHydrationAccess(sessionId: string) {
+    hydrationAccessAt.set(sessionId, Date.now())
+  }
+
+  /** 组件声明正在查看某个会话：钉住不被淘汰，被淘汰过的会话立即补一次水合。 */
+  function pinHydrationSession(sessionId: string | null | undefined): void {
+    if (!sessionId) return
+    hydrationPinCounts.set(sessionId, (hydrationPinCounts.get(sessionId) ?? 0) + 1)
+    touchHydrationAccess(sessionId)
+    if (needsHydrationIds.has(sessionId) && !hydratedSessionIds.has(sessionId) && !hydratingSessionIds.has(sessionId)) {
+      void hydrateSingleSession(sessionId)
+    }
+  }
+
+  function unpinHydrationSession(sessionId: string | null | undefined): void {
+    if (!sessionId) return
+    const next = (hydrationPinCounts.get(sessionId) ?? 0) - 1
+    if (next > 0) hydrationPinCounts.set(sessionId, next)
+    else hydrationPinCounts.delete(sessionId)
+  }
+
+  /** 当前视图会直接读取的会话：当前会话 + 分屏 pane 绑定的会话 + 组件显式 pin 的会话。 */
+  function pinnedHydrationIds(): Set<string> {
+    const pinned = new Set<string>()
+    if (currentSessionId.value) pinned.add(currentSessionId.value)
+    for (const id of hydrationPinCounts.keys()) pinned.add(id)
+    try {
+      const split = useSplitLayoutStore()
+      for (const leaf of split.leaves) {
+        const content = leaf.content
+        if (content.kind === 'session' && content.tabId?.startsWith('session-')) {
+          pinned.add(content.tabId.slice('session-'.length))
+        }
+      }
+    } catch {
+      // store 尚未就绪时只按当前会话钉住
+    }
+    return pinned
+  }
+
+  /**
+   * 把不在当前视图、没有转录占用的已水合会话收敛回「持久化瘦身态」，
+   * 保持常驻消息量有界；切回时 selectSession 会重新从 JSONL 水合。
+   * 只处理有转录真相源的会话（transcriptBacked / engineSessionId）。
+   */
+  function evictHydratedSessions(): void {
+    const pinned = pinnedHydrationIds()
+    const candidates = sessions.value.map((s) => ({
+      id: s.id,
+      hydrated: hydratedSessionIds.has(s.id),
+      canRehydrate: s.transcriptBacked === true || !!s.engineSessionId,
+      pinned: pinned.has(s.id)
+        || hydratingSessionIds.has(s.id)
+        || s.observedSession === true
+        || s.processStatus === 'starting'
+        || s.processStatus === 'active'
+        || s.ephemeral === true
+        // 非普通聊天的特殊会话（Super Agent Router/Worker、队友 DM）由各自视图长期持有，不参与普通会话的 LRU 收敛
+        || (!!s.sessionType && s.sessionType !== 'chat'),
+      lastAccessedAt: hydrationAccessAt.get(s.id) ?? s.lastActivityAt ?? s.updatedAt ?? 0,
+    }))
+    for (const id of selectHydrationEvictions(candidates)) {
+      const session = sessions.value.find(s => s.id === id)
+      if (!session) continue
+      const snapshot = slimSessionForHydrationEviction(session)
+      if (!snapshot) continue
+      session.messages = snapshot.messages
+      if (snapshot.teammateTranscripts) session.teammateTranscripts = snapshot.teammateTranscripts
+      hydratedSessionIds.delete(id)
+      hydrationAccessAt.delete(id)
+      needsHydrationIds.add(id)
+    }
+  }
 
   async function hydrateSingleSession(sessionId: string): Promise<void> {
-    if (hydratedSessionIds.has(sessionId)) return
-    hydratedSessionIds.add(sessionId)
+    if (hydratedSessionIds.has(sessionId) || hydratingSessionIds.has(sessionId)) return
     const session = sessions.value.find((s) => s.id === sessionId)
     if (!session) return
+    const wasTrimmed = needsHydrationIds.has(sessionId)
+    if (session.processStatus === 'starting' || session.processStatus === 'active') {
+      // 回合进行中不能整体覆盖本地最新消息；被瘦身过的会话挂起，等空闲后重试
+      if (wasTrimmed) return
+    }
+    hydratedSessionIds.add(sessionId)
+    hydratingSessionIds.add(sessionId)
     // ★ 快照 hydrate 启动时的消息 id 集合。hydrate 期间用户可能发送新消息，
     // 这些消息不在后续读取的 JSONL 快照里，回写时必须保留（见 hydrateSessionsFromJsonl）。
     const messageIdsAtStart = new Set(session.messages.map(m => m.id))
+    let completed = false
     try {
       // JSONL 重建会整体替换 session.messages，图片附件必须等它落地后再从
       // chat-images 回填，否则回填结果会被覆盖（表现为重开会话后截图消失）。
-      await hydrateSessionsFromJsonl([session], messageIdsAtStart)
+      const hydrated = await hydrateSessionsFromJsonl([session], messageIdsAtStart)
+      completed = hydrated.has(sessionId)
       await hydrateImageAttachments([session])
     } catch (err) {
       console.error('[ChatStore] hydrateSingleSession failed:', err)
+    } finally {
+      hydratingSessionIds.delete(sessionId)
+      touchHydrationAccess(sessionId)
+      if (completed) {
+        needsHydrationIds.delete(sessionId)
+      } else if (wasTrimmed) {
+        // 瘦身态未被 JSONL 覆盖成功（active 跳过 / 快照缺失 / 失败）：撤销已水合标记，
+        // 保持待水合，等空闲或下次选中重试，避免永久停留在空壳消息
+        hydratedSessionIds.delete(sessionId)
+      }
+      evictHydratedSessions()
     }
   }
+
+  // 被瘦身过的会话在回合结束（active/starting → idle/exited）后，若仍在当前视图或被组件钉住，
+  // 自动重试一次水合；避免用户停留在该会话上时一直看到空壳内容。
+  watch(
+    () => sessions.value
+      .filter(s => needsHydrationIds.has(s.id))
+      .map(s => `${s.id}:${s.processStatus ?? ''}:${(hydratingSessionIds.has(s.id) || hydratedSessionIds.has(s.id)) ? '1' : '0'}`)
+      .join('|'),
+    () => {
+      for (const id of [...needsHydrationIds]) {
+        if (hydratedSessionIds.has(id) || hydratingSessionIds.has(id)) continue
+        const s = sessions.value.find(x => x.id === id)
+        if (!s) { needsHydrationIds.delete(id); continue }
+        if (s.processStatus === 'starting' || s.processStatus === 'active') continue
+        if (id !== currentSessionId.value && !hydrationPinCounts.has(id)) continue
+        void hydrateSingleSession(id)
+      }
+    },
+  )
 
   /**
    * 重新读取一条会话的历史。
@@ -747,6 +871,9 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     if (!removed?.observedSession) return
     sessions.value.splice(index, 1)
     hydratedSessionIds.delete(sessionId)
+    needsHydrationIds.delete(sessionId)
+    hydrationPinCounts.delete(sessionId)
+    hydrationAccessAt.delete(sessionId)
     clearDraft(sessionId)
     if (currentSessionId.value === sessionId) {
       currentSessionId.value = normalSessions.value.find(s => !s.ephemeral)?.id || null
@@ -1295,6 +1422,9 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     // 切换会话中止在途路由：候选卡留在原会话原位等待点选，返回后仍可继续。
     abortRoutingBeforeSwitch(sessionId)
     currentSessionId.value = sessionId
+    touchHydrationAccess(sessionId)
+    // 切换完成后（等旧视图先卸载）再收敛掉不再钉住的已水合会话
+    setTimeout(() => evictHydratedSessions(), 0)
 
     const session = sessions.value.find(s => s.id === sessionId)
     if (session?.workingDirectory) {
@@ -1507,6 +1637,10 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       if (currentSessionId.value === sessionId) {
         currentSessionId.value = normalSessions.value[0]?.id || null
       }
+      hydratedSessionIds.delete(sessionId)
+      needsHydrationIds.delete(sessionId)
+      hydrationPinCounts.delete(sessionId)
+      hydrationAccessAt.delete(sessionId)
       clearSessionToolUseMappings(sessionId)
       clearDraft(sessionId)
       clearWorkRouting(sessionId)
@@ -1779,6 +1913,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     getSession,
     getSessionMessages,
     getDisplayMessages,
+    pinHydrationSession,
+    unpinHydrationSession,
     getWorkingDirectory,
     canSwitchWorkingDirectory,
     getTeamContext,

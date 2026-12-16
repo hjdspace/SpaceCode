@@ -57,9 +57,8 @@ const teammateEntries = computed(() =>
   min-height: 44px;
   padding: 8px 16px;
   border-top: 1px solid var(--surface-border);
-  background: var(--surface-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  // 底部常驻条改用不透明表面，避免 blur 覆盖在滚动/动画内容上逐帧重合成
+  background: var(--shell-panel);
   overflow: hidden;
 }
 

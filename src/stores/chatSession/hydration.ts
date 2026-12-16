@@ -61,9 +61,15 @@ export async function hydrateImageAttachments(sessions: Session[]): Promise<void
   }
 }
 
-export async function hydrateSessionsFromJsonl(sessions: Session[], messageIdsAtStart?: Set<string>): Promise<void> {
+/**
+ * 从 JSONL 重建会话消息。
+ * 返回本次真正完成覆盖的会话 id 集合：active/starting 跳过、JSONL 缺失/为空、解析失败
+ * 都不会进集合，调用方据此决定保留待水合标记并在空闲后重试（避免停留在瘦身空壳）。
+ */
+export async function hydrateSessionsFromJsonl(sessions: Session[], messageIdsAtStart?: Set<string>): Promise<Set<string>> {
+  const hydratedIds = new Set<string>()
   const claudeCode = api.claudeCode
-  if (!claudeCode?.getFullSession) return
+  if (!claudeCode?.getFullSession) return hydratedIds
 
   for (const session of sessions) {
     const projectPath = session.workingDirectory
@@ -321,8 +327,11 @@ export async function hydrateSessionsFromJsonl(sessions: Session[], messageIdsAt
       if (hasTruncated) {
         console.log(`[ChatStore] Hydrated truncated session ${session.id} from JSONL (${restoredMessages.length} messages)`)
       }
+      // 只有整段会话重建（含 metadata / teammateTranscripts）全部成功才算完成
+      hydratedIds.add(session.id)
     } catch {
       // JSONL 文件不存在或解析失败，保持 localStorage 数据
     }
   }
+  return hydratedIds
 }

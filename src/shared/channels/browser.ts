@@ -22,7 +22,9 @@ export const browserNamespace = defineNamespace({
     /** 打开浏览器面板（按会话归属）；返回投影。 */
     openPanel: { req: [] as unknown as [sessionId: string | null], res: null as unknown as BrowserProjectionPayload },
     /** 激活某个 tab（主窗口视图切换到它）。 */
-    activateTab: { kind: 'send', req: [] as unknown as [tabId: string] },
+    activateTab: { req: [] as unknown as [tabId: string], res: null as unknown as void },
+    /** 浏览器面板显隐：隐藏时主窗口必须 detach WebContentsView，避免视图残留常驻合成。 */
+    setPanelVisible: { req: [] as unknown as [visible: boolean], res: null as unknown as void },
     /** 关闭 tab。 */
     closeTab: { req: [] as unknown as [tabId: string], res: null as unknown as boolean },
     /** 地址栏导航。 */
