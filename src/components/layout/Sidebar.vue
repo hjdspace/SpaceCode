@@ -467,15 +467,36 @@ const filteredSessions = computed(() => {
 
 /**
  * 侧栏要渲染的项目：登记过的项目减去已归档工作区。
+ *
+ * 模式维度（issue #173）：会话按创建时的模式过滤（见 filteredSessions），
+ * 项目组头必须消费同一份过滤结果 —— 否则会出现「组头在、组内一条会话都
+ * 没有」的矛盾（Code 模式下 Work 项目的组头还挂着）。规则：
+ *  - 该项目在当前模式下至少有一条可见会话 → 渲染；
+ *  - 该项目从未有过任何模式的会话（纯登记）→ 渲染（「添加项目」的唯一
+ *    可见反馈，不随模式抖动）；
+ *  - 会话全部属于其他模式 → 不渲染。
+ *
  * 搜索态只列出有命中的项目 —— 否则「搜索 A」会带出全部空项目组头。
  */
 const sidebarProjects = computed(() => {
   const projects = sessionStore.allProjects.filter(p => !sessionStore.isWorkspaceArchived(p))
-  if (!sessionSearchQuery.value.trim()) return projects
-  const withMatches = new Set(
+  // 当前模式下每个项目还有没有可见会话（含「从未有过会话」的纯登记项目）
+  const visibleDirs = new Set(
     filteredSessions.value.map(s => normalizeAbsolutePath(s.workingDirectory || '')),
   )
-  return projects.filter(p => withMatches.has(normalizeAbsolutePath(p)))
+  // 「有非临时会话、但全部被模式过滤掉」的项目目录：这些组头在当前模式下必须隐藏。
+  // 与 filteredSessions 同口径（排除 ephemeral）—— 侧边任务等临时会话有自己的
+  // 展示通道，不该把所在目录判成跨模式而藏掉纯登记项目的组头。
+  const crossModeDirs = new Set(
+    sessionStore.normalSessions
+      .filter(s => !s.ephemeral)
+      .map(s => normalizeAbsolutePath(s.workingDirectory || ''))
+      .filter(dir => dir !== '' && !visibleDirs.has(dir)),
+  )
+  const kept = projects.filter(p =>
+    !crossModeDirs.has(normalizeAbsolutePath(p)))
+  if (!sessionSearchQuery.value.trim()) return kept
+  return kept.filter(p => visibleDirs.has(normalizeAbsolutePath(p)))
 })
 
 // Work 工作区目录显示名
