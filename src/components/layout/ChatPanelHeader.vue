@@ -26,13 +26,15 @@
         :session-id="sessionId"
         @open="emit('open-context')"
       />
-      <span class="provider-badge" v-if="provider">
-        <span class="badge-dot" aria-hidden="true"></span>
-        {{ provider.toUpperCase() }}
-      </span>
-      <span class="status-indicator" :class="{ configured: isConfigured }">
+      <!-- 只有异常状态才占位：provider / 就绪与否都能在设置页看到，常驻只会把面板开关挤出窄面板 -->
+      <span
+        v-if="!isConfigured"
+        class="setup-warning"
+        :title="t('chat.notConfigured')"
+        data-testid="chat-header-setup-warning"
+      >
         <span class="status-dot" aria-hidden="true"></span>
-        <span class="status-text">{{ isConfigured ? t('chat.ready') : t('chat.notConfigured') }}</span>
+        <span class="status-text">{{ t('chat.notConfigured') }}</span>
       </span>
       <button
         class="panel-toggle-btn"
@@ -67,7 +69,6 @@ const props = defineProps<{
   title: string
   activeAgent: string
   agentUnapplied: boolean
-  provider: string
   isConfigured: boolean
   showContextUsage: boolean
   /** 头部的用量芯片按这个会话读数；缺省 = 当前会话。 */
@@ -100,6 +101,9 @@ void props
     display: flex;
     align-items: center;
     gap: 12px;
+    // 窄面板优先压缩标题，右侧动作区（含折叠面板按钮）永不越出容器
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   h2 {
@@ -116,9 +120,9 @@ void props
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 0 0 auto;
 }
 
-.provider-badge,
 .agent-badge {
   display: flex;
   align-items: center;
@@ -129,9 +133,6 @@ void props
   border-radius: var(--radius-full);
   letter-spacing: 0.5px;
   text-transform: uppercase;
-}
-
-.agent-badge {
   background: color-mix(in srgb, var(--accent-secondary) 10%, transparent);
   color: var(--accent-primary, #6366f1);
   border: 1px solid color-mix(in srgb, var(--accent-secondary) 30%, transparent);
@@ -157,52 +158,29 @@ void props
   }
 }
 
-.provider-badge {
-  background: var(--accent-primary);
-  color: white;
-
-  .badge-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: white;
-    animation: pulse 2s ease-in-out infinite;
-  }
-}
-
-.status-indicator {
+/* 未配置：唯一的常驻异常提示，配好即消失 */
+.setup-warning {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
   border-radius: var(--radius-full);
-  background: var(--surface-glass);
-  border: 1px solid var(--surface-border);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
+  white-space: nowrap;
 
   .status-dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--error);
-    box-shadow: 0 0 8px var(--error-glow);
-    transition: all var(--transition-fast);
+    flex-shrink: 0;
   }
 
   .status-text {
     font-size: var(--text-2xs);
     font-weight: 500;
-    color: var(--text-muted);
-  }
-
-  &.configured {
-    .status-dot {
-      background: var(--success);
-      box-shadow: 0 0 8px var(--success-glow);
-    }
-
-    .status-text {
-      color: var(--success);
-    }
+    color: var(--error);
   }
 }
 
@@ -228,15 +206,6 @@ void props
   &.is-active {
     background: var(--surface-active);
     color: var(--accent-secondary);
-  }
-}
-
-@keyframes pulse {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
   }
 }
 

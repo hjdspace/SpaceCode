@@ -239,29 +239,31 @@ describe('ChatPanel loading state', () => {
     plainView.unmount()
   }, 30000)
 
-  // 徽章读设置本身，不是 llmState —— 起标题/下一步建议/助手路由都会用各自的绑定改写那个全局，
-  // 一旦被写成 anthropic，模型页显示 OpenAI、标题行却挂着 ANTHROPIC。
-  it('provider badge follows settings, not the shared llmState', async () => {
+  // 头部只为异常状态占位：未配置时给出提示，配置完成后让出空间（窄面板下折叠按钮才够位置）
+  it('header only surfaces the setup warning while unconfigured', async () => {
     const { default: ChatPanel } = await import('../ChatPanel.vue')
     const { useSettingsStore } = await import('@/stores/settings')
     const { useChatSessionStore } = await import('@/stores/chatSession')
-    const { llmState } = await import('@/services/llm')
 
     const settings = useSettingsStore()
     settings.authMethod = 'openai_compatible'
-    settings.openaiConfig = { ...settings.openaiConfig, apiKey: 'sk-openai' }
+    settings.openaiConfig = { ...settings.openaiConfig, apiKey: '' }
 
     const sessionStore = useChatSessionStore()
     const session = sessionStore.createSession('Badge', 'D:/repo', 'badge-provider')
 
-    llmState.provider.value = 'anthropic'
     const view = shallowMount(ChatPanel, {
       props: { sessionId: session.id },
       global: { plugins: [pinia], stubs: { ChatPanelHeader: false } },
     })
     await nextTick()
 
-    expect(view.find('.provider-badge').text()).toContain('OPENAI')
+    expect(view.find('[data-testid="chat-header-setup-warning"]').exists()).toBe(true)
+    expect(view.find('.provider-badge').exists()).toBe(false)
+
+    settings.openaiConfig = { ...settings.openaiConfig, apiKey: 'sk-openai' }
+    await nextTick()
+    expect(view.find('[data-testid="chat-header-setup-warning"]').exists()).toBe(false)
     view.unmount()
   }, 30000)
 })

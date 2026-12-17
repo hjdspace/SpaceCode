@@ -48,7 +48,6 @@
         :title="currentSession?.title || t('common.newConversation')"
         :active-agent="activeAgent"
         :agent-unapplied="agentUnapplied"
-        :provider="provider"
         :is-configured="isConfigured"
         :show-context-usage="!showNoProjectWelcome"
         :session-id="paneSessionId"
@@ -742,9 +741,6 @@ useChatCommands({
 })
 
 const currentSession = computed(() => paneSession.value)
-// 徽章读设置本身，不读 llmState：后者是模块级全局，起标题/下一步建议/助手路由
-// 都会用各自的绑定改写它，徽章会跟着跳到一个与当前会话无关的 provider。
-const provider = computed(() => settingsStore.provider)
 const isConfigured = computed(() => settingsStore.isConfigured)
 // 徽章必须读本 pane 会话自己的 agent：全局 currentAgent 只是新会话的默认值，
 // 用它会让切到没选过 agent 的会话时仍显示上一个会话的名字 (#57)。

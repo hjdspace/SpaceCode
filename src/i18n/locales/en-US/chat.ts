@@ -70,7 +70,6 @@ export default {
     },
   ],
   askAnything: "Ask anything, {'@'} to add files, / for commands",
-  ready: 'Ready',
   notConfigured: 'Not Configured',
   thoughtFor: 'Thought for {duration}s',
   turnActivity: {

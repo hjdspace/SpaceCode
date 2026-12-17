@@ -70,7 +70,6 @@ export default {
     },
   ],
   askAnything: "提问任何问题，{'@'} 添加文件，/ 使用命令",
-  ready: '就绪',
   notConfigured: '未配置',
   thoughtFor: '思考了 {duration}s',
   turnActivity: {
