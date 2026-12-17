@@ -65,6 +65,10 @@
   --bg-hover: #e4e6ec;
   --bg-active: #dbdde5;
 
+  /* 终端表面：浅色下与面板同一张白纸，页签条退回浅灰做分隔 */
+  --terminal-bg: #ffffff;
+  --terminal-tabbar-bg: #f2f3f7;
+
   /* Extended Surface System */
   --surface-soft: #f3f4f8;
   --surface-card: #ecedf2;
@@ -183,6 +187,9 @@
   --bg-elevated: #faf9f5;
   --bg-hover: #e5e0d5;
   --bg-active: #dcd6c8;
+
+  --terminal-bg: #faf9f5;
+  --terminal-tabbar-bg: #f1ece4;
 
   /* Extended Surface System - DESIGN.md Compliant Layers */
   --surface-soft: #f5f0e8;
@@ -311,6 +318,9 @@
   --bg-hover: #2d2c29;
   --bg-active: #353332;
 
+  --terminal-bg: #181715;
+  --terminal-tabbar-bg: #1c1b1a;
+
   /* Extended Surface System - Dark Mode Layers */
   --surface-soft: #1a1918;
   --surface-card: #1c1b1a;
@@ -438,6 +448,9 @@
   --bg-elevated: #1f1f1f;
   --bg-hover: #262626;
   --bg-active: #2e2e2e;
+
+  --terminal-bg: #0d0d0d;
+  --terminal-tabbar-bg: #141414;
 
   /* Extended Surface System - Dark Mode */
   --surface-soft: #121212;

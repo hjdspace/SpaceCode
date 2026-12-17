@@ -4,7 +4,7 @@ import { getTerminalTheme } from '../terminalTheme'
 
 describe('getTerminalTheme', () => {
   it.each<[ThemeId, string]>([
-    ['light', '#f8f9fb'],
+    ['light', '#ffffff'],
     ['dark', '#0d0d0d'],
     ['anthropic', '#faf9f5'],
     ['anthropic-dark', '#181715'],

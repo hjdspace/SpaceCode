@@ -192,7 +192,7 @@ onUnmounted(() => {
 .terminal-tab-bar {
   display: flex;
   align-items: center;
-  background: var(--bg-secondary);
+  background: var(--terminal-tabbar-bg);
   border-bottom: 1px solid var(--border-default);
   height: 36px;
   min-height: 36px;
@@ -233,7 +233,7 @@ onUnmounted(() => {
   }
 
   &.active {
-    background: var(--bg-primary);
+    background: var(--terminal-bg);
     color: var(--text-primary);
     font-weight: 500;
 

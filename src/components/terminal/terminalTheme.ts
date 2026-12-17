@@ -73,14 +73,15 @@ export function getTerminalTheme(theme: ThemeId): ITheme {
     }
   }
 
+  // 浅色主题：终端与所在白色面板同一表面（--shell-panel），不再是灰一点的独立色块
   return {
     ...lightAnsi,
-    background: '#f8f9fb',
+    background: '#ffffff',
     foreground: '#18191f',
     white: '#18191f',
     brightWhite: '#18191f',
     cursor: '#0d9488',
-    cursorAccent: '#f8f9fb',
+    cursorAccent: '#ffffff',
     selectionBackground: 'rgba(13, 148, 136, 0.2)',
   }
 }

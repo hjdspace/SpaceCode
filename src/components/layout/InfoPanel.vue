@@ -1,5 +1,5 @@
 <template>
-  <aside class="info-panel" :class="[mode, { fullscreen: appStore.infoPanelFullscreen }]">
+  <aside class="info-panel" :class="[mode, { fullscreen: appStore.infoPanelFullscreen, 'terminal-active': mode === 'terminal' && !showLauncher }]">
     <InfoPanelTabBar />
 
     <div class="panel-content">
@@ -8,7 +8,6 @@
 
       <!-- Terminal: always mounted to preserve terminal state across panel switches -->
       <div v-show="!showLauncher && mode === 'terminal'" class="info-terminal-wrapper">
-        <TerminalTabBar />
         <TerminalPanel class="info-terminal-panel" />
       </div>
 
@@ -199,7 +198,6 @@ import ArtifactsPanel from '../work/ArtifactsPanel.vue'
 import PreviewPanel from '../work/PreviewPanel.vue'
 import DesignFileWorkspace from '../design/DesignFileWorkspace.vue'
 import TerminalPanel from '../terminal/TerminalPanel.vue'
-import TerminalTabBar from '../terminal/TerminalTabBar.vue'
 import DiffViewer from '../common/DiffViewer.vue'
 import CodeViewer from '../common/CodeViewer.vue'
 import MarkdownViewer from '../common/MarkdownViewer.vue'
@@ -577,6 +575,20 @@ watch(() => appStore.webviewUrl, () => {
     // 活跃 tab 与内容区同一表面（衬在下方的白色面板上）
     :deep(.info-tab.active) {
       background: var(--shell-panel);
+    }
+  }
+
+  /*
+   * 终端：正文与页签同为一张白纸，页签条退回浅灰做区分。
+   * 终端模式没有「面板卡片」的语义，灰条在这里是必要的分隔。
+   */
+  &.terminal-active {
+    :deep(.info-panel-tab-bar) {
+      background: var(--terminal-tabbar-bg);
+    }
+
+    :deep(.info-tab.active) {
+      background: var(--terminal-bg);
     }
   }
 }

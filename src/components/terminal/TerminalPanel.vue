@@ -88,7 +88,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   position: relative;
-  background: var(--bg-primary);
+  background: var(--terminal-bg);
 }
 
 .terminal-content {

@@ -273,7 +273,8 @@ defineExpose({ focus, runCommand, clear })
   height: 100%;
   padding: 10px 12px 8px;
   overflow: hidden;
-  background: var(--bg-primary);
+  // 与 xterm 的 background 同一个 token（terminalTheme.ts），换主题时不会出现内嵌色块
+  background: var(--terminal-bg);
 
   :deep(.xterm) {
     height: 100%;
