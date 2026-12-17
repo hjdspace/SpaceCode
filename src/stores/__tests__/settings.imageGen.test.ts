@@ -58,6 +58,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   setActivePinia(createPinia())
+  // 启动时 store 会读一次 profiles.json（活跃方案是权威）；上一个用例泄漏的
+  // mockResolvedValue 会让启动即触发对齐写盘，把本用例的 once-mock 消耗掉。
+  vi.mocked(api.profilesLoad).mockResolvedValue({ success: true, data: null })
 })
 
 describe('生图配置持久化', () => {

@@ -202,31 +202,31 @@ function selectMethod(next: AuthMethod) {
   if (OAUTH_METHODS.has(next) || settingsStore.authMethod === next) return
   settingsStore.authMethod = next
   probe.value = null
-  void settingsStore.saveSettings()
+  void settingsStore.commitActiveModelConfig()
 }
 
 function selectPreset(index: number) {
   const preset = presets.value[index]
   if (!preset) return
   activeConfig.value.baseUrl = preset.baseUrl
-  void settingsStore.saveSettings()
+  void settingsStore.commitActiveModelConfig()
 }
 
 function commitBaseUrl(event: Event) {
   activeConfig.value.baseUrl = (event.target as HTMLInputElement).value.trim()
   probe.value = null
-  void settingsStore.saveSettings()
+  void settingsStore.commitActiveModelConfig()
 }
 
 function commitApiKey(event: Event) {
   activeConfig.value.apiKey = (event.target as HTMLInputElement).value.trim()
   probe.value = null
-  void settingsStore.saveSettings()
+  void settingsStore.commitActiveModelConfig()
 }
 
 function commitSlot(key: SlotKey, value: string) {
   activeConfig.value[key] = value
-  void settingsStore.saveSettings()
+  void settingsStore.commitActiveModelConfig()
 }
 
 async function runTest() {

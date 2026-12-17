@@ -238,4 +238,30 @@ describe('ChatPanel loading state', () => {
     expect(plainView.find('.agent-badge').exists()).toBe(false)
     plainView.unmount()
   }, 30000)
+
+  // 徽章读设置本身，不是 llmState —— 起标题/下一步建议/助手路由都会用各自的绑定改写那个全局，
+  // 一旦被写成 anthropic，模型页显示 OpenAI、标题行却挂着 ANTHROPIC。
+  it('provider badge follows settings, not the shared llmState', async () => {
+    const { default: ChatPanel } = await import('../ChatPanel.vue')
+    const { useSettingsStore } = await import('@/stores/settings')
+    const { useChatSessionStore } = await import('@/stores/chatSession')
+    const { llmState } = await import('@/services/llm')
+
+    const settings = useSettingsStore()
+    settings.authMethod = 'openai_compatible'
+    settings.openaiConfig = { ...settings.openaiConfig, apiKey: 'sk-openai' }
+
+    const sessionStore = useChatSessionStore()
+    const session = sessionStore.createSession('Badge', 'D:/repo', 'badge-provider')
+
+    llmState.provider.value = 'anthropic'
+    const view = shallowMount(ChatPanel, {
+      props: { sessionId: session.id },
+      global: { plugins: [pinia], stubs: { ChatPanelHeader: false } },
+    })
+    await nextTick()
+
+    expect(view.find('.provider-badge').text()).toContain('OPENAI')
+    view.unmount()
+  }, 30000)
 })

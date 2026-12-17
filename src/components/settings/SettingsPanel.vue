@@ -133,7 +133,7 @@ import {
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { useSettingsStore, type AuthSettings, type AuthMethod, type OAuthAccountInfo, type EngineType } from '@/stores/settings'
+import { useSettingsStore, type EngineType } from '@/stores/settings'
 import { useMemoryStore } from '@/stores/memory'
 import { api, type CliUpdateState } from '@/services/electronAPI'
 import appIcon from '@/assets/app-icon.svg'
@@ -197,13 +197,9 @@ const personalMenuItems = computed(() => [
 
 const activeTab = ref('general')
 
-const settingsData = ref<AuthSettings>({
-  authMethod: 'openai_compatible' as AuthMethod,
-  anthropicConfig: { baseUrl: '', apiKey: '', haikuModel: '', sonnetModel: '', opusModel: '' },
-  openaiConfig: { baseUrl: '', apiKey: '', haikuModel: '', sonnetModel: '', opusModel: '' },
-  geminiConfig: { baseUrl: '', apiKey: '', haikuModel: '', sonnetModel: '', opusModel: '' },
+// 通用分区只透传这两项；模型配置由 Profile 卡片独占写入（见 settings.updateFromSettingsPanel）。
+const settingsData = ref<{ projectRoot: string; engineType?: EngineType }>({
   projectRoot: '',
-  oauthAccount: null as OAuthAccountInfo | null,
   engineType: 'claude-code' as EngineType
 })
 
@@ -278,18 +274,8 @@ settingsStore.loadProfiles()
 function loadSettings() {
   isLoadingSettings = true
 
-  // 将当前激活 provider 的模型同步到所有 provider config，保持 UI「共享模型」行为
-  const haikuModel = settingsStore.getHaikuModel() || ''
-  const sonnetModel = settingsStore.getSonnetModel() || ''
-  const opusModel = settingsStore.getOpusModel() || ''
-
   settingsData.value = {
-    authMethod: settingsStore.authMethod,
-    anthropicConfig: { ...settingsStore.anthropicConfig, haikuModel, sonnetModel, opusModel },
-    openaiConfig: { ...settingsStore.openaiConfig, haikuModel, sonnetModel, opusModel },
-    geminiConfig: { ...settingsStore.geminiConfig, haikuModel, sonnetModel, opusModel },
     projectRoot: settingsStore.projectRoot || '',
-    oauthAccount: settingsStore.oauthAccount,
     engineType: settingsStore.engineType
   }
 

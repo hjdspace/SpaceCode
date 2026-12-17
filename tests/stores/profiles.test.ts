@@ -40,6 +40,9 @@ describe('settings store — profile actions', () => {
     localStorage.setItem('claude_desktop_settings', JSON.stringify({ language: 'zh-CN' }))
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    // 启动时 settings store 会自行读一次 profiles.json（活跃方案是权威）；
+    // 前一个用例的 mockResolvedValue 会泄漏到这里，必须复位，否则迁移/应用用的是别人的文件。
+    vi.mocked(api.profilesLoad).mockResolvedValue({ success: true, data: null })
   })
 
   describe('loadProfiles', () => {
@@ -114,6 +117,49 @@ describe('settings store — profile actions', () => {
       expect(api.profilesBackupCorrupt).toHaveBeenCalledWith('not-json{')
       expect(store.profiles).toHaveLength(1)
       expect(store.profiles[0].name).toBe('默认')
+    })
+
+    // 模型页显示的是活跃方案，引擎读的是 gui-settings。两处分叉时徽章与模型页各说一套，
+    // 所以加载后用方案纠正生效配置，并等主进程落地。
+    it('活跃方案与 gui-settings 分叉时以方案为准并写回主进程', async () => {
+      localStorage.setItem('claude_desktop_settings', JSON.stringify({
+        language: 'zh-CN',
+        authMethod: 'anthropic_compatible',
+        anthropicConfig: { baseUrl: 'http://maas.unisoc.com', apiKey: 'sk-old', haikuModel: '', sonnetModel: '', opusModel: '' },
+      }))
+      vi.mocked(api.profilesLoad).mockResolvedValue({
+        success: true,
+        data: JSON.stringify({ version: 1, activeProfileId: 'p1', profiles: [mockProfile('p1', '工作')] }),
+      })
+
+      const store = useSettingsStore()
+      await store.loadProfiles()
+
+      expect(store.authMethod).toBe('openai_compatible')
+      expect(store.openaiConfig.baseUrl).toBe('https://api.deepseek.com')
+      expect(store.config.provider).toBe('openai')
+      const saved = vi.mocked(api.saveGuiSettings).mock.calls
+      expect(JSON.parse(String(saved[saved.length - 1]?.[0])).authMethod).toBe('openai_compatible')
+    })
+
+    it('生效配置已与活跃方案一致时不再重写主进程', async () => {
+      localStorage.setItem('claude_desktop_settings', JSON.stringify({
+        language: 'zh-CN',
+        authMethod: 'openai_compatible',
+        anthropicConfig: { baseUrl: '', apiKey: '', haikuModel: '', sonnetModel: '', opusModel: '' },
+        openaiConfig: { baseUrl: 'https://api.deepseek.com', apiKey: 'sk-test', haikuModel: '', sonnetModel: 'deepseek-chat', opusModel: '' },
+        geminiConfig: { baseUrl: '', apiKey: '', haikuModel: '', sonnetModel: '', opusModel: '' },
+        modelContextWindows: { 'deepseek-chat': 64000 },
+      }))
+      vi.mocked(api.profilesLoad).mockResolvedValue({
+        success: true,
+        data: JSON.stringify({ version: 1, activeProfileId: 'p1', profiles: [mockProfile('p1', '工作')] }),
+      })
+
+      const store = useSettingsStore()
+      await store.loadProfiles()
+
+      expect(api.saveGuiSettings).not.toHaveBeenCalled()
     })
   })
 

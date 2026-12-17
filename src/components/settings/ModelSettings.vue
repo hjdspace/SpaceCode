@@ -499,11 +499,10 @@ function updateModelCapability(modelId: string, patch: Partial<ModelCapabilityOv
   } else {
     delete next[modelId]
   }
-  // 同步到父组件
+  // 同步到父组件。不直接写 settingsStore —— 那会绕过 Profile，把正在编辑的（可能不是
+  // 生效中的）方案的能力覆盖塞进当前配置；活跃方案的同步由 updateProfile 负责。
   emit('update:modelValue', { ...config.value, modelCapabilities: next })
   emit('change')
-  // 同时更新 settingsStore
-  settingsStore.modelCapabilities = next
 }
 
 // ── 高级配置展开状态 ──

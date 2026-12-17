@@ -695,6 +695,25 @@ export const useSettingsStore = defineStore('settings', () => {
   let profilesLoaded = false
   let profilesLoadPromise: Promise<void> | null = null
 
+  /** 活跃方案与当前生效配置是否一致（只比方案拥有的字段）。 */
+  function profileMatchesStore(p: ModelProfile): boolean {
+    if (p.authMethod !== authMethod.value) return false
+    const sameConfig = (a: ProviderConfig, b: ProviderConfig) =>
+      a.baseUrl === b.baseUrl && a.apiKey === b.apiKey &&
+      a.haikuModel === b.haikuModel && a.sonnetModel === b.sonnetModel && a.opusModel === b.opusModel
+    return sameConfig(p.anthropicConfig, anthropicConfig.value)
+      && sameConfig(p.openaiConfig, openaiConfig.value)
+      && sameConfig(p.geminiConfig, geminiConfig.value)
+      && stableJson(p.modelContextWindows) === stableJson(modelContextWindows.value)
+      && stableJson(p.modelCapabilities) === stableJson(modelCapabilities.value)
+  }
+
+  /** 键序无关的 JSON 比较 —— 两份配置由不同路径写出来，键序不保证一致。 */
+  function stableJson(record: Record<string, unknown> | undefined): string {
+    const entries = Object.entries(record ?? {}).sort(([a], [b]) => a.localeCompare(b))
+    return JSON.stringify(entries)
+  }
+
   async function loadProfiles(): Promise<void> {
     if (profilesLoaded) return
     if (profilesLoadPromise) return profilesLoadPromise
@@ -702,39 +721,44 @@ export const useSettingsStore = defineStore('settings', () => {
     profilesLoadPromise = (async () => {
       const result = await api.profilesLoad()
       if (!result.success || !result.data) {
+        // 内存里已经有方案（例如本次启动中刚 createProfile 过）就别用迁移结果盖掉它。
+        if (profiles.value.length === 0) await migrateFromGuiSettings()
+        profilesLoaded = true
+        return
+      }
+      let file: ProfilesFile
+      try {
+        file = JSON.parse(result.data)
+      } catch {
+        // 解析失败：备份损坏文件后按首次启动迁移流程重建
+        await api.profilesBackupCorrupt(result.data).catch(() => {})
         await migrateFromGuiSettings()
         profilesLoaded = true
         return
       }
-      try {
-        const file: ProfilesFile = JSON.parse(result.data)
-        profiles.value = file.profiles
-        activeProfileId.value = file.activeProfileId
-        // 防御：activeProfileId 指向不存在的 Profile 时重置并应用第一个
-        if (activeProfileId.value && !profiles.value.find(p => p.id === activeProfileId.value)) {
-          const first = profiles.value[0]
-          if (first) {
-            activeProfileId.value = first.id
-            applyProfileFields(first)
-            // 等主进程落地：界面显示 first、代理却还指着原来那套配置的话，下一条消息会走错接口。
-            await saveSettings()
-          } else {
-            activeProfileId.value = null
-          }
+      profiles.value = Array.isArray(file.profiles) ? file.profiles : []
+      activeProfileId.value = file.activeProfileId ?? null
+      // profiles.json 是权威：生效配置必须与活跃方案一致 —— 否则模型页显示 A、引擎却跑 B。
+      // activeProfileId 缺失/指向已删方案时回落到第一个，并等主进程落地。
+      const active = activeProfileId.value
+        ? profiles.value.find(p => p.id === activeProfileId.value) ?? null
+        : null
+      if (!active) {
+        const first = profiles.value[0]
+        activeProfileId.value = first ? first.id : null
+        if (first) {
+          applyProfileFields(first)
+          await saveSettings()
         }
-        // 防御：profiles 为空数组时触发迁移
-        if (profiles.value.length === 0) {
-          await migrateFromGuiSettings()
-        }
-        profilesLoaded = true
-      } catch {
-        // 解析失败：备份损坏文件后按首次启动迁移流程重建
-        if (result.data) {
-          await api.profilesBackupCorrupt(result.data).catch(() => {})
-        }
-        await migrateFromGuiSettings()
-        profilesLoaded = true
+      } else if (!profileMatchesStore(active)) {
+        applyProfileFields(active)
+        await saveSettings()
       }
+      // 防御：profiles 为空数组时触发迁移
+      if (profiles.value.length === 0) {
+        await migrateFromGuiSettings()
+      }
+      profilesLoaded = true
     })()
 
     try {
@@ -929,25 +953,39 @@ export const useSettingsStore = defineStore('settings', () => {
     await saveProfiles().catch((err) => console.error('[Settings] Failed to persist migrated profiles:', err))
   }
 
-  function updateFromSettingsPanel(settings: AuthSettings) {
-    authMethod.value = settings.authMethod
-    anthropicConfig.value = { ...settings.anthropicConfig }
-    openaiConfig.value = { ...settings.openaiConfig }
-    geminiConfig.value = { ...settings.geminiConfig }
-    oauthAccount.value = settings.oauthAccount
-    projectRoot.value = settings.projectRoot
+  /**
+   * 设置页「通用」分区只改这两项。模型配置由 Profile 独占写入 ——
+   * 设置页拿的是一份挂载时的快照，回写它会用旧值盖掉刚应用的活跃方案，
+   * 主进程与 profiles.json 就此分叉（徽章与模型页各说一套）。
+   */
+  function updateFromSettingsPanel(settings: { projectRoot?: string; engineType?: EngineType }) {
+    if (settings.projectRoot !== undefined) projectRoot.value = settings.projectRoot
     if (settings.engineType) engineType.value = settings.engineType
-    if (settings.engineSource) engineSource.value = settings.engineSource
-    if (settings.installedCliPath !== undefined) installedCliPath.value = settings.installedCliPath
-    if (settings.rtkEnabled !== undefined) rtkEnabled.value = settings.rtkEnabled
-    if (settings.aiSessionTitleEnabled !== undefined) aiSessionTitleEnabled.value = settings.aiSessionTitleEnabled
-    if (settings.aiNextReplyEnabled !== undefined) aiNextReplyEnabled.value = settings.aiNextReplyEnabled
-    if (settings.showSkillsManagerEntry !== undefined) showSkillsManagerEntry.value = settings.showSkillsManagerEntry
-    if (settings.archiveAfterDays !== undefined) archiveAfterDays.value = settings.archiveAfterDays
-    if (settings.superAgentMaxWorkers !== undefined) {
-      superAgentMaxWorkers.value = normalizeSuperAgentMaxWorkers(settings.superAgentMaxWorkers)
-    }
     saveSettings()
+  }
+
+  /**
+   * onboarding 直接改的是「当前生效配置」，不是某张方案卡。方案是权威 ——
+   * 只写 gui-settings 的话，重启后 loadProfiles 会把活跃方案盖回来，引导里填的地址就丢了。
+   */
+  async function commitActiveModelConfig(): Promise<void> {
+    const saved = await saveSettings()
+    if (!saved.success) return
+    const active = activeProfileId.value
+      ? profiles.value.find(p => p.id === activeProfileId.value) ?? null
+      : null
+    if (!active) return
+    profiles.value = profiles.value.map(p => p.id === active.id
+      ? {
+          ...p,
+          authMethod: authMethod.value,
+          anthropicConfig: { ...anthropicConfig.value },
+          openaiConfig: { ...openaiConfig.value },
+          geminiConfig: { ...geminiConfig.value },
+          updatedAt: new Date().toISOString(),
+        }
+      : p)
+    await saveProfiles().catch(err => console.error('[Settings] Failed to persist active profile:', err))
   }
 
   function applySettings(settings: Partial<AuthSettings>) {
@@ -1112,10 +1150,12 @@ export const useSettingsStore = defineStore('settings', () => {
   // 这里只需响应后续变更（异步加载配置读到语言、用户手动切换）。
   watch(language, (next) => { void applyLocale(next) })
 
-  // Priority: gui-settings.json (highest) > localStorage > .env (fallback) > defaults
+  // Priority: gui-settings.json > localStorage > .env (fallback) > 活跃方案（权威）
+  // 方案最后落定：profiles.json 与 gui-settings.json 分叉时，模型页显示的那套就是引擎用的那套。
   loadFromGuiSettingsFile()
     .finally(() => loadFromEnv())
     .finally(() => migrateFontSizeDefault())
+    .finally(() => loadProfiles().catch(err => console.error('[Settings] Failed to load profiles:', err)))
     .finally(() => { settingsReady.value = true })
 
   return {
@@ -1141,6 +1181,7 @@ export const useSettingsStore = defineStore('settings', () => {
     getOpusModel,
     saveSettings,
     updateFromSettingsPanel,
+    commitActiveModelConfig,
     updateAppearance,
     loadFromEnv,
     loadFromGuiSettingsFile,
