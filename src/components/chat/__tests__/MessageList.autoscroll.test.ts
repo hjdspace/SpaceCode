@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { mount, config } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
@@ -56,6 +56,36 @@ async function flushRaf() {
   await new Promise(resolve => requestAnimationFrame(resolve))
 }
 
+// jsdom 没有 ResizeObserver：手动实现一份，方便触发「内容高度变化」
+class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = []
+  readonly targets = new Set<Element>()
+
+  constructor(private readonly cb: ResizeObserverCallback) {
+    FakeResizeObserver.instances.push(this)
+  }
+
+  observe(el: Element) {
+    this.targets.add(el)
+  }
+
+  unobserve(el: Element) {
+    this.targets.delete(el)
+  }
+
+  disconnect() {
+    this.targets.clear()
+  }
+
+  trigger() {
+    this.cb([], this as unknown as ResizeObserver)
+  }
+}
+
+function findContentObserver(container: Element): FakeResizeObserver | undefined {
+  return FakeResizeObserver.instances.find(observer => observer.targets.has(container))
+}
+
 async function mountList(messages: Message[], sessionId: string) {
   const wrapper = mount(MessageList, {
     props: { messages, loading: false, sessionId },
@@ -81,6 +111,11 @@ describe('MessageList 自动滚动', () => {
     ;(HTMLElement.prototype as unknown as { scrollTo: () => void }).scrollTo = vi.fn()
   })
 
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    FakeResizeObserver.instances = []
+  })
+
   it('回合结束后自动滚动被关掉时，发送新消息强制回底；流式期间向上滚动仍可打断', async () => {
     const { wrapper, el, scrollTo } = await mountList([user('u1'), assistant('m1')], 'sid-a')
 
@@ -99,6 +134,57 @@ describe('MessageList 自动滚动', () => {
     })
     await flushRaf()
     expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'auto' })
+  })
+
+  it('user 消息与 assistant 占位落在同一次 flush 时也回底', async () => {
+    const { wrapper, el, scrollTo } = await mountList([user('u1'), assistant('m1')], 'sid-a')
+
+    el.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    // beginTurn 紧跟 append：末尾恒为 assistant 占位，按「末尾是 user」判断会漏
+    await wrapper.setProps({
+      messages: [
+        user('u1'),
+        assistant('m1'),
+        user('u2'),
+        { id: 'm2', role: 'assistant', content: '', timestamp: 3 },
+      ],
+    })
+    await flushRaf()
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'auto' })
+    wrapper.unmount()
+  })
+
+  it('跟随状态下内容高度变化（回合卡片/工具组）会贴底', async () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const { wrapper, scrollTo } = await mountList([user('u1'), assistant('m1')], 'sid-a')
+    const observer = findContentObserver(wrapper.find('.messages-container').element)
+    expect(observer).toBeTruthy()
+
+    scrollTo.mockClear()
+    observer!.trigger()
+    await flushRaf()
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'auto' })
+    wrapper.unmount()
+  })
+
+  it('用户滚离底部后，内容高度变化不抢滚动位置', async () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const { wrapper, el, scrollTo } = await mountList([user('u1'), assistant('m1')], 'sid-a')
+    const observer = findContentObserver(wrapper.find('.messages-container').element)
+    expect(observer).toBeTruthy()
+
+    // 距底 400px → 关闭自动跟随
+    el.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    scrollTo.mockClear()
+
+    observer!.trigger()
+    await flushRaf()
+    expect(scrollTo).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('切换会话时末尾即使出现 user 消息也不强制回底（滚动位置由恢复逻辑负责）', async () => {

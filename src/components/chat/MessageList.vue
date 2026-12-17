@@ -7,7 +7,7 @@
       :jump-handler="scrollToMessageId"
     />
     <div class="message-list" ref="listRef" :class="{ 'has-messages': props.messages.length > 0 || props.loading || !!props.heldMessage }">
-      <div class="messages-container" :class="{ im: isIm }">
+      <div ref="containerRef" class="messages-container" :class="{ im: isIm }">
         <div v-if="props.messages.length === 0 && !props.loading && !props.heldMessage" class="empty-state">
           <MessageSquare :size="48" />
           <p>{{ t('chat.startConversation') }}</p>
@@ -825,6 +825,7 @@ function rememberSessionScroll(sessionId: string, element: HTMLElement) {
 
 function restoreSessionScroll(sessionId: string, element: HTMLElement) {
   const snapshot = sessionScrollSnapshots.get(sessionId)
+  const wasAtBottom = !snapshot || snapshot.wasAtBottom
 
   if (snapshot && !snapshot.wasAtBottom) {
     // 优先按「视口顶部项 + 项内偏移」恢复，窗口化后 scrollTop 坐标系会随实测高度变化
@@ -836,13 +837,18 @@ function restoreSessionScroll(sessionId: string, element: HTMLElement) {
     // 新会话或之前在底部 → 自动滚到底部
     element.scrollTop = element.scrollHeight
   }
+  // 跟随状态直接由快照决定：既不能让恢复出的历史位置被内容增高拽回底部，
+  // 也不能把「本来在底部」的会话停在离底的位置。
+  shouldAutoScrollRef.value = wasAtBottom
   scrollTopPos.value = element.scrollTop
 }
 
 
 // ========== 优化3: 智能自动滚动控制 ==========
 const listRef = ref<HTMLElement | null>(null)
+const containerRef = ref<HTMLElement | null>(null)
 let unregisterSelectionHost: (() => void) | undefined
+let contentResizeObserver: ResizeObserver | null = null
 const shouldAutoScrollRef = ref(true)
 const isProgrammaticScrollingRef = ref(false)
 const lastSessionIdRef = ref<string | null>(null)
@@ -876,6 +882,19 @@ function scrollToBottom(behavior: 'auto' | 'smooth' = 'auto') {
       isProgrammaticScrollingRef.value = false
     })
   })
+}
+
+/**
+ * 内容高度变化即贴底（跟随状态下）。
+ *
+ * 回合改动卡、产物卡、工具组折叠/展开、流式工具输出、加载行都只改变
+ * `.messages-container` 的高度、不经过 messages —— 只靠 streamScrollSignal
+ * 会漏掉；窗口化时 item ResizeObserver 能兜一部分，短会话（未窗口化）
+ * 则完全没有兜底，视口会静默停在离底的位置。
+ */
+function handleContentResize() {
+  if (!shouldAutoScrollRef.value) return
+  scrollToBottom()
 }
 
 // 用户滚动事件处理
@@ -974,20 +993,27 @@ watch(streamScrollSignal, () => {
   }
 }, { flush: 'post' })
 
-// 末尾出现新的 user 消息 = 用户主动发起（或重发）了一轮对话。
+// 新增 user 消息 = 用户主动发起（或重发）了一轮对话。
 // 上一轮结束时工具组折叠、turn/产物卡片延迟渲染都会让视口离底超过阈值，
 // shouldAutoScrollRef 可能已被关掉；但发消息意味着要看最新内容，此时强制
-// 恢复自动滚动并回底。流式期间向上滚动回溯历史不受影响 —— 那不会在末尾
-// 追加新的 user 消息，打断机制仍然生效。会话切换不触发，避免覆盖滚动位置恢复。
-const lastUserMessageId = computed(() => {
-  const last = props.messages[props.messages.length - 1]
-  return last && last.role === 'user' ? last.id : null
+// 恢复自动滚动并回底。流式期间向上滚动回溯历史不受影响 —— 那不会新增 user
+// 消息，打断机制仍然生效。会话切换不触发，避免覆盖滚动位置恢复。
+//
+// 判据用「user 消息条数」而不是「末尾是不是 user」：beginTurn 的 assistant
+// 占位行可能与 user 消息落在同一次 flush，末尾恒为 assistant，按末尾判断
+// 会一次都不触发（发送后不贴底）。
+const userMessageCount = computed(() => {
+  let count = 0
+  for (const message of props.messages) {
+    if (message.role === 'user') count += 1
+  }
+  return count
 })
 
 watch(
-  [lastUserMessageId, () => props.sessionId ?? sessionStore.currentSessionId],
-  ([userId, sessionId], [prevUserId, prevSessionId]) => {
-    if (!userId || userId === prevUserId || sessionId !== prevSessionId) return
+  [userMessageCount, () => props.sessionId ?? sessionStore.currentSessionId],
+  ([count, sessionId], [prevCount, prevSessionId]) => {
+    if (count <= prevCount || sessionId !== prevSessionId) return
     shouldAutoScrollRef.value = true
     scrollToBottom()
   },
@@ -1113,6 +1139,12 @@ onMounted(async () => {
     syncObservedItems()
   }
 
+  // 内容高度跟着贴底（与窗口化无关：短会话也要跟住回合卡片/工具组变化）
+  if (typeof ResizeObserver !== 'undefined' && containerRef.value) {
+    contentResizeObserver = new ResizeObserver(handleContentResize)
+    contentResizeObserver.observe(containerRef.value)
+  }
+
   if (props.messages.length > 0) {
     scrollToBottom()
   }
@@ -1142,8 +1174,10 @@ onUnmounted(() => {
   if (measureRaf) cancelAnimationFrame(measureRaf)
   itemResizeObserver?.disconnect()
   viewportResizeObserver?.disconnect()
+  contentResizeObserver?.disconnect()
   itemResizeObserver = null
   viewportResizeObserver = null
+  contentResizeObserver = null
   itemElements.clear()
   pendingMeasureKeys.clear()
 })
