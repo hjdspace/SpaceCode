@@ -1,5 +1,6 @@
 export default {
   switching: 'Switching...',
+  awaitingInput: 'Waiting on you: an unanswered question or approval',
   sessionMenu: 'Session menu',
   enginePi: 'Pi',
   engineClaudeCode: 'Claude Code',

@@ -266,7 +266,7 @@
               :sessions="filteredSessions"
               :active-id="sessionStore.currentSessionId || undefined"
               :active-streaming-sessions="streamingSessions"
-              :pending-approval-sessions="pendingApprovalSessions"
+              :awaiting-input-sessions="awaitingInputSessions"
               :projects="sidebarProjects"
               :current-project="sessionStore.currentProjectRoot"
               :show-remove-button="true"
@@ -420,6 +420,7 @@ import { api } from '@/services/electronAPI'
 import { isH5Mode, h5ApiClient } from '@/services/h5ApiClient'
 import { useOpenProjectWorkflow } from '@/composables/useOpenProjectWorkflow'
 import { useFileToChat } from '@/composables/useFileToChat'
+import { useSessionAwaitingInput } from '@/composables/useSessionAwaitingInput'
 import { pathsEqual } from '@/utils/recentProjectRoots'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { useDialog } from '@/composables/useDialog'
@@ -565,7 +566,9 @@ const isMac = platform === 'darwin' || /^Mac/i.test(platform)
 // Enhanced state for CodePilot-like features
 const creatingChat = ref(false)
 const streamingSessions = ref<Set<string>>(new Set())
-const pendingApprovalSessions = ref<Set<string>>(new Set())
+// 等用户处理的会话（提问/授权/计划确认/pi 扩展问卷）：数据来自 turn store 的
+// pending 镜像，应答后自动消失，不依赖 window 事件。
+const { awaitingInputSessions } = useSessionAwaitingInput()
 const workspacePath = ref('')
 const highlightedFilePath = ref<string>('')
 
@@ -1024,20 +1027,6 @@ function handleStreamingEnd(e: Event) {
   }
 }
 
-function handleApprovalRequired(e: Event) {
-  const detail = (e as CustomEvent).detail
-  if (detail?.sessionId) {
-    pendingApprovalSessions.value.add(detail.sessionId)
-  }
-}
-
-function handleApprovalResolved(e: Event) {
-  const detail = (e as CustomEvent).detail
-  if (detail?.sessionId) {
-    pendingApprovalSessions.value.delete(detail.sessionId)
-  }
-}
-
 function handleOpenSettings(event: Event) {
   appStore.showSettings = true
   const detail = (event as CustomEvent).detail
@@ -1060,10 +1049,6 @@ onMounted(() => {
   window.addEventListener('session-streaming-start', handleStreamingStart)
   window.addEventListener('session-streaming-end', handleStreamingEnd)
 
-  // Listen for approval requests
-  window.addEventListener('session-approval-required', handleApprovalRequired)
-  window.addEventListener('session-approval-resolved', handleApprovalResolved)
-
   // Listen for open settings event
   window.addEventListener('open-settings', handleOpenSettings)
 })
@@ -1071,8 +1056,6 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('session-streaming-start', handleStreamingStart)
   window.removeEventListener('session-streaming-end', handleStreamingEnd)
-  window.removeEventListener('session-approval-required', handleApprovalRequired)
-  window.removeEventListener('session-approval-resolved', handleApprovalResolved)
   window.removeEventListener('open-settings', handleOpenSettings)
 })
 </script>

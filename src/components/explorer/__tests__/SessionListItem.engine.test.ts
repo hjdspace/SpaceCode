@@ -43,7 +43,7 @@ function mountItem(overrides: Partial<Session> = {}) {
       isHovered: false,
       isDeleting: false,
       isStreaming: false,
-      needsApproval: false,
+      awaitingInput: false,
       processStatus: 'none',
       formatRelativeTime: () => 'now',
     },

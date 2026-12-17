@@ -34,7 +34,7 @@ function mountItem(props: Record<string, unknown> = {}) {
       isHovered: false,
       isDeleting: false,
       isStreaming: false,
-      needsApproval: false,
+      awaitingInput: false,
       processStatus: 'none',
       formatRelativeTime: () => 'now',
       ...props,

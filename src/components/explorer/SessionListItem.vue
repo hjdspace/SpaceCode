@@ -16,6 +16,15 @@
         <span v-if="isLoading" class="loading-indicator" aria-hidden="true" :title="t('explorer.switching')">
           <span class="spinner-small"></span>
         </span>
+        <!-- Awaiting user: engine parked on a question/approval, turn is still "active" -->
+        <span
+          v-else-if="awaitingInput"
+          class="awaiting-indicator"
+          :title="t('explorer.awaitingInput')"
+          :aria-label="t('explorer.awaitingInput')"
+        >
+          <span class="mark" aria-hidden="true">!</span>
+        </span>
         <!-- Active/Starting: Spinning circle -->
         <span v-else-if="processStatus === 'active' || processStatus === 'starting'" class="spinning-indicator" aria-hidden="true">
           <span class="spinner"></span>
@@ -32,10 +41,6 @@
         <span v-else-if="isStreaming" class="streaming-indicator" aria-hidden="true">
           <span class="ping" />
           <span class="dot" />
-        </span>
-        <!-- Approval Indicator -->
-        <span v-else-if="needsApproval" class="approval-badge" aria-hidden="true">
-          <Bell :size="10" />
         </span>
       </div>
 
@@ -173,7 +178,6 @@ import { useI18n } from 'vue-i18n'
 import type { Session } from '@/types'
 import {
   Archive,
-  Bell,
   Trash2,
   Copy,
   Pencil,
@@ -191,7 +195,8 @@ interface Props {
   isHovered: boolean
   isDeleting: boolean
   isStreaming: boolean
-  needsApproval: boolean
+  /** 引擎停在提问/授权/计划确认/扩展问卷上，等用户处理 */
+  awaitingInput: boolean
   processStatus: 'none' | 'starting' | 'active' | 'idle' | 'suspended' | 'exited'
   formatRelativeTime: (dateStr: string) => string
   isLoading?: boolean
@@ -545,16 +550,30 @@ onUnmounted(() => {
   }
 }
 
-// Approval badge (CodePilot-style)
-.approval-badge {
+// Awaiting user input (question / approval / plan / extension dialog).
+// 与「正在跑」的转圈区分开：实心黄圈 + 叹号，靠颜色就能在侧栏一眼扫到。
+.awaiting-indicator {
   width: 14px;
   height: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: var(--status-warning-muted, rgba(234, 179, 8, 0.15));
-  color: var(--status-warning-foreground, #ca8a04);
+  background: var(--warning, #d97706);
+  color: #1c1917;
+  // 静止用户同样要看得到，但不该像错误那样刺眼：轻微呼吸即可
+  animation: awaiting-pulse 1.6s ease-in-out infinite;
+
+  .mark {
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+  }
+}
+
+@keyframes awaiting-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 
 .engine-badge {

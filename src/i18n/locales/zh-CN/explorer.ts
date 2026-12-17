@@ -1,5 +1,6 @@
 export default {
   switching: '切换中...',
+  awaitingInput: '等待你处理：有提问或授权未回应',
   sessionMenu: '会话菜单',
   enginePi: 'Pi',
   engineClaudeCode: 'Claude Code',

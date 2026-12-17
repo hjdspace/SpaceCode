@@ -64,6 +64,20 @@ export class ExtensionDialogService {
     return this.list(sessionId).some(dialog => dialog.state === 'pending')
   }
 
+  /** 仍有未决对话框的会话 id（侧栏「等待你处理」标记用，避免逐会话现查） */
+  pendingSessionIds(): string[] {
+    const result: string[] = []
+    for (const [sessionId, bySession] of this.dialogs.value.entries()) {
+      for (const dialog of bySession.values()) {
+        if (dialog.state === 'pending') {
+          result.push(sessionId)
+          break
+        }
+      }
+    }
+    return result
+  }
+
   /**
    * 跨会话列出全部 pending 对话框（按到达顺序）。
    *

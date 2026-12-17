@@ -1295,6 +1295,11 @@ export function useTurnStore(injectedApi?: unknown) {
       return sid ? extensionDialogService.list(sid) : []
     }
 
+    /** 仍有未决扩展对话框的会话（侧栏「等待你处理」标记读这个，不逐会话现查） */
+    function getExtensionAwaitingSessionIds(): string[] {
+      return extensionDialogService.pendingSessionIds()
+    }
+
     /**
      * 记下这张卡问出来时时间线走到了哪一步。
      *
@@ -1956,6 +1961,7 @@ export function useTurnStore(injectedApi?: unknown) {
       findPendingPermissionByToolUse,
       consumePermissionFor,
       getExtensionDialogs,
+      getExtensionAwaitingSessionIds,
       answerExtensionDialog,
       getIsLoading,
       getStreamingContent,

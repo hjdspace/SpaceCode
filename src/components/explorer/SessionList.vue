@@ -48,7 +48,7 @@
                 :is-hovered="hoveredSession === session.id"
                 :is-deleting="deletingSession === session.id"
                 :is-streaming="activeStreamingSessions?.has(session.id)"
-                :needs-approval="pendingApprovalSessions?.has(session.id)"
+                :awaiting-input="awaitingInputSessions?.has(session.id)"
                 :process-status="session.processStatus || 'none'"
                 :format-relative-time="formatRelativeTime"
                 :is-loading="session.id === loadingSessionId"
@@ -105,7 +105,8 @@ interface Props {
   sessions: Session[]
   activeId?: string
   activeStreamingSessions?: Set<string>
-  pendingApprovalSessions?: Set<string>
+  /** 引擎停在等用户处理（提问/授权/计划确认/扩展问卷）的会话 */
+  awaitingInputSessions?: Set<string>
   projects?: string[]
   currentProject?: string
   showRemoveButton?: boolean
@@ -117,7 +118,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   activeId: undefined,
   activeStreamingSessions: () => new Set(),
-  pendingApprovalSessions: () => new Set(),
+  awaitingInputSessions: () => new Set(),
   projects: () => [],
   currentProject: '',
   showRemoveButton: false,
