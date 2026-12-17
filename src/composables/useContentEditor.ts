@@ -452,66 +452,6 @@ export function useContentEditor(options?: {
     return chip
   }
 
-  /** Insert image chip with thumbnail preview */
-  function insertImageChip(image: ImageAttachment) {
-    const editor = editorRef.value
-    if (!editor) return
-
-    const chip = document.createElement('span')
-    chip.className = 'mention-chip is-image'
-    chip.setAttribute('data-image-id', image.id)
-    chip.setAttribute('data-image-url', image.previewUrl || image.data)
-    chip.setAttribute('contenteditable', 'false')
-
-    // Thumbnail image instead of emoji icon
-    const thumb = document.createElement('img')
-    thumb.className = 'chip-thumb'
-    thumb.src = image.previewUrl || image.data
-    thumb.alt = image.name
-    thumb.draggable = false
-
-    const name = document.createElement('span')
-    name.className = 'chip-name'
-    name.textContent = image.name
-
-    const deleteBtn = createDeleteButton(chip, () => { inputText.value = getEditorPlainText() })
-
-    // Click on thumbnail to enlarge
-    thumb.addEventListener('click', (e) => {
-      e.stopPropagation()
-      e.preventDefault()
-      window.dispatchEvent(new CustomEvent('chip-image-preview', {
-        detail: { url: image.previewUrl || image.data, name: image.name }
-      }))
-    })
-
-    chip.appendChild(thumb)
-    chip.appendChild(name)
-    chip.appendChild(deleteBtn)
-
-    const sel = window.getSelection()
-    if (sel && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0)
-      range.deleteContents()
-      range.insertNode(chip)
-
-      const space = document.createTextNode('\u00A0')
-      range.collapse(false)
-      range.insertNode(space)
-
-      const finalRange = document.createRange()
-      finalRange.setStartAfter(space)
-      finalRange.collapse(true)
-      sel.removeAllRanges()
-      sel.addRange(finalRange)
-    } else {
-      editor.appendChild(chip)
-      editor.appendChild(document.createTextNode('\u00A0'))
-    }
-
-    inputText.value = getEditorPlainText()
-  }
-
   // ── Trigger text removal ───────────────────────────────────────
 
   /** Remove trigger text (@query or /query) from contenteditable by character offset */
@@ -730,9 +670,10 @@ export function useContentEditor(options?: {
 
   // ── Has content check ──────────────────────────────────────────
 
-  function hasContent(attachedFiles: Attachment[], _attachedImages: ImageAttachment[]): boolean {
+  function hasContent(attachedFiles: Attachment[], attachedImages: ImageAttachment[]): boolean {
     if (inputText.value.trim().length > 0) return true
     if (attachedFiles.length > 0) return true
+    if (attachedImages.length > 0) return true
 
     const editor = editorRef.value
     if (!editor) return false
@@ -865,7 +806,6 @@ export function useContentEditor(options?: {
     insertMentionChip,
     insertTodoChip,
     insertCommandChip,
-    insertImageChip,
 
     // Trigger text removal
     removeTriggerText,

@@ -395,49 +395,6 @@ describe('insertCommandChip', () => {
   })
 })
 
-describe('insertImageChip', () => {
-  it('有光标时在光标处插入，含缩略图与 data-image-id', () => {
-    const h = mountEditor()
-    selectEnd(h.editor)
-
-    h.insertImageChip(image())
-
-    const chip = h.editor.querySelector('.mention-chip.is-image')!
-    expect(chip.getAttribute('data-image-id')).toBe('img-1')
-    expect((chip.querySelector('img.chip-thumb') as HTMLImageElement).src).toBe('blob:img-1')
-    expect(chip.querySelector('.chip-name')?.textContent).toBe('img-1.png')
-    expect(h.inputText.value).toBe('@image:"img-1" \u00A0')
-  })
-
-  it('无光标时直接追加到编辑器末尾', () => {
-    const h = mountEditor()
-    clearSelection()
-
-    h.insertImageChip(image())
-
-    expect(h.editor.querySelectorAll('.mention-chip.is-image')).toHaveLength(1)
-    expect(h.inputText.value).toBe('@image:"img-1" \u00A0')
-  })
-
-  it('缩略图点击派发 chip-image-preview 预览事件', () => {
-    const h = mountEditor()
-    selectEnd(h.editor)
-    h.insertImageChip(image())
-
-    const seen: any[] = []
-    window.addEventListener('chip-image-preview', (e) => seen.push((e as CustomEvent).detail), { once: true })
-    ;(h.editor.querySelector('img.chip-thumb') as HTMLElement)
-      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-
-    expect(seen).toEqual([{ url: 'blob:img-1', name: 'img-1.png' }])
-  })
-
-  it('未挂载编辑器时 no-op', () => {
-    const c = useContentEditor()
-    expect(() => c.insertImageChip(image())).not.toThrow()
-  })
-})
-
 // ── 触发文本删除 ─────────────────────────────────────────────────
 
 describe('removeTriggerText', () => {
@@ -638,6 +595,11 @@ describe('hasContent / collectMentions / collectAllAttachments', () => {
   it('inputText 为空但 attachedFiles 非空也是 true', () => {
     const h = mountEditor()
     expect(h.hasContent([{ name: 'a', path: 'a.ts', isFolder: false }], [])).toBe(true)
+  })
+
+  it('只有图片附件（编辑器里没有 chip）也是 true', () => {
+    const h = mountEditor()
+    expect(h.hasContent([], [image()])).toBe(true)
   })
 
   it('editor 里有可见文本也是 true', () => {

@@ -105,45 +105,39 @@ describe('useImageHandler — composable', () => {
     await expect(readImageAsDataUrl(file)).rejects.toThrow('stub read error')
   })
 
-  it('handleImageFile：非图片文件 early-return，不读文件不回调', async () => {
-    const onInsertChip = vi.fn()
+  it('handleImageFile：非图片文件 early-return，不读文件也不入列表', async () => {
     const { handleImageFile, attachedImages } = useImageHandler()
     const file = new File(['x'], 'doc.txt', { type: 'text/plain' })
 
-    await handleImageFile(file, onInsertChip)
+    await expect(handleImageFile(file)).resolves.toBeNull()
 
     expect(attachedImages.value).toEqual([])
-    expect(onInsertChip).not.toHaveBeenCalled()
   })
 
-  it('handleImageFile：成功推送附件并触发 chip 回调', async () => {
-    const onInsertChip = vi.fn()
+  it('handleImageFile：成功推送附件并返回该附件', async () => {
     const { handleImageFile, attachedImages } = useImageHandler()
     const file = new File([new Uint8Array([1])], 'pic.png', { type: 'image/png' })
 
-    await handleImageFile(file, onInsertChip)
+    const att = await handleImageFile(file)
 
     expect(attachedImages.value).toHaveLength(1)
-    const att = attachedImages.value[0]
-    expect(att.id).toBe('fixed-uuid')
-    expect(att.name).toBe('pic.png')
-    expect(att.mimeType).toBe('image/png')
-    expect(att.data).toMatch(/^data:/)
-    expect(onInsertChip).toHaveBeenCalledWith(att)
+    expect(att).toEqual(attachedImages.value[0])
+    expect(att!.id).toBe('fixed-uuid')
+    expect(att!.name).toBe('pic.png')
+    expect(att!.mimeType).toBe('image/png')
+    expect(att!.data).toMatch(/^data:/)
   })
 
-  it('handleImageFile：读取失败时被捕获，列表与回调不受影响', async () => {
+  it('handleImageFile：读取失败时被捕获，列表不受影响并返回 null', async () => {
     vi.stubGlobal('FileReader', class extends StubFileReader {
       constructor() { super(true) }
     })
-    const onInsertChip = vi.fn()
     const { handleImageFile, attachedImages } = useImageHandler()
     const file = new File([new Uint8Array([1])], 'pic.png', { type: 'image/png' })
 
-    await handleImageFile(file, onInsertChip)
+    await expect(handleImageFile(file)).resolves.toBeNull()
 
     expect(attachedImages.value).toEqual([])
-    expect(onInsertChip).not.toHaveBeenCalled()
     expect(errorSpy).toHaveBeenCalled()
   })
 

@@ -94,6 +94,14 @@
         <!-- 引用文本附件条（选中文本浮条"添加到对话"） -->
         <QuoteAttachmentsBar :quotes="attachedQuotes" @remove="removeQuoteAttachment" />
 
+        <!-- 粘贴/上传的图片附件：缩略图位于输入框内、正文上方 -->
+        <ComposerImageAttachments
+          v-if="attachedImages.length"
+          :images="attachedImages"
+          @preview="openImagePreview"
+          @remove="removeImageAttachment"
+        />
+
         <!-- 上传/粘贴的文件附件：卡片位于输入框内、正文上方 -->
         <ComposerFileAttachments
           v-if="attachmentCards.length"
@@ -371,6 +379,7 @@ import { useFileToChat } from '@/composables/useFileToChat'
 import PermissionModeSelector from './PermissionModeSelector.vue'
 import ComposerFloatRow from './ComposerFloatRow.vue'
 import ComposerFileAttachments from './ComposerFileAttachments.vue'
+import ComposerImageAttachments from './ComposerImageAttachments.vue'
 import ComposerVoiceControls from './ComposerVoiceControls.vue'
 import ModelPickerMenu from './ModelPickerMenu.vue'
 import PendingQueueBar from './PendingQueueBar.vue'
@@ -597,7 +606,7 @@ const {
   editorRef, containerRef, inputText,
   getEditorPlainText, getTextBeforeCursor,
   setCursorToEnd, focusEditor,
-  insertMentionChip, insertTodoChip, insertCommandChip, insertImageChip,
+  insertMentionChip, insertTodoChip, insertCommandChip,
   removeTriggerText, setEditorContent, clearEditor,
   collectAllAttachments, autoResize,
   insertPastedTextWithMarkers,
@@ -920,6 +929,17 @@ function closeImagePreview() {
   imagePreviewVisible.value = false
 }
 
+function openImagePreview(image: ImageAttachment) {
+  imagePreviewUrl.value = image.previewUrl || image.data
+  imagePreviewName.value = image.name
+  imagePreviewVisible.value = true
+}
+
+function removeImageAttachment(id: string) {
+  const idx = attachedImages.value.findIndex(img => img.id === id)
+  if (idx >= 0) attachedImages.value.splice(idx, 1)
+}
+
 // ── Computed ─────────────────────────────────────────────────────
 const hasContent = computed(() => editorHasContent(attachedFiles.value, attachedImages.value) || attachedQuotes.value.length > 0)
 
@@ -1126,7 +1146,6 @@ function injectFromWorkbench(payload: InputInjectPayload) {
     const img: ImageAttachment = { ...payload.image, type: 'image' }
     attachedImages.value.push(img)
     editorRef.value?.focus()
-    insertImageChip(img)
   }
   if (payload.quote) {
     addQuoteAttachment(payload.quote)
@@ -1461,7 +1480,7 @@ async function handleEditorPaste(e: ClipboardEvent) {
       if (item.type.startsWith('image/')) {
         const file = item.getAsFile()
         if (file) {
-          handleImageFileFromComposable(file, (image) => insertImageChip(image))
+          void handleImageFileFromComposable(file)
         }
         // 剪贴板同时带图片和文本时只取图片，与原行为一致
         return
@@ -1842,7 +1861,7 @@ function handleDrop(e: DragEvent) {
       const realFiles = Array.from(e.dataTransfer?.files || [])
       for (const realFile of realFiles) {
         if (realFile.type.startsWith('image/')) {
-          handleImageFileFromComposable(realFile, (image) => insertImageChip(image))
+          void handleImageFileFromComposable(realFile)
         }
       }
     })
@@ -1869,7 +1888,6 @@ async function handleAttachImage() {
             data: dataUrl
           }
           attachedImages.value.push(imageAttachment)
-          insertImageChip(imageAttachment)
         } catch (error) {
           console.error('Failed to read local image:', error)
         }

@@ -6,6 +6,7 @@ export default {
   addAttachment: '添加附件',
   uploadAttachment: '上传附件',
   removeAttachment: '移除附件',
+  previewImage: '查看大图',
   pastedText: '粘贴的文本',
   workspaceFiles: '工作区文件',
   searchWorkspaceFiles: '搜索当前项目文件',

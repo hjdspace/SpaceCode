@@ -56,17 +56,18 @@ export function useImageHandler() {
     })
   }
 
-  /** Handle a single image file */
-  async function handleImageFile(file: File, onInsertChip: (image: ImageAttachment) => void) {
-    if (!isImageFile(file.type)) return
+  /** Handle a single image file: 读成 data URL 后挂到附件列表 */
+  async function handleImageFile(file: File): Promise<ImageAttachment | null> {
+    if (!isImageFile(file.type)) return null
 
     try {
       const dataUrl = await readImageAsDataUrl(file)
       const imageAttachment = createImageAttachment(file, dataUrl, crypto.randomUUID())
       attachedImages.value.push(imageAttachment)
-      onInsertChip(imageAttachment)
+      return imageAttachment
     } catch (error) {
       console.error('Failed to read image file:', error)
+      return null
     }
   }
 

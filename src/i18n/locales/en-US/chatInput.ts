@@ -6,6 +6,7 @@ export default {
   addAttachment: 'Add attachment',
   uploadAttachment: 'Upload attachment',
   removeAttachment: 'Remove attachment',
+  previewImage: 'View image',
   pastedText: 'Pasted text',
   workspaceFiles: 'Workspace files',
   searchWorkspaceFiles: 'Search files in this project',
