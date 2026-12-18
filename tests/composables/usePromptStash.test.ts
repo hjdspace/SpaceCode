@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest'
 import {
   resolveDraftSave,
   resolveDraftLoad,
-  isMirrorValid,
+  isMirrorUsable,
 } from '@/composables/usePromptStash'
 
 // ── Pure logic functions ─────────────────────────────────────────
@@ -106,24 +106,18 @@ describe('usePromptStash - pure logic', () => {
   })
 
   describe('resolveDraftSave', () => {
-    it('saves session draft for a session with messages', () => {
-      expect(resolveDraftSave(true, 's1', 5, undefined)).toEqual({
+    it('saves the session draft only (no mirror) for a real session — even a message-less one', () => {
+      // 旧行为会给 0 条消息的会话再复制一份镜像（sessionMessageCount === 0），
+      // 正是它让新对话继承上一个对话没发出去的文字和图片附件。
+      expect(resolveDraftSave(true, 's1', undefined)).toEqual({
         saveDraft: true,
         saveMirror: false,
         clearMirror: false,
       })
     })
 
-    it('saves session draft AND mirror for a fresh (message-less) session', () => {
-      expect(resolveDraftSave(true, 's1', 0, undefined)).toEqual({
-        saveDraft: true,
-        saveMirror: true,
-        clearMirror: false,
-      })
-    })
-
     it('saves only mirror when no session exists yet', () => {
-      expect(resolveDraftSave(true, null, null, undefined)).toEqual({
+      expect(resolveDraftSave(true, null, undefined)).toEqual({
         saveDraft: false,
         saveMirror: true,
         clearMirror: false,
@@ -131,7 +125,7 @@ describe('usePromptStash - pure logic', () => {
     })
 
     it('clears session draft when editor is empty', () => {
-      expect(resolveDraftSave(false, 's1', 5, undefined)).toEqual({
+      expect(resolveDraftSave(false, 's1', undefined)).toEqual({
         saveDraft: false,
         saveMirror: false,
         clearMirror: false,
@@ -139,7 +133,7 @@ describe('usePromptStash - pure logic', () => {
     })
 
     it('clears mirror when editor is empty and mirror belongs to the session being left', () => {
-      expect(resolveDraftSave(false, 's1', 0, 's1')).toEqual({
+      expect(resolveDraftSave(false, 's1', 's1')).toEqual({
         saveDraft: false,
         saveMirror: false,
         clearMirror: true,
@@ -147,23 +141,28 @@ describe('usePromptStash - pure logic', () => {
     })
 
     it('does not clear mirror owned by another session', () => {
-      expect(resolveDraftSave(false, 's2', 0, 's1')).toEqual({
+      expect(resolveDraftSave(false, 's2', 's1')).toEqual({
         saveDraft: false,
         saveMirror: false,
         clearMirror: false,
       })
     })
 
-    it('does not clear mirror owned by null when leaving a real session', () => {
-      expect(resolveDraftSave(false, 's1', 5, null)).toEqual({
+    it('clears the no-session mirror once a real session took the draft over', () => {
+      expect(resolveDraftSave(false, 's1', null)).toEqual({
         saveDraft: false,
         saveMirror: false,
-        clearMirror: false,
+        clearMirror: true,
+      })
+      expect(resolveDraftSave(true, 's1', null)).toEqual({
+        saveDraft: true,
+        saveMirror: false,
+        clearMirror: true,
       })
     })
 
     it('clears mirror owned by null when leaving no session', () => {
-      expect(resolveDraftSave(false, null, null, null)).toEqual({
+      expect(resolveDraftSave(false, null, null)).toEqual({
         saveDraft: false,
         saveMirror: false,
         clearMirror: true,
@@ -189,21 +188,24 @@ describe('usePromptStash - pure logic', () => {
     })
   })
 
-  describe('isMirrorValid', () => {
-    it('is valid when owner session is null (typed before any session)', () => {
-      expect(isMirrorValid(null, null)).toBe(true)
+  describe('isMirrorUsable', () => {
+    it('is usable when owner session is null (typed before any session)', () => {
+      expect(isMirrorUsable(null, false, 'new')).toBe(true)
     })
 
-    it('is valid while owner session is still message-less', () => {
-      expect(isMirrorValid('s1', 0)).toBe(true)
+    it('is usable when the target is the owner session itself', () => {
+      expect(isMirrorUsable('s1', true, 's1')).toBe(true)
     })
 
-    it('is invalid once owner session has messages (draft was sent)', () => {
-      expect(isMirrorValid('s1', 3)).toBe(false)
+    it('is usable when the owner session is gone (draft has nowhere else to live)', () => {
+      expect(isMirrorUsable('s1', false, 'new')).toBe(true)
     })
 
-    it('is invalid when owner session no longer exists', () => {
-      expect(isMirrorValid('s1', null)).toBe(false)
+    it('is NOT usable while the owner session still exists — its draft belongs to it', () => {
+      // 归属会话还活着（哪怕 0 条消息）时把草稿画到别的会话上，新对话就会继承
+      // 上一个对话没发出去的文字/图片。
+      expect(isMirrorUsable('s1', true, 'new')).toBe(false)
+      expect(isMirrorUsable('s1', true, null)).toBe(false)
     })
   })
 })

@@ -8,7 +8,7 @@
  */
 import { ref, nextTick, type Ref } from 'vue'
 import { useChatSessionStore } from '@/stores/chatSession'
-import { resolveDraftSave, resolveDraftLoad, isMirrorValid } from '@/composables/usePromptStash'
+import { resolveDraftSave, resolveDraftLoad, isMirrorUsable } from '@/composables/usePromptStash'
 import type { ImageAttachment, Attachment, TextQuoteAttachment } from '@/composables/types'
 
 interface DraftData {
@@ -52,9 +52,8 @@ export function useDraftPersistence(options: UseDraftPersistenceOptions) {
     const draft = buildDraftFromEditor()
     const hasDraft = draft.text.length > 0 || draft.attachments.length > 0 || draft.images.length > 0 || (draft.quotes?.length ?? 0) > 0
     const existingMirror = sessionStore.getNewChatDraft()
-    const messageCount = sid ? (sessionStore.getSession(sid)?.messages.length ?? null) : null
 
-    const decision = resolveDraftSave(hasDraft, sid, messageCount, existingMirror?.ownerSessionId)
+    const decision = resolveDraftSave(hasDraft, sid, existingMirror?.ownerSessionId)
 
     if (sid) {
       if (decision.saveDraft) {
@@ -67,8 +66,16 @@ export function useDraftPersistence(options: UseDraftPersistenceOptions) {
       sessionStore.clearNewChatDraft()
     }
     if (decision.saveMirror) {
-      sessionStore.setNewChatDraft(sid, draft)
+      sessionStore.setNewChatDraft(sid, textOnlyDraft(draft))
     }
+  }
+
+  /**
+   * 镜像只搬文字：附件（图片/文件/引用）属于它们所在的那个会话，跨会话搬过去
+   * 就会在新对话里凭空多出没输入过的图或文件卡片。
+   */
+  function textOnlyDraft(draft: DraftData): DraftData {
+    return { ...draft, attachments: [], images: [], quotes: [] }
   }
 
   function loadDraftForSession(sid: string | null) {
@@ -79,11 +86,9 @@ export function useDraftPersistence(options: UseDraftPersistenceOptions) {
 
     let mirrorUsable = false
     if (mirror) {
-      const ownerCount = mirror.ownerSessionId
-        ? (sessionStore.getSession(mirror.ownerSessionId)?.messages.length ?? null)
-        : null
+      const ownerExists = !!mirror.ownerSessionId && !!sessionStore.getSession(mirror.ownerSessionId)
       const isFreshSession = !sid || (sessionStore.getSession(sid)?.messages.length ?? 0) === 0
-      mirrorUsable = isMirrorValid(mirror.ownerSessionId, ownerCount) && isFreshSession
+      mirrorUsable = isMirrorUsable(mirror.ownerSessionId, ownerExists, sid) && isFreshSession
     }
 
     const action = resolveDraftLoad(!!draft, !!stash, mirrorUsable)
