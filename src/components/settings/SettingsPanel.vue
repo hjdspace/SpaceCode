@@ -444,7 +444,7 @@ function handleBack() {
 .content-scroll {
   height: 100%;
   overflow-y: auto;
-  padding: 40px 48px;
+  padding: 40px 72px;
   @include scrollbar;
 
   // 自管理滚动的整页视图（如记忆页）：不要外层内边距与滚动条
@@ -460,7 +460,7 @@ function handleBack() {
   }
 
   .content-scroll {
-    padding: 32px 36px;
+    padding: 32px 48px;
   }
 }
 
@@ -513,7 +513,7 @@ function handleBack() {
   }
 
   .content-scroll {
-    padding: 24px 20px;
+    padding: 24px 24px;
   }
 }
 </style>
