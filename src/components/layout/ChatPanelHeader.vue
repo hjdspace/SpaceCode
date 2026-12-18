@@ -36,24 +36,26 @@
         <span class="status-dot" aria-hidden="true"></span>
         <span class="status-text">{{ t('chat.notConfigured') }}</span>
       </span>
-      <button
-        class="panel-toggle-btn"
-        :class="{ 'is-active': appStore.terminalDockVisible }"
-        @click="appStore.toggleTerminalDock()"
-        :title="t('titleBar.toggleTerminal')"
-        :aria-label="t('titleBar.toggleTerminal')"
-      >
-        <PanelBottom :size="16" />
-      </button>
-      <button
-        class="panel-toggle-btn"
-        :class="{ 'is-active': appStore.infoPanelVisible }"
-        @click="appStore.toggleInfoPanel()"
-        :title="t('titleBar.togglePanel')"
-        :aria-label="t('titleBar.togglePanel')"
-      >
-        <PanelRight :size="16" />
-      </button>
+      <div class="panel-toggles">
+        <button
+          class="panel-toggle-btn"
+          :class="{ 'is-active': appStore.terminalDockVisible }"
+          @click="appStore.toggleTerminalDock()"
+          :title="t('titleBar.toggleTerminal')"
+          :aria-label="t('titleBar.toggleTerminal')"
+        >
+          <PanelBottom :size="16" />
+        </button>
+        <button
+          class="panel-toggle-btn"
+          :class="{ 'is-active': appStore.infoPanelVisible }"
+          @click="appStore.toggleInfoPanel()"
+          :title="t('titleBar.togglePanel')"
+          :aria-label="t('titleBar.togglePanel')"
+        >
+          <PanelRight :size="16" />
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -182,6 +184,13 @@ void props
     font-weight: 500;
     color: var(--error);
   }
+}
+
+/* 两个视图开关成组：32px 按钮会各带 8px 内边距，沿用外层 8px 会让图标间空出 24px */
+.panel-toggles {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 /* 底部终端与右侧面板切换按钮：与会话绑定 */
