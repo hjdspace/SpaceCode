@@ -607,7 +607,7 @@ const {
   getEditorPlainText, getTextBeforeCursor,
   setCursorToEnd, focusEditor,
   insertMentionChip, insertTodoChip, insertCommandChip,
-  removeTriggerText, setEditorContent, clearEditor,
+  removeTriggerText, setEditorContent, clearEditor, normalizeEmptyEditor,
   collectAllAttachments, autoResize,
   insertPastedTextWithMarkers,
   hasContent: editorHasContent, handleSlashTriggerDeletion, handleBackspaceChip,
@@ -1199,9 +1199,11 @@ function updateContextMenuPosition() {
 }
 
 // ── Editor event handlers (orchestration) ────────────────────────
-function handleEditorInput() {
+function handleEditorInput(event?: Event) {
   inputText.value = getEditorPlainText()
   autoResize()
+  // 输入法组词中清空 DOM 会打断 IME；组词结束后浏览器还会补一次 input
+  if (!(event as InputEvent | undefined)?.isComposing) normalizeEmptyEditor()
   checkSlashTrigger()
   checkContextTrigger()
 }

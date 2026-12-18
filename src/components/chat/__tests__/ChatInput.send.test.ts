@@ -674,3 +674,36 @@ describe('ChatInput · 下一步建议', () => {
     expect(wrapper.find('[data-testid="next-reply-suggestion"]').text()).toContain('新一轮建议')
   })
 })
+
+// ── 占位符残留 DOM 归一化 ──────────────────────────────────────
+// 占位符靠 `.inline-editor:empty::before` 渲染；Chromium 全选删除会留下 `<br>`，
+// 不清掉的话输入框看起来是空的却再也不显示提示语（新建会话无提示语）。
+
+describe('ChatInput · 伪空内容归一化', () => {
+  it('input 事件后清掉 <br> 残留，编辑器恢复 truly-empty', async () => {
+    const wrapper = mountInput({ placeholder: 'ask anything' })
+    await flushPromises()
+    const editor = editorEl(wrapper)
+    editor.innerHTML = '<br>'
+
+    await wrapper.find('.inline-editor').trigger('input')
+
+    expect(editor.innerHTML).toBe('')
+    expect(editor.childNodes.length).toBe(0)
+  })
+
+  it('输入法组词中（isComposing）不清 DOM，避免打断 IME', async () => {
+    const wrapper = mountInput({ placeholder: 'ask anything' })
+    await flushPromises()
+    const editor = editorEl(wrapper)
+    editor.innerHTML = '<br>'
+
+    // jsdom 的 InputEvent 不读 init.isComposing，派发前手动挂上
+    const composing = new Event('input', { bubbles: true })
+    Object.defineProperty(composing, 'isComposing', { value: true })
+    editor.dispatchEvent(composing)
+    await flushPromises()
+
+    expect(editor.innerHTML).toBe('<br>')
+  })
+})

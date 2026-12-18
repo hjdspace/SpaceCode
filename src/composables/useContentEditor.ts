@@ -241,7 +241,7 @@ export function useContentEditor(options?: {
     nameSpan.className = 'chip-name'
     nameSpan.textContent = name
 
-    const deleteBtn = createDeleteButton(chip, () => { inputText.value = getEditorPlainText() })
+    const deleteBtn = createDeleteButton(chip, () => { inputText.value = getEditorPlainText(); normalizeEmptyEditor() })
 
     chip.appendChild(icon)
     chip.appendChild(nameSpan)
@@ -288,7 +288,7 @@ export function useContentEditor(options?: {
 
     chip.appendChild(icon)
     chip.appendChild(nameSpan)
-    chip.appendChild(createDeleteButton(chip, () => { inputText.value = getEditorPlainText() }))
+    chip.appendChild(createDeleteButton(chip, () => { inputText.value = getEditorPlainText(); normalizeEmptyEditor() }))
     return chip
   }
 
@@ -520,6 +520,21 @@ export function useContentEditor(options?: {
     inputText.value = ''
   }
 
+  /**
+   * 清掉"看起来空"的残留 DOM（`<br>`、换行文本节点、删 chip 留下的 NBSP）。
+   * 占位符靠 `.inline-editor:empty::before` 渲染，残留节点会让 :empty 永久失配，
+   * 输入框空了却再也不显示提示语（Chromium 全选删除会留下 `<br>`）。
+   */
+  function normalizeEmptyEditor() {
+    const editor = editorRef.value
+    if (!editor) return
+    if (editor.querySelector('.mention-chip, .command-chip, .todo-chip')) return
+    if (getEditorPlainText().trim() !== '') return
+    if (!editor.childNodes.length) return
+    editor.innerHTML = ''
+    inputText.value = ''
+  }
+
   /** Collect all mention chips data from editor */
   function collectMentions(): Attachment[] {
     const editor = editorRef.value
@@ -614,7 +629,7 @@ export function useContentEditor(options?: {
     nameSpan.className = 'chip-name'
     nameSpan.textContent = isImage ? value : (pathBasename(value) || value)
 
-    const deleteBtn = createDeleteButton(chip, () => { inputText.value = getEditorPlainText() })
+    const deleteBtn = createDeleteButton(chip, () => { inputText.value = getEditorPlainText(); normalizeEmptyEditor() })
 
     chip.appendChild(nameSpan)
     chip.appendChild(deleteBtn)
@@ -779,6 +794,7 @@ export function useContentEditor(options?: {
 
     nodeBefore.remove()
     inputText.value = getEditorPlainText()
+    normalizeEmptyEditor()
 
     if (isTodo) return { deleted: true, type: 'todo' }
     if (isMention) {
@@ -813,6 +829,7 @@ export function useContentEditor(options?: {
     // Editor content management
     setEditorContent,
     clearEditor,
+    normalizeEmptyEditor,
     collectMentions,
     collectAllAttachments,
 

@@ -276,6 +276,58 @@ describe('setEditorContent / clearEditor', () => {
   })
 })
 
+// ── 伪空内容归一化 ───────────────────────────────────────────────
+
+describe('normalizeEmptyEditor', () => {
+  it('全选删除残留的 <br> 会被清掉，保证 :empty 占位符生效', () => {
+    const h = mountEditor()
+    h.editor.innerHTML = '<br>'
+
+    h.normalizeEmptyEditor()
+
+    expect(h.editor.innerHTML).toBe('')
+    expect(h.editor.childNodes.length).toBe(0)
+  })
+
+  it('只剩换行 / NBSP 文本节点时也清空', () => {
+    const h = mountEditor()
+    h.editor.appendChild(document.createTextNode('\n'))
+    h.editor.appendChild(document.createTextNode(' '))
+
+    h.normalizeEmptyEditor()
+
+    expect(h.editor.innerHTML).toBe('')
+  })
+
+  it('有可见文字时不动编辑器', () => {
+    const h = mountEditor()
+    h.setEditorContent('hi')
+
+    h.normalizeEmptyEditor()
+
+    expect(h.editor.textContent).toBe('hi')
+  })
+
+  it('只剩 chip 时保留 chip（chip 不是伪空内容）', () => {
+    const h = mountEditor()
+    h.editor.appendChild(makeMentionChip({ path: 'a.ts', text: 'a.ts' }))
+
+    h.normalizeEmptyEditor()
+
+    expect(h.editor.querySelector('.mention-chip')).not.toBeNull()
+  })
+
+  it('编辑器本来为空时是 no-op', () => {
+    const h = mountEditor()
+    h.inputText.value = 'stale'
+
+    h.normalizeEmptyEditor()
+
+    expect(h.editor.innerHTML).toBe('')
+    expect(h.inputText.value).toBe('stale')
+  })
+})
+
 // ── chip 插入 ────────────────────────────────────────────────────
 
 describe('insertMentionChip', () => {
