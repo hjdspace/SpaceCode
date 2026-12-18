@@ -208,6 +208,16 @@ describe('ImageGenSettings', () => {
     expect(wrapper.text()).toContain('已从上游获取 2 个模型')
   })
 
+  it('候选弹层压过设置整页覆盖层 —— 覆盖层 z-index 300，同级会被整个盖住看不见', async () => {
+    apiMocks.listImageGenModels.mockResolvedValue({ success: true, models: ['gpt-image-1'] })
+    const wrapper = mountPanel()
+    await wrapper.find('[data-test="fetch-models"]').trigger('click')
+
+    await vi.waitFor(() => expect(document.querySelectorAll('.model-option')).toHaveLength(1))
+    const list = document.querySelector<HTMLElement>('.model-options')!
+    expect(Number(list.style.zIndex)).toBeGreaterThan(300)
+  })
+
   it('点候选把模型名填进输入框', async () => {
     apiMocks.listImageGenModels.mockResolvedValue({ success: true, models: ['gpt-image-1', 'gpt-image-2'] })
     const wrapper = mountPanel()

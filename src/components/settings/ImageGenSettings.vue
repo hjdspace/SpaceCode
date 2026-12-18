@@ -207,6 +207,7 @@ const modelInputRef = ref<HTMLElement | null>(null)
 const modelOptionsRef = ref<HTMLElement | null>(null)
 
 // 候选弹层挂到 body，避免被 .s-panel 的 overflow: hidden 裁掉。
+// 设置页整页覆盖层 .settings-overlay 是 z-index: 300，弹层必须压过它才能看见（同 SearchableSelect）。
 const modelDropdownStyle = computed<Record<string, string>>(() => {
   const trigger = modelInputRef.value
   if (!showModelOptions.value || !trigger) return {}
@@ -215,7 +216,7 @@ const modelDropdownStyle = computed<Record<string, string>>(() => {
     position: 'fixed',
     left: `${rect.left}px`,
     width: `${rect.width}px`,
-    zIndex: '120',
+    zIndex: '9999',
   }
   const spaceBelow = window.innerHeight - rect.bottom - 8
   const spaceAbove = rect.top - 8
