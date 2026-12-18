@@ -6,6 +6,7 @@ import { COMMAND_TOOLS, FILE_TOOLS } from '../types'
 import { TRACE_DURATION_KEY } from '@/lib/trace/duration'
 import { getEngineDescriptor } from '@/shared/engineDescriptor'
 import { needsWorkspaceRootScan } from '@/utils/artifactScope'
+import { isImageGenToolCall } from '@/shared/imageGenTools'
 import { isAutoPreviewPath } from '@/utils/artifactFormat'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { extractErrorCode } from '@/composables/useAutoRetry'
@@ -331,8 +332,14 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
         // （只 Read/Grep/ToolSearch 等）若工作区里恰好有别的会话/进程在窗口内
         // 写出的交付物（如并行会话生成素材、git 操作刷新 mtime），会被误挂成
         // "本轮产物"。只有本轮真的动过文件（直接写入 / 命令 / 子代理）才扫描。
+        // 内置生图工具也算写者：它的结果就是产物本身，主进程直接把图片写进
+        // outputs/imagegen/，一轮里可能只有 ToolSearch + 生图两个工具调用 ——
+        // 不认它，这一轮的产物卡片永远不出现，文件反而被同目录下一轮收口的
+        // 会话按 mtime 窗口抢走。
         const hasPotentialWriter = !!msg.toolCalls?.some(
-          tc => FILE_TOOLS.has(tc.name) || COMMAND_TOOLS.has(tc.name) || tc.name === 'Agent' || tc.name === 'Task',
+          tc => FILE_TOOLS.has(tc.name) || COMMAND_TOOLS.has(tc.name)
+            || tc.name === 'Agent' || tc.name === 'Task'
+            || isImageGenToolCall(tc),
         )
         if (!observed && s.workingDirectory && hasPotentialWriter) {
           const workingDir = s.workingDirectory

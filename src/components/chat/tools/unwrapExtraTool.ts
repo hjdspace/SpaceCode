@@ -1,20 +1,8 @@
 import type { ToolCall } from '@/types'
+import { IMAGEGEN_TOOL_FULL_NAMES, isImageGenToolName } from '@/shared/imageGenTools'
 
-/**
- * 内置生图 MCP 的完整工具名。与 TOOL_COMPONENT_MAP / PROMOTED_TOOL_NAMES 同源，
- * 由 tests/imagegen-tool-card-registration.test.ts 钉住与主进程常量一致。
- */
-export const IMAGEGEN_TOOL_FULL_NAMES = [
-  'mcp__spacecode-imagegen__generate_image',
-  'mcp__spacecode-imagegen__edit_image',
-  'mcp__spacecode-imagegen__generate_batch',
-] as const
-
-const IMAGEGEN_NAME_SET: ReadonlySet<string> = new Set(IMAGEGEN_TOOL_FULL_NAMES)
-
-export function isImageGenToolName(name: unknown): name is string {
-  return typeof name === 'string' && IMAGEGEN_NAME_SET.has(name)
-}
+// 名单与判定逻辑住在 shared（store 侧也要用），这里原样转出保持既有 import 路径。
+export { IMAGEGEN_TOOL_FULL_NAMES, isImageGenToolName }
 
 interface TextBlock {
   type: string

@@ -9,8 +9,8 @@
  *  - 所有模式都要求主进程连工作区一起扫（officecli 技能族没有 outputs/ 约定，
  *    LLM 会把表格写在工作目录任意位置）
  *  - 只收本轮时间窗内被写入的文件，历史文件不算本轮产物
- *  - 只在本轮有写入行为（Write/Bash/子代理）时才收集 —— 收集按 mtime 窗口
- *    归因，纯读回合会把工作区里别人写的文件误挂成"本轮产物"
+ *  - 只在本轮有写入行为（Write/Bash/子代理/内置生图）时才收集 —— 收集按 mtime
+ *    窗口归因，纯读回合会把工作区里别人写的文件误挂成"本轮产物"
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -171,6 +171,42 @@ describe('回合产物收集', () => {
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(list).not.toHaveBeenCalled()
     expect(assistantOf('sess-code')?.metadata?.artifacts).toBeUndefined()
+  })
+
+  // 内置生图工具的结果就是产物：主进程直接写 outputs/imagegen/，一轮里可能只有
+  // ToolSearch + 生图两个调用。曾经这种回合被判成"没有写者"而不扫工作区，卡片
+  // 永远不出现，图片反而被同目录下一轮收口的并行会话按 mtime 窗口认领。
+  it('只调内置生图工具的回合也收集产物', async () => {
+    const images = [artifact('sbot-avatar.png', Date.now()), artifact('sbot-avatar-2.png', Date.now())]
+    const list = vi.fn().mockResolvedValue({ artifacts: images })
+    const fake = await setupSession('code', list)
+
+    settleTurn('sess-code', fake, {
+      id: 'tw-img-1',
+      name: 'mcp__spacecode-imagegen__generate_batch',
+      input: { prompts: ['a', 'b'] },
+    })
+    await waitForArtifacts('sess-code')
+
+    expect(assistantOf('sess-code')?.metadata?.artifacts?.map(a => a.name)).toEqual([
+      'sbot-avatar.png',
+      'sbot-avatar-2.png',
+    ])
+  })
+
+  it('被 ExecuteExtraTool 包裹的生图调用同样算写者', async () => {
+    const image = artifact('cover.png', Date.now())
+    const list = vi.fn().mockResolvedValue({ artifacts: [image] })
+    const fake = await setupSession('code', list)
+
+    settleTurn('sess-code', fake, {
+      id: 'tw-img-2',
+      name: 'ExecuteExtraTool',
+      input: { tool_name: 'mcp__spacecode-imagegen__generate_image', params: { prompt: 'a' } },
+    })
+    await waitForArtifacts('sess-code')
+
+    expect(assistantOf('sess-code')?.metadata?.artifacts?.map(a => a.name)).toEqual(['cover.png'])
   })
 })
 
