@@ -68,6 +68,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '@/services/electronAPI'
 import { getImageMimeType, toDataUrl } from '@/utils/markdownImagePath'
+import { unwrapToolResultText } from './unwrapExtraTool'
 
 type ItemStatus = 'succeeded' | 'failed' | 'cancelled'
 
@@ -84,10 +85,13 @@ const { t, te } = useI18n()
 const canReveal = api.shell.canShowItemInFolder
 const zoomed = ref<number | null>(null)
 
-/** 工具成功时返回 JSON；整次失败时是纯文本，解析不出来就没有逐图报告。 */
+/**
+ * 工具成功时返回 JSON；整次失败时是纯文本，解析不出来就没有逐图报告。
+ * 引擎把 MCP 结果包在 content 块数组里，先剥壳再解析，否则 `images` 永远是空。
+ */
 const payload = computed<{ model?: string; referenceCount?: number; images: ImageItem[] }>(() => {
   try {
-    const parsed = JSON.parse(props.toolCall.output ?? '')
+    const parsed = JSON.parse(unwrapToolResultText(props.toolCall.output) ?? '')
     const images = Array.isArray(parsed?.images) ? parsed.images : []
     return {
       model: typeof parsed?.model === 'string' ? parsed.model : undefined,
@@ -148,7 +152,7 @@ function errorText(item: ImageItem): string {
 }
 
 const callErrorText = computed(() =>
-  redactSecrets(props.toolCall.output?.trim() || t('imageGen.card.callFailed')),
+  redactSecrets(unwrapToolResultText(props.toolCall.output)?.trim() || t('imageGen.card.callFailed')),
 )
 
 const dataUrls = ref<Record<number, string>>({})

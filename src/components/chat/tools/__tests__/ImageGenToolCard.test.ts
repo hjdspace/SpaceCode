@@ -385,6 +385,41 @@ describe('流式回填', () => {
  * 单图是本次交付物本身，走保持纵横比的大尺寸内联预览；
  * 多图保持紧凑网格。布局修饰类是两种形态的唯一开关，钉住它。
  */
+/**
+ * 引擎实测把 MCP 的 tool_result 以 content 块数组存进 output
+ * （`[{"type":"text","text":"{...}"}]`）。卡片必须先剥壳再解析，
+ * 否则 `images` 为空，批量生成的图一张都不显示，用户只能去目录里翻。
+ */
+describe('引擎的 content 块外壳', () => {
+  const INNER = {
+    model: 'agnes-image-2.5-flash',
+    images: [
+      { path: PNG_PATH, status: 'succeeded', prompt: 'a red icon' },
+      { path: 'C:/proj/outputs/imagegen/second.png', status: 'succeeded', prompt: 'a blue icon' },
+    ],
+  }
+
+  it('批量结果包在 content 块数组里也照常出图', async () => {
+    const wrapped = JSON.stringify([{ type: 'text', text: JSON.stringify(INNER) }])
+    const wrapper = setup(makeToolCall(wrapped, { name: 'mcp__spacecode-imagegen__generate_batch' }))
+    await flush()
+
+    expect(wrapper.findAll('img.ig-thumb')).toHaveLength(2)
+    expect(wrapper.find('.ig-summary').text()).toContain('2 张成功')
+    expect(wrapper.find('.ig-call-error').exists()).toBe(false)
+  })
+
+  it('整次失败包在 content 块里时，报错文案不带 JSON 外壳', async () => {
+    const wrapped = JSON.stringify([{ type: 'text', text: 'auth: Incorrect API key provided' }])
+    const wrapper = setup(makeToolCall(wrapped, { status: 'error' }))
+    await flush()
+
+    const text = wrapper.find('.ig-call-error').text()
+    expect(text).toContain('auth: Incorrect API key provided')
+    expect(text).not.toContain('"type"')
+  })
+})
+
 describe('单图预览布局', () => {
   it('只有一张图时网格进入单图预览形态', async () => {
     const wrapper = setup(makeToolCall({ model: 'm', images: [{ path: PNG_PATH }] }))

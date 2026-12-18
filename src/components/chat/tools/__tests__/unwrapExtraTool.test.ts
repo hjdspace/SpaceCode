@@ -4,6 +4,7 @@ import {
   IMAGEGEN_TOOL_FULL_NAMES,
   isImageGenToolName,
   unwrapExtraToolCall,
+  unwrapToolResultText,
 } from '../unwrapExtraTool'
 
 function extraTool(input: Record<string, unknown>, output?: string, status: ToolCall['status'] = 'completed'): ToolCall {
@@ -77,6 +78,33 @@ describe('unwrapExtraToolCall', () => {
     const out = unwrapExtraToolCall(extraTool({ tool_name: 'mcp__spacecode-imagegen__generate_image', params: { prompt: 'x' } }, undefined, 'running'))
     expect(out.name).toBe('mcp__spacecode-imagegen__generate_image')
     expect(out.output).toBeUndefined()
+  })
+})
+
+/**
+ * 直接调用的 MCP 工具（不经 ExecuteExtraTool）在 Claude Code 引擎里的 tool_result
+ * 是裸 content 块数组。卡片不剥壳就解析不出 images，生成的图全部不显示。
+ */
+describe('unwrapToolResultText', () => {
+  it('裸 content 块数组剥成内层文本', () => {
+    const output = JSON.stringify([{ type: 'text', text: innerJson }])
+    expect(unwrapToolResultText(output)).toBe(innerJson)
+  })
+
+  it('`{content:[...]}` 与 `{result:[...]}` 两种包法都剥', () => {
+    expect(unwrapToolResultText(JSON.stringify({ content: [{ type: 'text', text: innerJson }] }))).toBe(innerJson)
+    expect(unwrapToolResultText(JSON.stringify({ result: [{ type: 'text', text: innerJson }] }))).toBe(innerJson)
+  })
+
+  it('普通 JSON 载荷与纯文本原样返回', () => {
+    expect(unwrapToolResultText(innerJson)).toBe(innerJson)
+    expect(unwrapToolResultText('content_policy: blocked')).toBe('content_policy: blocked')
+    expect(unwrapToolResultText(undefined)).toBeUndefined()
+  })
+
+  it('数组里全是非文本块时不冒充成功文本', () => {
+    const output = JSON.stringify([{ type: 'image', source: { data: 'QUJD' } }])
+    expect(unwrapToolResultText(output)).toBe(output)
   })
 })
 

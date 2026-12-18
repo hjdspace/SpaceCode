@@ -18,19 +18,30 @@ function isTextBlock(block: unknown): block is TextBlock {
   )
 }
 
+function textBlocksOf(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  const texts = value.filter(isTextBlock).map(block => block.text)
+  return texts.length ? texts : null
+}
+
 /**
- * 把 ExecuteExtraTool 的 `{result:[{type:'text',text}]}` 外壳剥成内层文本 ——
- * 生图工具自身的 JSON（成功）或错误原文（失败）。不是包裹形状就原样返回，
- * 交给卡片按整次失败处理。
+ * 把 MCP 工具结果的传输外壳剥成内层文本 —— 生图工具自身的 JSON（成功）
+ * 或错误原文（失败）。外壳有三种：直接调用的 `[{type:'text',text}]`、
+ * ExecuteExtraTool 的 `{result:[...]}`、以及 `{content:[...]}` 包法。
+ * 不是这些形状就原样返回，交给卡片按整次失败处理。
+ *
+ * 直接调用 MCP 工具时实测送进渲染层的就是裸 content 块数组；不剥壳的话
+ * 卡片 JSON.parse 出来是个数组，`images` 永远为空，图全都不显示。
  */
-function unwrapResultText(output?: string): string | undefined {
+export function unwrapToolResultText(output?: string): string | undefined {
   if (!output) return output
   try {
-    const parsed = JSON.parse(output) as { result?: unknown }
-    if (Array.isArray(parsed?.result)) {
-      const texts = parsed.result.filter(isTextBlock).map(block => block.text)
-      if (texts.length) return texts.join('\n')
-    }
+    const parsed = JSON.parse(output) as { result?: unknown; content?: unknown } | unknown[]
+    const texts =
+      textBlocksOf(parsed)
+      ?? textBlocksOf((parsed as { result?: unknown })?.result)
+      ?? textBlocksOf((parsed as { content?: unknown })?.content)
+    if (texts) return texts.join('\n')
   } catch {
     // 整次失败时输出可能是纯文本，解析不动就保留原文。
   }
@@ -55,6 +66,6 @@ export function unwrapExtraToolCall(tool: ToolCall): ToolCall {
     ...tool,
     name: target,
     input: params && typeof params === 'object' ? params : {},
-    output: unwrapResultText(tool.output),
+    output: unwrapToolResultText(tool.output),
   }
 }
