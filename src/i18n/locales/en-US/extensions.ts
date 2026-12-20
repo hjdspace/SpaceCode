@@ -10,7 +10,7 @@ export default {
   },
   common: {
     search: 'Search',
-    add: '+ Add',
+    add: 'Add',
     added: 'Added',
     installed: 'Installed',
     uninstall: 'Uninstall',

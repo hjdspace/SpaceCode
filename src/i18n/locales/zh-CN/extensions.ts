@@ -10,7 +10,7 @@ export default {
   },
   common: {
     search: '搜索',
-    add: '+ 添加',
+    add: '添加',
     added: '已添加',
     installed: '已安装',
     uninstall: '卸载',

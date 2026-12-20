@@ -82,6 +82,7 @@
                 @click.stop="requestInstall(item)"
               >
                 <Loader2 v-if="installingId === item.id" :size="12" class="spin" />
+                <Plus v-else :size="12" />
                 {{ t('extensions.common.add') }}
               </button>
               <span v-else-if="item.scope" class="scope-tag">

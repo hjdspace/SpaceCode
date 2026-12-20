@@ -60,6 +60,7 @@
                   @click.stop="quickInstall(agent)"
                 >
                   <Loader2 v-if="agentsStore.installingName === agent.name" :size="12" class="spin" />
+                  <Plus v-else :size="12" />
                   {{ t('extensions.common.add') }}
                 </button>
                 <span v-else class="badge installed">{{ t('extensions.common.installed') }}</span>
@@ -108,6 +109,7 @@
                 @click.stop="quickInstall(agent)"
               >
                 <Loader2 v-if="agentsStore.installingName === agent.name" :size="12" class="spin" />
+                <Plus v-else :size="12" />
                 {{ t('extensions.common.add') }}
               </button>
               <span v-else class="scope-tag">
@@ -205,7 +207,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Search, Loader2, Bot, X, Trash2 } from 'lucide-vue-next'
+import { Search, Loader2, Bot, X, Trash2, Plus } from 'lucide-vue-next'
 import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
 import { useAgentsStore, AGENT_CATEGORIES, type AgentDef } from '@/stores/agents'
 import { useAppStore } from '@/stores/app'

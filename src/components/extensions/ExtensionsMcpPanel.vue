@@ -55,6 +55,7 @@
                 @click.stop="toggleBuiltin(item.key, !item.enabled)"
               >
                 <Check v-if="item.enabled" :size="12" />
+                <Plus v-else :size="12" />
                 {{ item.enabled ? t('extensions.mcp.installed') : t('extensions.common.add') }}
               </button>
             </div>
