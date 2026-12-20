@@ -439,16 +439,17 @@ export const useMcpStore = defineStore('mcp', () => {
       const result = await api.mcp.localizeBuiltin(name, {
         type: server.type,
         command: server.command,
-        args: server.args,
+        // server 来自响应式 store，args 是 Vue Proxy 数组；必须拷成普通数组再走 IPC
+        args: [...(server.args ?? [])],
       })
       if (result?.status === 'localized' || result?.status === 'already-local') {
         localizedPresets.value = { ...localizedPresets.value, [name]: true }
         if (result.status === 'localized') {
           // 与 installDependency 同一套收尾：依赖状态跟着变，这条服务器重连一次。
-          // activeMcpNames 不用刷 —— 本地化只改启动形态，不改有哪些服务器。
           await checkAllBuiltinDependencies()
-          await probeServer(name).catch(() => {})
         }
+        // 本地就已经装好时也探测一次，让面板立刻看到真实工具列表与连接结果。
+        await probeServer(name).catch(() => {})
       } else if (result?.status === 'failed') {
         console.warn(`Failed to localize builtin MCP "${name}":`, result.error)
       }
@@ -548,6 +549,9 @@ export const useMcpStore = defineStore('mcp', () => {
     if (isBuiltinServer(servers.value[name])) {
       throw new Error('builtinServerCannotDelete')
     }
+    if (servers.value[name]?._source === 'claude.json') {
+      throw new Error('claudeConfigServerReadonly')
+    }
     try {
       await api.mcp.deleteServer(name)
       const updated = { ...servers.value }
@@ -563,6 +567,9 @@ export const useMcpStore = defineStore('mcp', () => {
   }
 
   async function toggleServerEnabled(name: string, enabled: boolean) {
+    if (servers.value[name]?._source === 'claude.json') {
+      throw new Error('claudeConfigServerReadonly')
+    }
     try {
       const updated = { ...servers.value }
       if (updated[name]) {

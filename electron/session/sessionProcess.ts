@@ -580,7 +580,7 @@ export class SessionProcess extends EventEmitter {
     // 新进程 = 新的待核验状态，不要把上一个进程结论带过来。
     this.reportedPermissionMode = null
     this.permissionModeVerified = null
-    const baseEnv = await this.buildEnv(this.config, this.spawnedMcpUsesLauncher)
+    const baseEnv = await this.buildEnv(this.config)
     const desktopCli = path.join(this.cliRoot, 'dist-desktop/cli.js')
     let launch = this.resolveCliCommand()
     let canRetryENOENT =
@@ -1994,12 +1994,7 @@ export class SessionProcess extends EventEmitter {
     }
   }
 
-  /**
-   * @param mcpUsesLauncher 本次 spawn 实际注入的 MCP 配置是否含 uvx/npx launcher
-   *        型条目（buildArgs 的解析结论）。它决定 MCP_TIMEOUT 的握手预算，
-   *        所以必须在 buildArgs 之后调用。
-   */
-  private async buildEnv(config: SessionConfig, mcpUsesLauncher: boolean): Promise<Record<string, string>> {
+  private async buildEnv(config: SessionConfig): Promise<Record<string, string>> {
     const env: Record<string, string> = {}
     const provider = (config.provider || 'anthropic').toLowerCase()
     env.LLM_PROVIDER = provider
@@ -2065,21 +2060,14 @@ export class SessionProcess extends EventEmitter {
     //
     // engine 的 MCP 连接超时默认 30s（engine/src/services/mcp/client.ts 读取
     // MCP_TIMEOUT，只 race connect 握手）。任一启用的 MCP 服务器握手挂住时，
-    // system/init 会一直等它，实测失败场景 spawn→init 拖到 40s+。收紧到 15s
-    // 把最坏情况压到约 12-15s，正常本地/远程服务器握手都在数百毫秒到数秒内
-    // 完成，不受影响。注意它不覆盖连接后的 tools/list（engine 固定 60s）。
-    //
-    // 但 15s 对「走包管理器 launcher 的预设」预算不够：uvx/npx
-    // 每次启动都要做包解析，uv 还会按 PyPI 的 max-age=600 周期性回源。实测
-    // cdp-bridge 握手在缓存新鲜时 4.7-5.4s，回源且与另一个 launcher 并发时
-    // 6.9-10.8s —— 网络抖一下就翻过 15s，把一个本来健康的服务器判成
-    // CONNECT_TIMEOUT。所以按配置形态给预算：只有这次真的注入了 launcher 型
-    // 服务器时才回到 engine 默认的 30s，其余仍然 15s，不牺牲常见故障场景的收敛速度。
-    // 判据取自 buildArgs 解析之后的形态，不是磁盘上的原始 command —— 内置预设
-    // 一旦被本地安装直连，就不该再为它付这 15s 的差额。
+    // system/init 会一直等它，实测失败场景 spawn→init 拖到 30s+。
+    // 统一收紧到 15s：内置 cdp-bridge / chrome-devtools 在用户启用时会后台本地化，
+    // 之后直接走本地入口（握手 <1s）；首次本地化尚未完成时即便回落到 uvx/npx，
+    // 15s 也覆盖了正常缓存命中的 launcher 启动，同时把失败场景的最坏启动时间腰斩。
+    // 注意它不覆盖连接后的 tools/list（engine 固定 60s）。
     // 用户显式设置的 MCP_TIMEOUT 优先。
     if (!process.env.MCP_TIMEOUT) {
-      env.MCP_TIMEOUT = mcpUsesLauncher ? '30000' : '15000'
+      env.MCP_TIMEOUT = '15000'
     }
 
     // Windows 中文系统下 python stdout 默认 cp936(GBK)，引擎按 UTF-8 解码会产生乱码。

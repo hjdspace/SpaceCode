@@ -276,14 +276,9 @@ describe('buildEnv — safety defaults & overrides', () => {
     expect(env.MCP_TIMEOUT).toBe('15000')
   })
 
-  it('gives the full 30s budget only when this spawn actually injects a launcher-shaped server', async () => {
-    // uvx/npx 每次启动都要做包解析，uv 还会按 PyPI 的 max-age=600 周期性回源。
-    // 实测 cdp-bridge 握手 4.7-5.4s（缓存新鲜）→ 6.9-10.8s（回源 + 并发），
-    // 15s 预算会把本来健康的服务器判成 CONNECT_TIMEOUT。
-    // 判据来自 buildArgs 解析之后的形态：预设被本地安装直连时走上面的 15s，
-    // 磁盘上那条 uvx 记录不再单独把预算抬起来。
+  it('keeps the 15s budget even when the spawn injects a launcher-shaped server', async () => {
     const env = await buildEnv({ provider: 'anthropic' }, true)
-    expect(env.MCP_TIMEOUT).toBe('30000')
+    expect(env.MCP_TIMEOUT).toBe('15000')
   })
 
   it('respects an MCP_TIMEOUT the caller already pinned instead of overwriting it', async () => {
