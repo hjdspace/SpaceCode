@@ -5,6 +5,7 @@ export default {
   explorer: '资源管理器',
   terminal: '终端',
   settings: '设置',
+  extensions: '扩展',
   mcpManager: 'MCP 管理器',
   skillsManager: '技能管理器',
   skills: '技能',

@@ -223,13 +223,6 @@
         </div>
         <div class="s-toggle-wrapper">
           <div class="s-toggle-info">
-            <span class="s-toggle-label">{{ $t('settings.skillsManagerEntry') }}</span>
-            <span class="s-toggle-description">{{ $t('settings.skillsManagerEntryDesc') }}</span>
-          </div>
-          <input type="checkbox" class="s-toggle-switch" v-model="showSkillsManagerEntry" />
-        </div>
-        <div class="s-toggle-wrapper">
-          <div class="s-toggle-info">
             <span class="s-toggle-label">{{ $t('settings.autoArchive') }}</span>
             <span class="s-toggle-description">{{ $t('settings.autoArchiveDesc') }}</span>
           </div>
@@ -346,15 +339,6 @@ const aiNextReplyEnabled = computed({
   get: () => settingsStore.aiNextReplyEnabled,
   set: (val: boolean) => {
     settingsStore.aiNextReplyEnabled = val
-    settingsStore.saveSettings()
-    emit('change')
-  }
-})
-
-const showSkillsManagerEntry = computed({
-  get: () => settingsStore.showSkillsManagerEntry,
-  set: (val: boolean) => {
-    settingsStore.showSkillsManagerEntry = val
     settingsStore.saveSettings()
     emit('change')
   }

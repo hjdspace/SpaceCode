@@ -258,7 +258,7 @@ describe('skills:searchMarketplace — API, cache and degradation', () => {
       },
     ])
 
-    const result = await invoke<SearchResult>('skills:searchMarketplace', '')
+    const result = await invoke<SearchResult & { fallback?: boolean }>('skills:searchMarketplace', '')
     expect(result.skills.map((s) => s.name)).toEqual([
       'web-search',
       'git-expert',
@@ -267,6 +267,29 @@ describe('skills:searchMarketplace — API, cache and degradation', () => {
       'doc-generator',
     ])
     expect(result.skills.every((s) => s.isInstalled === false)).toBe(true)
+    expect(result.fallback).toBe(true)
+  })
+
+  it('does not cache the fallback list so a transient failure retries the API next time', async () => {
+    let fail = true
+    route([
+      {
+        matches: (u) => u.startsWith('https://skills.sh/api/search'),
+        respond: () => fail
+          ? { ok: false, status: 500, statusText: 'Server Error', body: '' }
+          : okJson({ skills: [{ id: 'live', skillId: 'live-skill', name: 'live-skill', installs: 9, source: 'a/live.md' }] }),
+      },
+    ])
+
+    const degraded = await invoke<SearchResult & { fallback?: boolean }>('skills:searchMarketplace', '')
+    expect(degraded.fallback).toBe(true)
+    expect(degraded.skills).toHaveLength(5)
+
+    fail = false
+    const live = await invoke<SearchResult & { fallback?: boolean }>('skills:searchMarketplace', '')
+    expect(live.fallback).toBeUndefined()
+    expect(live.skills.map((s) => s.name)).toEqual(['live-skill'])
+    expect(electronMock.fetchCalls).toHaveLength(2)
   })
 
   it('degrades to the defaults when the body is not JSON', async () => {

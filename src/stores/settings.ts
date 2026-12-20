@@ -94,8 +94,6 @@ export interface AuthSettings {
   aiSessionTitleEnabled?: boolean
   /** 是否在回合结束后用 AI 生成「下一步建议」（LLM 版）；关闭时只显示静态规则建议 */
   aiNextReplyEnabled?: boolean
-  /** 是否在侧边栏显示技能管理器入口；默认隐藏 */
-  showSkillsManagerEntry?: boolean
   /** 自动归档阈值（天）：超过这么多天未更新的会话自动归档。0 = 禁用（默认）。 */
   archiveAfterDays?: number
   /** Super Agent 并行 Worker 上限（安全阀，默认 10）。串行固定 1，并行至少 2。 */
@@ -382,7 +380,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const aiSessionTitleEnabled = ref<boolean>(saved.aiSessionTitleEnabled ?? false)
   // 下一步建议只剩 LLM 一条来源，默认开启；保存过 false 的老配置仍尊重其关闭。
   const aiNextReplyEnabled = ref<boolean>(saved.aiNextReplyEnabled ?? true)
-  const showSkillsManagerEntry = ref<boolean>(saved.showSkillsManagerEntry ?? false)
   // 默认禁用：升级后若默认开启，超过阈值的旧会话会在首次启动时集体从侧栏消失。
   const archiveAfterDays = ref<number>(saved.archiveAfterDays ?? 0)
   // Super Agent 并行上限（安全阀）：缺省 10，非法值回落默认。
@@ -644,7 +641,6 @@ export const useSettingsStore = defineStore('settings', () => {
       rtkEnabled: rtkEnabled.value,
       aiSessionTitleEnabled: aiSessionTitleEnabled.value,
       aiNextReplyEnabled: aiNextReplyEnabled.value,
-      showSkillsManagerEntry: showSkillsManagerEntry.value,
       archiveAfterDays: archiveAfterDays.value,
       superAgentMaxWorkers: superAgentMaxWorkers.value,
       voiceInputCustomUrl: voiceInputCustomUrl.value.trim() || undefined,
@@ -1010,7 +1006,6 @@ export const useSettingsStore = defineStore('settings', () => {
     if (settings.rtkEnabled !== undefined) rtkEnabled.value = settings.rtkEnabled
     if (settings.aiSessionTitleEnabled !== undefined) aiSessionTitleEnabled.value = settings.aiSessionTitleEnabled
     if (settings.aiNextReplyEnabled !== undefined) aiNextReplyEnabled.value = settings.aiNextReplyEnabled
-    if (settings.showSkillsManagerEntry !== undefined) showSkillsManagerEntry.value = settings.showSkillsManagerEntry
     if (settings.archiveAfterDays !== undefined) archiveAfterDays.value = settings.archiveAfterDays
     if (settings.superAgentMaxWorkers !== undefined) {
       superAgentMaxWorkers.value = normalizeSuperAgentMaxWorkers(settings.superAgentMaxWorkers)
@@ -1201,7 +1196,6 @@ export const useSettingsStore = defineStore('settings', () => {
     rtkEnabled,
     aiSessionTitleEnabled,
     aiNextReplyEnabled,
-    showSkillsManagerEntry,
     archiveAfterDays,
     superAgentMaxWorkers,
     voiceInputCustomUrl,

@@ -416,6 +416,7 @@ import { mobile } from './api/mobile'
 import { officecli } from './api/officecli'
 import { paste } from './api/paste'
 import { petApi } from './api/pet'
+import { plugins } from './api/plugins'
 import { queue } from './api/queue'
 import { rtk } from './api/rtk'
 import { session } from './api/session'
@@ -882,6 +883,7 @@ export const api = {
   officecli,
   paste,
   pet: petApi,
+  plugins,
   queue,
   rtk,
   session,

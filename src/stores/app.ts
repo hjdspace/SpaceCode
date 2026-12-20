@@ -77,6 +77,9 @@ export interface InputInjectPayload {
 
 export type InfoPanelTabType = 'file' | 'markdown' | 'diff' | 'tool-diff' | 'webview' | 'browser' | 'terminal' | 'artifacts' | 'office-preview' | 'image' | 'design-preview' | 'subagent' | 'side-task' | 'worker' | 'team-agent-settings' | 'team-channel-settings'
 
+/** 扩展页左侧分类：技能 / MCP / 智能体 / 插件 */
+export type ExtensionsCategory = 'skills' | 'mcp' | 'agents' | 'plugins'
+
 /** 侧边任务：与主会话并行的一次性辅助对话，关闭标签即销毁其临时会话 */
 export interface SideTask {
   sessionId: string
@@ -305,6 +308,8 @@ export const useAppStore = defineStore('app', () => {
   const showSettings = ref(false)
   const showMCPManager = ref(false)
   const showAgentManager = ref(false)
+  const showExtensions = ref(false)
+  const extensionsCategory = ref<ExtensionsCategory>('skills')
   /** Bot UI 全屏接管模式：点击侧边栏机器人图标后进入，替换整个三栏布局 */
   const botViewActive = ref(false)
   const showConnectMobile = ref(false)
@@ -448,6 +453,25 @@ export const useAppStore = defineStore('app', () => {
     if (!isBotBaseTabId(activeCenterTab.value)) activeCenterTab.value = keep.id
   }
 
+  /** 打开扩展页并定位到指定分类（技能 / MCP / 智能体 / 插件） */
+  function openExtensions(category: ExtensionsCategory = 'skills') {
+    showExtensions.value = true
+    extensionsCategory.value = category
+    showSettings.value = false
+    showSkillsManager.value = false
+    showOldSkills.value = false
+    showAgentManager.value = false
+    showMCPManager.value = false
+    showCronManager.value = false
+    showTodoManager.value = false
+    showTraceViewer.value = false
+    showWorkGallery.value = false
+  }
+
+  function closeExtensions() {
+    showExtensions.value = false
+  }
+
   /** 进入 Bot UI 全屏接管模式 */
   function enterBotView() {
     if (!botViewActive.value) {
@@ -458,6 +482,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -998,6 +1023,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1025,6 +1051,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1053,6 +1080,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1122,6 +1150,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1141,6 +1170,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1156,6 +1186,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1187,6 +1218,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1207,6 +1239,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1239,6 +1272,7 @@ export const useAppStore = defineStore('app', () => {
     showOldSkills.value = false
     showAgentManager.value = false
     showMCPManager.value = false
+    showExtensions.value = false
     showCronManager.value = false
     showTodoManager.value = false
     showTraceViewer.value = false
@@ -1663,6 +1697,10 @@ export const useAppStore = defineStore('app', () => {
     showSettings,
     showMCPManager,
     showAgentManager,
+    showExtensions,
+    extensionsCategory,
+    openExtensions,
+    closeExtensions,
     botViewActive,
     enterBotView,
     exitBotView,

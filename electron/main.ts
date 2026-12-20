@@ -26,6 +26,7 @@ import { registerMemoryIPCHandlers } from './memory/memoryService'
 import { registerSkillsIPCHandlers, registerLocalLibraryIPCHandlers } from './skills/skillsService'
 import { registerSkillManagerV2IPCHandlers } from './skillManagerV2'
 import { registerAgentsIPCHandlers } from './skills/agentsService'
+import { registerPluginsIPCHandlers } from './skills/pluginsService'
 import { registerArtifactsIPCHandlers, stopArtifactsWatch } from './skills/artifactsService'
 import { registerCronIPCHandlers } from './cron/cronService'
 import { registerTodoIPCHandlers } from './todo/todoService'
@@ -442,6 +443,9 @@ app.whenReady().then(async () => {
 
   registerAgentsIPCHandlers()
   info('Startup', 'Agents IPC handlers registered')
+
+  registerPluginsIPCHandlers()
+  info('Startup', 'Plugins IPC handlers registered')
 
   registerArtifactsIPCHandlers()
   info('Startup', 'Artifacts IPC handlers registered')

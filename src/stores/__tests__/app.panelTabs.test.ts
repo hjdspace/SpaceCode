@@ -319,12 +319,39 @@ describe('Super Agent 中置 tab', () => {
     const store = useAppStore()
     store.showSettings = true
     store.showSkillsManager = true
+    store.showExtensions = true
 
     store.openSuperAgentTab()
 
     expect(store.showSettings).toBe(false)
     expect(store.showSkillsManager).toBe(false)
+    expect(store.showExtensions).toBe(false)
     expect(store.activeCenterTab).toBe('super-agent')
+  })
+})
+
+describe('扩展页 openExtensions / closeExtensions', () => {
+  it('openExtensions 切换到指定分类并关闭其他全屏视图', () => {
+    const store = useAppStore()
+    store.showSettings = true
+    store.showSkillsManager = true
+    store.showMCPManager = true
+
+    store.openExtensions('plugins')
+
+    expect(store.showExtensions).toBe(true)
+    expect(store.extensionsCategory).toBe('plugins')
+    expect(store.showSettings).toBe(false)
+    expect(store.showSkillsManager).toBe(false)
+    expect(store.showMCPManager).toBe(false)
+  })
+
+  it('closeExtensions 仅关闭扩展页', () => {
+    const store = useAppStore()
+    store.openExtensions('agents')
+    store.closeExtensions()
+    expect(store.showExtensions).toBe(false)
+    expect(store.extensionsCategory).toBe('agents')
   })
 })
 

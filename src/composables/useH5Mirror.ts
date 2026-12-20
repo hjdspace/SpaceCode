@@ -43,6 +43,7 @@ export function useH5Mirror() {
     appStore.showOldSkills = false
     appStore.showAgentManager = false
     appStore.showMCPManager = false
+    appStore.showExtensions = false
     appStore.showCronManager = false
     appStore.showWorkGallery = false
     appStore.showTraceViewer = false
