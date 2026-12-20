@@ -32,7 +32,7 @@ vi.mock('../../infra/logger', () => ({ info: vi.fn(), warn: vi.fn(), error: vi.f
  * 本地常跑 Windows），所以按平台分别断言对应的杀进程调用。
  */
 const isWin32 = process.platform === 'win32'
-const processKillSpy = vi.spyOn(process, 'kill').mockImplementation(() => undefined)
+const processKillSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
 
 /** 返回被「杀」过的 pid 列表，不关心底层用的是 taskkill 还是 process.kill。 */
 function getKilledPids(): number[] {
