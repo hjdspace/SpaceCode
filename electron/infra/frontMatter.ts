@@ -11,6 +11,8 @@
  *  - `key: value`
  *  - `key: [a, b]` inline arrays (quotes unwrapped, blank items dropped)
  *  - `key:` followed by an indented `- item` block list
+ *  - `key: >-` / `key: |-` (and `>` / `|`) YAML block scalars, including CRLF
+ *    and multi-line folded descriptions
  *
  * Returns null when the document has no front-matter block, or when parsing
  * throws. Values are returned as authored — no type coercion beyond the
@@ -54,6 +56,51 @@ export function parseYamlFrontMatter(content: string): Record<string, any> | nul
           continue
         }
         result[key] = ''
+        continue
+      }
+
+      // YAML block scalar: `>`, `>-`, `|`, `|-`, optional indentation digits and comment.
+      const blockScalar = value.match(/^([|>])([+-]?)(\d*)\s*(?:#.*)?$/)
+      if (blockScalar) {
+        const style = blockScalar[1]
+        const chomp = blockScalar[2]
+        const blockLines: string[] = []
+        let j = i + 1
+        let blockIndent: number | null = null
+        while (j < lines.length) {
+          const next = lines[j]
+          if (next.trim() === '') {
+            blockLines.push('')
+            j++
+            continue
+          }
+          const leading = next.match(/^[ \t]*/)?.[0].length ?? 0
+          if (leading === 0) break
+          if (blockIndent === null) blockIndent = leading
+          if (leading < blockIndent) break
+          blockLines.push(next.slice(blockIndent))
+          j++
+        }
+        while (blockLines.length > 0 && blockLines[blockLines.length - 1] === '') {
+          blockLines.pop()
+        }
+        let text: string
+        if (style === '|') {
+          text = blockLines.join('\n')
+        } else {
+          let folded = ''
+          for (let k = 0; k < blockLines.length; k++) {
+            const current = blockLines[k]
+            if (k === 0) folded = current
+            else if (current === '') folded += '\n'
+            else if (blockLines[k - 1] === '') folded += current
+            else folded += ` ${current}`
+          }
+          text = folded
+        }
+        if (chomp === '+') text += '\n'
+        result[key] = text
+        i = j - 1
         continue
       }
 

@@ -114,6 +114,54 @@ describe('parseYamlFrontMatter', () => {
     })
   })
 
+  it('folds `>-` and `>` block scalar descriptions', () => {
+    const content = [
+      '---',
+      'name: ppt-office-assistant',
+      'description: >-',
+      '  Office mode assistant that orchestrates a full PPT creation pipeline',
+      '  from topic to editable PPTX.',
+      'metadata:',
+      '  model: test-model',
+      '---',
+      '',
+      '# Body',
+    ].join('\n')
+
+    expect(parseYamlFrontMatter(content)).toMatchObject({
+      name: 'ppt-office-assistant',
+      description: 'Office mode assistant that orchestrates a full PPT creation pipeline from topic to editable PPTX.',
+    })
+
+    expect(parseYamlFrontMatter('---\ndescription: >\n  line one\n  line two\n---\n')?.description)
+      .toBe('line one line two')
+  })
+
+  it('preserves line breaks for `|-` and `|` block scalar descriptions', () => {
+    const content = [
+      '---',
+      'name: dart-migrate-to-checks-package',
+      'description: |-',
+      '  Replace the usage of `expect` and similar functions from `package:matcher`',
+      '  to `package:checks` equivalents.',
+      '---',
+    ].join('\n')
+
+    expect(parseYamlFrontMatter(content)?.description)
+      .toBe('Replace the usage of `expect` and similar functions from `package:matcher`\nto `package:checks` equivalents.')
+
+    const crlf = content.replace(/\n/g, '\r\n')
+    expect(parseYamlFrontMatter(crlf)?.description)
+      .toBe('Replace the usage of `expect` and similar functions from `package:matcher`\nto `package:checks` equivalents.')
+  })
+
+  it('handles blank lines inside folded block scalars as paragraph breaks', () => {
+    const content = '---\ndescription: >-\n  first paragraph\n\n  second paragraph\n---\n'
+
+    expect(parseYamlFrontMatter(content)?.description)
+      .toBe('first paragraph\nsecond paragraph')
+  })
+
   it('ignores lines without a colon', () => {
     const content = '---\nname: x\njust some prose\nversion: 1\n---\n'
 
@@ -220,6 +268,17 @@ describe('parseYamlFrontMatter', () => {
       })
 
       expect(nameless).toHaveLength(0)
+    })
+
+    it('never surfaces a bare block-scalar indicator as a skill description', () => {
+      const docs = frontMatterDocs(join(process.cwd(), 'resources', 'skills-lib'), 'SKILL.md')
+
+      const indicators = docs.filter(doc => {
+        const description = parseYamlFrontMatter(doc)?.description
+        return typeof description === 'string' && /^[|>][+-]?\d*$/.test(description.trim())
+      })
+
+      expect(indicators).toHaveLength(0)
     })
   })
 })
