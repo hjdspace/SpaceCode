@@ -1,3 +1,53 @@
+## [0.9.9](https://github.com/hjdspace/SpaceCode/compare/v0.9.8...v0.9.9) (2026-12-20)
+
+### Features
+
+- **browser:** 自持持久标签页、接管与 secret 通道 (#171)
+- **chat:** 粘贴/上传图片改为输入框上方缩略图附件
+- **engine:** 引擎孤儿台账覆盖 Pi 会话与非 Windows 清扫
+- **explorer:** 等待用户处理时侧栏改黄色叹号，与运行中转圈区分
+- **extensions:** 统一扩展中心并完善技能、MCP、智能体与插件管理
+- **terminal:** 右侧面板终端页签并入顶部一行，浅色主题终端与面板同白
+- **team:** 队友迁移导出/导入与模板分享 (#172)
+
+### Bug Fixes
+
+- **browser:** 接管/secret 卡经 gateway 就地结算与会话中止清理
+- **browser:** hold 接线、secret 终点、清理接线缺口
+- **browser:** tab chip 不再 button 套 button
+- **chat:** 新对话不再继承上一个会话的草稿，也不再凭空多出图片附件
+- **chat:** 头部只保留异常状态，窄面板不再挤掉面板开关
+- **chat:** 回合结束后发送消息不再漏掉回底
+- **chat:** 清空输入后占位提示语不再消失
+- **chat:** 只调生图工具的回合也产出产物汇总卡片
+- **context:** message_start 估算值不再覆盖最终 usage
+- **engine:** officecli 同步挂起不再阻塞引擎 spawn
+- **engine:** 修复异常退出后遗留 Claude Code 孤儿进程
+- **engine:** 引擎工作目录漂移对账，新对话不再跑进上一个项目
+- **imagegen:** 实时回合的生图结果剥掉 content 块外壳，图片不再消失
+- **mcp:** 优化 MCP 启动耗时并新增已安装/内置 MCP 卡片与工具列表弹窗
+- **settings:** 以 profiles.json 活跃方案为模型配置权威
+- **settings:** 生图模型候选下拉被设置页覆盖层盖住
+- **sidebar:** 添加项目后侧栏看不到该项目组 (#175)
+- **sidebar:** 移除会话列表全局 100 条静默截断
+- **sidebar:** 项目组头按模式过滤，消除组头与会话可见性矛盾 (#173)
+- **skills:** 解析 YAML 多行块标量描述，修复技能卡片显示 >- / |- / >
+- **team:** code review 修复 —— 密钥内容扫描拒绝导出、模板导出 warning 展示
+- **team:** teammateTransfer 测试改用平台无关绝对路径 (#176)
+- **terminal:** 隐藏容器不触发 fit，修复切换终端页签后历史内容丢失
+- **test:** lite sidecar 用例补齐环境隔离，性能预算上调
+- **turn:** 长工具不再被误判无输出，失败回合不标记引擎退出
+
+### Performance
+
+- **resources:** 收敛长时运行占用并新增 soak 采样
+
+### Refactor
+
+- 清理死码组件与归档过程文档（-6,306 行）
+- **chat:** 下一步建议只保留 LLM 生成，禁用鼠标点选
+- **team:** 删除设置页「个人助手团队」，入口并入 Bot 工作台
+
 ## [0.9.8](https://github.com/hjdspace/SpaceCode/compare/v0.9.7...v0.9.8) (2026-12-14)
 
 ### Features
