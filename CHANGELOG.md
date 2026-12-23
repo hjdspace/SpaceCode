@@ -1,3 +1,15 @@
+## [0.9.10](https://github.com/hjdspace/SpaceCode/compare/v0.9.9...v0.9.10) (2026-12-23)
+
+### Features
+
+- **chat:** 键入即预热引擎，冷启动超时给出说明
+
+### Bug Fixes
+
+- **cron:** 夜间定时任务不再因锁屏休眠卡死或漏跑
+- **test:** process.kill mock 返回类型修正为 true
+- **test:** engineProcessLedger exit guard 测试跨平台兼容
+
 ## [0.9.9](https://github.com/hjdspace/SpaceCode/compare/v0.9.8...v0.9.9) (2026-12-20)
 
 ### Features
