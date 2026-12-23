@@ -158,6 +158,8 @@
             :label="engineStarting ? startingLabel : undefined"
             :start-time="turnStartTime"
             :note="mcpFailedText"
+            :slow-after-ms="engineStarting ? ENGINE_SLOW_START_MS : undefined"
+            :slow-note="engineStarting ? slowStartNote : undefined"
           />
         </div>
     </div>
@@ -441,6 +443,10 @@ const mcpFailedNames = computed(() => turnStore.getMcpFailures(props.sessionId))
 
 const activityLabels = useActivityLabels()
 const startingLabel = computed(() => t('chat.turnActivity.starting'))
+// 正常冷启动 2-3 秒；超过这个时长仍在启动，多半是机器被其它会话的重命令拖住了，
+// 补一句说明，免得用户以为卡死或以为消息丢了。
+const ENGINE_SLOW_START_MS = 8000
+const slowStartNote = computed(() => t('chat.turnActivity.slowStart'))
 const mcpFailedText = computed(() =>
   mcpFailedNames.value.length
     ? t('chat.turnActivity.mcpFailed', { names: mcpFailedNames.value.join(', ') })

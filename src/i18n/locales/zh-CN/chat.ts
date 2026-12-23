@@ -74,6 +74,7 @@ export default {
   thoughtFor: '思考了 {duration}s',
   turnActivity: {
     starting: '正在启动引擎',
+    slowStart: '引擎冷启动较慢，可能与同时运行的其它会话或命令抢占资源有关；消息已排队，无需重发。',
     mcpFailed: 'MCP 连接失败：{names}',
     pool: {
       thinking: '思考中…',

@@ -707,3 +707,32 @@ describe('ChatInput Â· ä¼ªç©ºå†…å®¹å½’ä¸€åŒ–', () => {
     expect(editor.innerHTML).toBe('<br>')
   })
 })
+
+describe('ChatInput ¡¤ ÊäÈë¼´Ô¤ÈÈ', () => {
+  it('ÔÚ±à¼­Æ÷Àï¼üÈë»áÔ¤ÈÈµ±Ç°»á»°£»Í¬Ò»½ÚÁ÷´°¿ÚÄÚÁ¬Ðø°´¼ü²»ÖØ¸´ÇëÇó', async () => {
+    const store = useChatSessionStore()
+    const warmup = vi.spyOn(store, 'warmupSession').mockResolvedValue()
+    const wrapper = mountInput()
+    await flushPromises()
+
+    const editor = wrapper.find('.inline-editor')
+    await editor.trigger('keydown', { key: 'a' })
+    await editor.trigger('keydown', { key: 'b' })
+    await flushPromises()
+
+    expect(warmup).toHaveBeenCalledTimes(1)
+    expect(warmup).toHaveBeenCalledWith(SESSION)
+  })
+
+  it('ÊäÈë·¨¿ªÊ¼×é´ÊÍ¬Ñù´¥·¢Ô¤ÈÈ', async () => {
+    const store = useChatSessionStore()
+    const warmup = vi.spyOn(store, 'warmupSession').mockResolvedValue()
+    const wrapper = mountInput()
+    await flushPromises()
+
+    await wrapper.find('.inline-editor').trigger('compositionstart')
+    await flushPromises()
+
+    expect(warmup).toHaveBeenCalledWith(SESSION)
+  })
+})

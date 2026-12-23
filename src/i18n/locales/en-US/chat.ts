@@ -74,6 +74,7 @@ export default {
   thoughtFor: 'Thought for {duration}s',
   turnActivity: {
     starting: 'Starting engine',
+    slowStart: 'Engine cold start is taking longer than usual, likely competing with other sessions or commands. Your message is queued — no need to resend.',
     mcpFailed: 'MCP connection failed: {names}',
     pool: {
       thinking: 'Thinking…',

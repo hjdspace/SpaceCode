@@ -20,6 +20,10 @@ const props = withDefaults(
     startTime?: number
     /** 状态行下方的补充说明（如 MCP 连接失败名单） */
     note?: string
+    /** 超过该时长仍未完成时展示 slowNote；未给则永不展示 */
+    slowAfterMs?: number
+    /** 慢于 slowAfterMs 时的说明。已有 note 时让位 —— 那条更具体。 */
+    slowNote?: string
   }>(),
   {
     label: 'Churning',
@@ -28,6 +32,8 @@ const props = withDefaults(
     variant: 'Drive',
     startTime: undefined,
     note: undefined,
+    slowAfterMs: undefined,
+    slowNote: undefined,
   },
 )
 
@@ -80,6 +86,14 @@ const currentLabel = computed(() => {
   return pool[Math.floor(elapsedMs.value / props.rotateMs) % pool.length]
 })
 
+const visibleNote = computed(() => {
+  if (props.note) return props.note
+  if (props.slowNote && props.slowAfterMs !== undefined && elapsedMs.value >= props.slowAfterMs) {
+    return props.slowNote
+  }
+  return undefined
+})
+
 const pattern = computed(() => patterns[props.variant])
 </script>
 
@@ -109,7 +123,7 @@ const pattern = computed(() => patterns[props.variant])
       <span class="loading-label">{{ currentLabel }}</span>
       <span class="elapsed">{{ elapsed }}</span>
     </div>
-    <div v-if="note" class="loading-note">{{ note }}</div>
+    <div v-if="visibleNote" class="loading-note">{{ visibleNote }}</div>
   </div>
 </template>
 
@@ -130,10 +144,12 @@ const pattern = computed(() => patterns[props.variant])
 }
 
 .loading-note {
+  max-width: min(560px, 100%);
   padding-left: 26px;
   color: var(--status-warning, #e6a700);
   font-size: var(--text-sm);
-  white-space: nowrap;
+  line-height: 1.45;
+  white-space: normal;
 }
 
 .pixel-grid {

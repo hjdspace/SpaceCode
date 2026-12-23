@@ -120,6 +120,7 @@
             :data-placeholder="nextReply ? '' : placeholder"
             @input="handleEditorInput"
             @keydown="handleEditorKeydown"
+            @compositionstart="warmEngineOnActivity"
             @click="handleEditorClick"
             @paste="handleEditorPaste"
             @focus="handleEditorFocus"
@@ -1199,6 +1200,22 @@ function updateContextMenuPosition() {
 }
 
 // ── Editor event handlers (orchestration) ────────────────────────
+
+// 输入即预热：切到会话时 App 已预热过一次，但进程池 2 分钟没收到消息就会回收它；
+// 用户真正开始打字时补一次，把冷启动藏进打字时间里。只认键盘/输入法事件，
+// 不认 focus —— 切会话会自动聚焦，那会在回收后又被程序重新拉起来。
+// 节流只为避免每次按键都走一次 status IPC；warmupSession 自身会跳过已在运行的会话。
+const ENGINE_WARMUP_MIN_INTERVAL_MS = 30_000
+const lastEngineWarmupAt = ref(0)
+function warmEngineOnActivity(): void {
+  const sid = editorSessionId.value
+  if (!sid) return
+  const now = Date.now()
+  if (now - lastEngineWarmupAt.value < ENGINE_WARMUP_MIN_INTERVAL_MS) return
+  lastEngineWarmupAt.value = now
+  void sessionStore.warmupSession(sid)
+}
+
 function handleEditorInput(event?: Event) {
   inputText.value = getEditorPlainText()
   autoResize()
@@ -1292,6 +1309,8 @@ function handleEditorKeydown(event: KeyboardEvent) {
     event.preventDefault()
     return
   }
+
+  warmEngineOnActivity()
 
   // 下一步建议：Tab 采纳、Esc 隐藏（仅在建议可见时接管按键）
   if (nextReply.value) {

@@ -67,6 +67,34 @@ describe('LoadingState 文案轮询', () => {
     expect(wrapper.find('.loading-note').text()).toBe('MCP 连接失败：foo')
   })
 
+  it('超过 slowAfterMs 才展示 slowNote', async () => {
+    const wrapper = mountState({
+      labels: undefined,
+      label: '正在启动引擎',
+      slowAfterMs: 8000,
+      slowNote: '引擎冷启动较慢',
+    })
+
+    await vi.advanceTimersByTimeAsync(7900)
+    expect(wrapper.find('.loading-note').exists()).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(200)
+    expect(wrapper.find('.loading-note').text()).toBe('引擎冷启动较慢')
+  })
+
+  it('已有 note 时 slowNote 让位，更具体的说明优先', async () => {
+    const wrapper = mountState({
+      labels: undefined,
+      label: '正在启动引擎',
+      note: 'MCP 连接失败：foo',
+      slowAfterMs: 1000,
+      slowNote: '引擎冷启动较慢',
+    })
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(wrapper.find('.loading-note').text()).toBe('MCP 连接失败：foo')
+  })
+
   it('aria-label 跟随当前文案，读屏不会读到池里其它项', async () => {
     const wrapper = mountState()
     await vi.advanceTimersByTimeAsync(2400)
