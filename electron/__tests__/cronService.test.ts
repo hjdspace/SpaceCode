@@ -25,6 +25,17 @@ vi.mock('electron', () => ({
     return inst
   }),
   app: { on: vi.fn() },
+  powerMonitor: { on: vi.fn() },
+  powerSaveBlocker: {
+    start: vi.fn(() => 1),
+    stop: vi.fn(),
+    isStarted: vi.fn(() => true),
+  },
+}))
+
+// 设置文件由主进程同步读取，测试里只关心调度器拿到的两个回调
+vi.mock('../ipc/settingsIpc', () => ({
+  readGuiSettingsSync: vi.fn(() => null),
 }))
 
 // ── 兄弟模块 mock：调度器实例捕获构造 options ──
@@ -35,10 +46,14 @@ const cronMocks = vi.hoisted(() => {
       runPrompt: unknown
       onTaskFired: (run: unknown) => void
       onRunCompleted: (run: unknown) => void
+      keepAwakeEnabled: () => boolean
+      setKeepAwake: (active: boolean) => void
     }
     start: ReturnType<typeof vi.fn>
     stop: ReturnType<typeof vi.fn>
     executeTask: ReturnType<typeof vi.fn>
+    notifySuspend: ReturnType<typeof vi.fn>
+    notifyResume: ReturnType<typeof vi.fn>
   }> = []
   const runPromptSentinel = vi.fn()
   return { schedulerInstances, runPromptSentinel }
@@ -52,10 +67,14 @@ vi.mock('../cron/cronScheduler', () => ({
         runPrompt: unknown
         onTaskFired: (run: unknown) => void
         onRunCompleted: (run: unknown) => void
+        keepAwakeEnabled: () => boolean
+        setKeepAwake: (active: boolean) => void
       },
       start: vi.fn(),
       stop: vi.fn(),
       executeTask: vi.fn(),
+      notifySuspend: vi.fn(),
+      notifyResume: vi.fn(),
     }
     cronMocks.schedulerInstances.push(inst)
     return inst
@@ -90,7 +109,8 @@ vi.mock('../infra/logger', () => ({
   warn: vi.fn(),
 }))
 
-import { ipcMain, app, BrowserWindow, Notification } from 'electron'
+import { ipcMain, app, BrowserWindow, Notification, powerMonitor, powerSaveBlocker } from 'electron'
+import { readGuiSettingsSync } from '../ipc/settingsIpc'
 import { registerCronIPCHandlers } from '../cron/cronService'
 import { CronScheduler } from '../cron/cronScheduler'
 import { createCronSessionRunner } from '../cron/cronSessionRunner'
@@ -190,6 +210,52 @@ describe('registerCronIPCHandlers — 调度器装配', () => {
 
     callOn('cron:setProjectRoot', 42)
     expect(sched.opts.getProjectRoot()).toBeNull()
+  })
+
+  it('阻止休眠接线：开关取自 gui-settings，持有/释放幂等', () => {
+    const sched = lastScheduler()
+
+    vi.mocked(readGuiSettingsSync).mockReturnValue({ cronKeepAwake: true })
+    expect(sched.opts.keepAwakeEnabled()).toBe(true)
+    vi.mocked(readGuiSettingsSync).mockReturnValue({ cronKeepAwake: false })
+    expect(sched.opts.keepAwakeEnabled()).toBe(false)
+    vi.mocked(readGuiSettingsSync).mockReturnValue(null)
+    expect(sched.opts.keepAwakeEnabled()).toBe(false)
+
+    // 复位模块级持有状态（上一条用例可能留下）
+    sched.opts.setKeepAwake(false)
+    vi.clearAllMocks()
+    vi.mocked(powerSaveBlocker.isStarted).mockReturnValue(true)
+
+    sched.opts.setKeepAwake(true)
+    expect(powerSaveBlocker.start).toHaveBeenCalledWith('prevent-app-suspension')
+    // 重复持有不再开第二个 blocker
+    sched.opts.setKeepAwake(true)
+    expect(powerSaveBlocker.start).toHaveBeenCalledTimes(1)
+
+    sched.opts.setKeepAwake(false)
+    expect(powerSaveBlocker.stop).toHaveBeenCalledTimes(1)
+    // 已经释放后再释放是空操作
+    sched.opts.setKeepAwake(false)
+    expect(powerSaveBlocker.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('休眠/唤醒事件转给调度器，唤醒后重新计时', () => {
+    const sched = lastScheduler()
+    const calls = vi.mocked(powerMonitor.on).mock.calls as unknown as Array<[string, (...args: unknown[]) => void]>
+    const handlers = new Map<string, (...args: unknown[]) => void>()
+    for (const [event, handler] of calls) handlers.set(event, handler)
+
+    expect(handlers.has('suspend')).toBe(true)
+    expect(handlers.has('resume')).toBe(true)
+    expect(handlers.has('unlock-screen')).toBe(true)
+
+    handlers.get('suspend')!()
+    expect(sched.notifySuspend).toHaveBeenCalled()
+    handlers.get('resume')!()
+    expect(sched.notifyResume).toHaveBeenCalledTimes(1)
+    handlers.get('unlock-screen')!()
+    expect(sched.notifyResume).toHaveBeenCalledTimes(2)
   })
 })
 

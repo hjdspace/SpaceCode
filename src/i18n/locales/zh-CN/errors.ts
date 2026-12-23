@@ -9,6 +9,8 @@ export default {
   networkErrorDesc: '无法连接到 API 服务器，请检查网络连接。',
   timeout: '请求超时',
   timeoutDesc: '等待响应超时，请检查网络或重试。',
+  cronTimeoutTitle: '定时任务超时',
+  cronTimeoutMessage: '定时任务超过 {minutes} 分钟没有引擎活动，已自动中止。点击重试可重新执行该任务。',
   processError: '引擎进程异常',
   processErrorDesc: 'Agent 引擎意外退出，请检查配置或重试。',
   dataError: '数据格式异常',

@@ -3,6 +3,7 @@ import { ErrorCategory, type ClassifiedError, type ErrorContext, type ToastItem,
 import { i18n } from '@/i18n'
 import { isEngineBlockedPayload, parseEngineBlockedError, type EngineBlockedPayload } from '@/shared/engineErrors'
 import { extractRetryAfterMs, readHttpStatus } from '@/shared/agentRetry'
+import { CRON_INACTIVITY_TIMEOUT_MINUTES, CRON_TIMEOUT_MARKER } from '@/shared/cronErrors'
 
 const electronAPI = window.electronAPI
 
@@ -147,6 +148,15 @@ function classifyError(error: unknown, _context?: ErrorContext): ClassifiedError
 
   // 主进程拦住操作：reason code 定文案，detail 只进技术详情；重发救不回来，不给重试入口。
   const blocked = readEngineBlocked(error)
+
+  // 定时任务长时间无引擎活动被调度器中止：给专用文案与手动重试入口（自动重发由回合侧拦住）。
+  if (msg.includes(CRON_TIMEOUT_MARKER)) {
+    return make(ErrorCategory.TIMEOUT, {
+      title: i18n.global.t('errors.cronTimeoutTitle'),
+      message: i18n.global.t('errors.cronTimeoutMessage', { minutes: CRON_INACTIVITY_TIMEOUT_MINUTES }),
+      retryable: true,
+    })
+  }
   if (blocked) {
     const text = engineBlockedText(blocked)
     return make(ErrorCategory.CONFIG_ERROR, {

@@ -268,6 +268,55 @@ describe('版本探针的缓存', () => {
     detectPiCli()
     expect(H.versionProbeCalls).toHaveLength(2)
   })
+
+  it('探针失败只做短期负缓存：窗口内不重复阻塞，过期后能恢复可用（锁屏唤醒后不永久报引擎不可用）', async () => {
+    globalLookupPi()
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    try {
+      const { detectPiCli } = await loadResolver()
+
+      // 首次探针失败（例如刚唤醒时子进程启动超时）→ 无从核验
+      expect(detectPiCli()).toMatchObject({ available: false, reason: 'version-unknown' })
+      // 负缓存窗口内再问不重复起子进程
+      expect(detectPiCli()).toMatchObject({ available: false, reason: 'version-unknown' })
+      expect(H.versionProbeCalls).toHaveLength(1)
+
+      // 过期后重新探针：失败没被钉死，版本拿到就恢复可用
+      nowSpy.mockReturnValue(1_000 + 11_000)
+      H.versionProbeResult = '1.3.0\n'
+      expect(detectPiCli()).toMatchObject({ available: true, version: '1.3.0', reason: 'ok' })
+      expect(H.versionProbeCalls).toHaveLength(2)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('全局查找失败只做短期负缓存：过期后重新查找并恢复', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    try {
+      const { detectPiCli } = await loadResolver()
+      expect(detectPiCli()).toMatchObject({ available: false, reason: 'not-found' })
+      expect(H.lookupCalls).toHaveLength(1)
+
+      nowSpy.mockReturnValue(1_000 + 11_000)
+      globalLookupPi()
+      H.versionProbeResult = '1.3.0\n'
+      expect(detectPiCli()).toMatchObject({ available: true, source: 'installed' })
+      expect(H.lookupCalls).toHaveLength(2)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('全局查找成功后复用结果，不每次起子进程', async () => {
+    globalLookupPi()
+    H.versionProbeResult = '1.3.0\n'
+    const { detectPiCli } = await loadResolver()
+
+    detectPiCli()
+    detectPiCli()
+    expect(H.lookupCalls).toHaveLength(1)
+  })
 })
 
 describe('piShellCommand — 终端里跑的就是应用要 spawn 的那个', () => {

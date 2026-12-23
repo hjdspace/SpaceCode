@@ -157,6 +157,8 @@ export interface EngineResultPayload {
   num_turns?: number
   stop_reason?: string
   usage?: EngineUsage
+  /** 主进程补发的终态失败：不触发渲染层自动重试（手动重试仍可用） */
+  noAutoRetry?: boolean
 }
 
 /** system 事件 payload：subtype 区分 init / auto_retry_end / api_retry / task_notification 等系统帧。 */
@@ -211,6 +213,8 @@ export interface RemoteUserMessagePayload {
   model?: string
   permissionMode?: string
   messageId?: string
+  /** 推送来源：'cron' = 定时任务调度器发起（回合生命周期归调度器） */
+  origin?: 'cron'
 }
 
 export interface ClaudeCodeApi {

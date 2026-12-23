@@ -22,6 +22,19 @@
           {{ t('cron.newTask') }}
         </button>
       </div>
+      <div class="cron-keepawake">
+        <div class="s-toggle-info">
+          <span class="s-toggle-label">{{ t('cron.keepAwake') }}</span>
+          <span class="s-toggle-description">{{ t('cron.keepAwakeDesc') }}</span>
+        </div>
+        <input
+          type="checkbox"
+          class="s-toggle-switch"
+          :checked="settingsStore.cronKeepAwake"
+          :aria-label="t('cron.keepAwake')"
+          @change="onKeepAwakeChange"
+        />
+      </div>
       <CronTaskList @edit="openEdit" />
     </template>
     <NewCronTaskModal v-model:visible="showNewTaskModal" :edit-task="editingTask" />
@@ -33,6 +46,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { Clock, Plus, ArrowLeft } from 'lucide-vue-next'
 import { useCronStore, type CronTask } from '@/stores/cron'
 import { useAppStore } from '@/stores/app'
+import { useSettingsStore } from '@/stores/settings'
 import { api } from '@/services/electronAPI'
 import CronTaskList from './CronTaskList.vue'
 import CronEmptyState from './CronEmptyState.vue'
@@ -42,6 +56,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const cronStore = useCronStore()
 const appStore = useAppStore()
+const settingsStore = useSettingsStore()
 const showNewTaskModal = ref(false)
 /** 弹窗靠这个判断是编辑还是新建；点新建必须清掉，否则会改到上一次选中的任务 */
 const editingTask = ref<CronTask | undefined>(undefined)
@@ -54,6 +69,11 @@ function openCreate() {
 function openEdit(task: CronTask) {
   editingTask.value = task
   showNewTaskModal.value = true
+}
+
+function onKeepAwakeChange(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked
+  void settingsStore.setCronKeepAwake(checked)
 }
 
 let unsubscribeFired: (() => void) | null = null
@@ -107,6 +127,18 @@ function handleClose() {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.cron-keepawake {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 16px 28px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
 }
 
 .back-btn {

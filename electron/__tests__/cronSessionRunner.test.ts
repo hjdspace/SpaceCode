@@ -15,6 +15,7 @@ import {
   createCronSessionRunner,
   type CronSessionRunnerDeps,
 } from '../cron/cronSessionRunner'
+import { CRON_TIMEOUT_MARKER } from '@/shared/cronErrors'
 import { loadEngineSessionConfig, resolveEngineModelAlias } from '../engine/engineSessionConfig'
 import type { CronRunContext } from '../cron/cronScheduler'
 import type { EngineSessionStatus } from '../engine/engines/types'
@@ -44,6 +45,7 @@ function fakeDeps(overrides: Partial<CronSessionRunnerDeps> = {}) {
       return () => listeners.delete(listener)
     }),
     pushSession: vi.fn(),
+    emitTerminal: vi.fn(),
   }
   const deps: CronSessionRunnerDeps = { ...recorder, ...overrides }
 
@@ -343,5 +345,73 @@ describe('createCronSessionRunner', () => {
       stderr: 'no cli',
     })
     expect(f.recorder.stop).toHaveBeenCalledWith('sid-1')
+  })
+})
+
+describe('cronSessionRunner — 终态补发与活动上报', () => {
+  it('超时中止时补发带超时标记的终态 result，避免渲染层回合永远停在思考中', async () => {
+    let resolveStart: (v: null) => void = () => {}
+    const f = fakeDeps({ startSession: () => new Promise<null>((r) => { resolveStart = r }) })
+    const controller = new AbortController()
+
+    const run = createCronSessionRunner(f.deps)('p', '/w', testContext({ signal: controller.signal }))
+    controller.abort()
+    resolveStart(null)
+    await run
+
+    expect(f.recorder.emitTerminal).toHaveBeenCalledTimes(1)
+    const [sid, failure] = f.recorder.emitTerminal.mock.calls[0] as [string, { message: string }]
+    expect(sid).toBe('sid-1')
+    expect(failure.message).toContain(CRON_TIMEOUT_MARKER)
+  })
+
+  it('startSession 失败时补发终态 result，把错误交回会话界面', async () => {
+    const f = fakeDeps({ startSession: () => Promise.reject(new Error('engine unavailable')) })
+    await createCronSessionRunner(f.deps)('p', '/w', testContext())
+
+    expect(f.recorder.emitTerminal).toHaveBeenCalledWith('sid-1', { message: 'engine unavailable' })
+  })
+
+  it('进程在 result 之前退出时补发终态 result（exit 0 渲染层不会自行收口）', async () => {
+    const f = fakeDeps()
+    const run = createCronSessionRunner(f.deps)('p', '/w', testContext())
+    f.emit('sid-1', 'exit', { code: 0 })
+    await run
+
+    expect(f.recorder.emitTerminal).toHaveBeenCalledWith('sid-1', { message: 'Engine process exited before result' })
+  })
+
+  it('正常 result 收口不重复补发终态事件', async () => {
+    const f = fakeDeps()
+    const run = createCronSessionRunner(f.deps)('p', '/w', testContext())
+    f.emit('sid-1', 'result', { result: 'done' })
+    await run
+
+    expect(f.recorder.emitTerminal).not.toHaveBeenCalled()
+  })
+
+  it('收到该会话的引擎事件时上报活动，供调度器刷新空闲超时', async () => {
+    const f = fakeDeps()
+    const reportActivity = vi.fn()
+    const run = createCronSessionRunner(f.deps)('p', '/w', testContext({ reportActivity }))
+
+    f.emit('other-session', 'stream_event', {})
+    expect(reportActivity).not.toHaveBeenCalled()
+
+    f.emit('sid-1', 'stream_event', {})
+    f.emit('sid-1', 'tool_use', { id: 't1' })
+    expect(reportActivity).toHaveBeenCalledTimes(2)
+
+    f.emit('sid-1', 'result', { result: 'done' })
+    await run
+  })
+
+  it('signal 进来前已取消（未建会话）时不补发终态事件', async () => {
+    const f = fakeDeps()
+    const controller = new AbortController()
+    controller.abort()
+    await createCronSessionRunner(f.deps)('p', '/w', testContext({ signal: controller.signal }))
+
+    expect(f.recorder.emitTerminal).not.toHaveBeenCalled()
   })
 })

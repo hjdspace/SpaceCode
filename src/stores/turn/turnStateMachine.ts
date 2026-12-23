@@ -32,7 +32,10 @@ export interface TurnStateMachineOptions {
 
 export interface TurnStateMachine {
   turnStates: Map<string, TurnState>
-  beginTurn: (sessionId: string, opts: { isAutonomous: boolean; resolve?: () => void; reject?: (e: unknown) => void }) => TurnState
+  beginTurn: (
+    sessionId: string,
+    opts: { isAutonomous: boolean; noAutoRetry?: boolean; resolve?: () => void; reject?: (e: unknown) => void },
+  ) => TurnState
   endTurn: (sessionId: string, ts: TurnState) => void
   ensureTurn: (sessionId: string) => TurnState
 }
@@ -51,7 +54,7 @@ export function createTurnStateMachine(opts: TurnStateMachineOptions): TurnState
   // 记录每个 session 最近一次 turn 成功结算的时间戳，用于 ensureTurn 冷却期判断
   const settledAt = new Map<string, number>()
 
-  const beginTurn = (sessionId: string, opts: { isAutonomous: boolean; resolve?: () => void; reject?: (e: unknown) => void }): TurnState => {
+  const beginTurn = (sessionId: string, opts: { isAutonomous: boolean; noAutoRetry?: boolean; resolve?: () => void; reject?: (e: unknown) => void }): TurnState => {
     const assistantMessageId = createUuid()
     const ts: TurnState = {
       assistantMessageId,
@@ -64,6 +67,7 @@ export function createTurnStateMachine(opts: TurnStateMachineOptions): TurnState
       streamingHandledThinking: false,
       sendStartTime: Date.now(),
       isAutonomous: opts.isAutonomous,
+      ...(opts.noAutoRetry ? { noAutoRetry: true } : {}),
       settled: false,
       resolve: opts.resolve,
       reject: opts.reject,

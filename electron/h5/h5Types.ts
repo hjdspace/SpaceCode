@@ -81,6 +81,11 @@ export interface H5RemoteUserMessagePayload {
    * 用户头像出现在自己那条答复下面，还会被 retryLastMessage 当成「上一次问的」重发。
    */
   role?: 'user' | 'assistant'
+  /**
+   * 推送来源。'cron' = 定时任务调度器发起的执行：渲染层不为这类自主回合
+   * 做自动重试重发，回合生命周期归调度器（超时/收口由主进程负责）。
+   */
+  origin?: 'cron'
 }
 
 /** WS 推送的消息格式 */

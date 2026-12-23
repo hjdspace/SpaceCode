@@ -172,7 +172,11 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
       // abort+重发整段历史只会再次撞限速，前端不该再接一轮重发循环。
       const engineRetriesExhausted = result?.stop_reason === 'error'
         && getEngineDescriptor(sink.get(sessionId)?.engineType).internalRetries
-      const error = Object.assign(new Error(errorText), engineRetriesExhausted ? { engineRetriesExhausted: true } : {})
+      const error = Object.assign(
+        new Error(errorText),
+        engineRetriesExhausted ? { engineRetriesExhausted: true } : {},
+        result?.noAutoRetry ? { noAutoRetry: true } : {},
+      )
       handleError(sessionId, ts, error)
       return
     }
@@ -532,11 +536,16 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
       phase: 'stream',
     })
 
+    // 定时任务调度器托管的回合（ts.noAutoRetry / 主进程补发的终态失败）不做自动重试或模型切换：
+    // 调度器已按失败/超时收口并停了引擎，渲染层再重发等于绕过调度器重复执行任务。
+    const noAutoRetry = ts.noAutoRetry === true
+      || (error as { noAutoRetry?: boolean } | null | undefined)?.noAutoRetry === true
+
     // 模型失败切换（#170）：只有未产生有效工作且还有没试过的备用模型时接管。
     // 放在自动重试之前 —— 同一个限流模型重试五次不如换一个能用的模型。
     // pi 的 engineRetriesExhausted 只该拦住「同一个模型再重发」，不该拦住换模型。
     // 已经判过的 category 传给切换逻辑兜底，避免两套分类各判各的。
-    const failover = isObserved(sessionId)
+    const failover = isObserved(sessionId) || noAutoRetry
       ? null
       : ctx.tryModelFailover?.(sessionId, ts, error, classified.category) ?? null
 
@@ -565,7 +574,7 @@ export function createTurnEndHandlers(ctx: EventHandlerContext) {
     }
 
     // 观察会话的重试归主进程流水线：渲染层再 abort+重发会和它抢同一个引擎会话。
-    if (!isObserved(sessionId) && !engineRetriesExhausted && !failover && autoRetry.shouldAutoRetry(sessionId, classified.retryable, userAbortedSessions)) {
+    if (!isObserved(sessionId) && !noAutoRetry && !engineRetriesExhausted && !failover && autoRetry.shouldAutoRetry(sessionId, classified.retryable, userAbortedSessions)) {
       const claudeCode = getClaudeCode()
       if (claudeCode) {
         try { claudeCode.abort(sessionId) } catch { /* ignore */ }

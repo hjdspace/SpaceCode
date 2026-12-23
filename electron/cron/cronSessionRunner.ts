@@ -5,6 +5,7 @@ import { EngineFactory } from '../engine/engines/EngineFactory'
 import { claudeCodeNamespace } from '@/shared/channels/claudeCode'
 import { isEffortLevel } from '@/shared/effort'
 import { eventChannels } from '@/shared/channelMap'
+import { formatCronTimeoutMessage } from '@/shared/cronErrors'
 import type { EngineSessionConfig, EngineSessionStatus, EngineType, PermissionMode } from '../engine/engines/types'
 import type { H5RemoteUserMessagePayload } from '../h5/h5Types'
 import type { CronAgentVerdict, CronExecOptions, CronRunContext, CronRunResult } from './cronScheduler'
@@ -61,6 +62,11 @@ export interface CronSessionPush {
   model?: string
 }
 
+/** 调度器侧收口时补发给渲染层的终态失败（会话页据此结束「思考中」并展示错误） */
+export interface CronTerminalFailure {
+  message: string
+}
+
 export interface CronSessionRunnerDeps {
   loadConfig: (cwd: string) => EngineSessionConfig
   resolveModelAlias: (model: string, engineType?: EngineType) => string
@@ -69,6 +75,12 @@ export interface CronSessionRunnerDeps {
   stop: (sessionId: string) => Promise<void>
   onRouteEvent: (listener: (sessionId: string, eventType: string, data: unknown) => void) => () => void
   pushSession: (push: CronSessionPush) => void
+  /**
+   * 把一次没有 result 的收口（超时 / 启动失败 / 进程提前退出）作为合成 result
+   * 广播给渲染层：killSession 会先摘掉事件处理器再杀进程，渲染层收不到 exit/result，
+   * 不补发这一条会话就会永远停在「思考中」。
+   */
+  emitTerminal: (sessionId: string, failure: CronTerminalFailure) => void
 }
 
 /** 把这次执行落成侧边栏里可见的会话（与手机端发消息走同一条渲染进程通道） */
@@ -81,12 +93,27 @@ function pushSessionToRenderer(push: CronSessionPush): void {
     title: push.title,
     timestamp: Date.now(),
     activate: push.activate,
+    // 渲染层据此给这次自主回合打上「由调度器托管」标记：不自动重试重发，生命周期归调度器
+    origin: 'cron',
     ...(push.model ? { model: push.model } : {}),
   }
 
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send(ENGINE_EVENTS.onUser, { sessionId: push.sessionId, data: payload })
+    }
+  }
+}
+
+function emitTerminalToRenderer(sessionId: string, failure: CronTerminalFailure): void {
+  const payload = {
+    is_error: true,
+    result: failure.message,
+    noAutoRetry: true,
+  }
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(ENGINE_EVENTS.onResult, { sessionId, data: payload })
     }
   }
 }
@@ -99,6 +126,7 @@ export const defaultCronSessionRunnerDeps: CronSessionRunnerDeps = {
   stop: (sessionId) => engineGateway.stop(sessionId),
   onRouteEvent: (listener) => EngineFactory.onRouteEvent(listener),
   pushSession: pushSessionToRenderer,
+  emitTerminal: emitTerminalToRenderer,
 }
 
 /**
@@ -122,35 +150,50 @@ export function createCronSessionRunner(
     // 引擎在 spawn 时就定了 agent 落到没有；startSession 的返回值是唯一回执 (#56)
     let agentVerdict: CronAgentVerdict | undefined
 
-    function finish(exitCode: number | null, stdout: string, stderr: string): void {
+    function finish(
+      exitCode: number | null,
+      stdout: string,
+      stderr: string,
+      terminalFailure?: CronTerminalFailure,
+    ): void {
       if (settled) return
       settled = true
       signal.removeEventListener('abort', onAbort)
       unsubscribe()
+      // 先补发终态再停引擎：killSession 摘掉事件处理器后渲染层收不到任何收口信号
+      if (terminalFailure) deps.emitTerminal(sessionId, terminalFailure)
       // 跑完即让子进程退场；用户在会话里再发消息时引擎会按 --resume 续上历史
       void Promise.resolve(deps.stop(sessionId)).catch(() => {})
       resolve({ exitCode, stdout, stderr, ...(agentVerdict ? { agent: agentVerdict } : {}) })
     }
 
     function onAbort(): void {
-      finish(null, '', 'Execution timeout')
+      finish(null, '', 'Execution timeout', { message: formatCronTimeoutMessage() })
     }
 
     const unsubscribe = deps.onRouteEvent((sid, eventType, data) => {
       if (sid !== sessionId || settled) return
+      // 引擎还在产出事件 = 任务仍在推进，刷新调度器的空闲超时
+      context.reportActivity?.()
       const record = (data ?? {}) as Record<string, unknown>
       if (eventType === 'result') {
         const text = typeof record.result === 'string' ? record.result : ''
         const isError = !!record.is_error
         finish(isError ? 1 : 0, text, isError ? (text || 'Engine reported an error') : '')
       } else if (eventType === 'error') {
+        // 错误帧已经由引擎池路由给渲染层，这里不再补发终态
         finish(1, '', String(record.message ?? 'Engine error'))
       } else if (eventType === 'exit') {
-        finish(
-          typeof record.exitCode === 'number' ? record.exitCode : 1,
-          '',
-          String(record.error ?? 'Engine process exited before result'),
-        )
+        // 引擎池的 exit 帧是 { code, signal, stderr }；兼容旧的 exitCode 字段。
+        // 进程没产出 result 就退出（含 code 0）一律记为失败，并补发终态关闭渲染层回合。
+        const rawCode = typeof record.exitCode === 'number'
+          ? record.exitCode
+          : typeof record.code === 'number'
+            ? record.code
+            : null
+        const exitCode = rawCode !== null && rawCode !== 0 ? rawCode : 1
+        const message = String(record.error ?? 'Engine process exited before result')
+        finish(exitCode, '', message, { message })
       }
     })
 
@@ -190,6 +233,9 @@ export function createCronSessionRunner(
         return
       }
       await deps.sendMessage(sessionId, prompt)
-    })().catch((err: unknown) => finish(1, '', err instanceof Error ? err.message : String(err)))
+    })().catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err)
+      finish(1, '', message, { message })
+    })
   })
 }

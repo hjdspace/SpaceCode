@@ -9,6 +9,8 @@ export default {
   networkErrorDesc: 'Cannot connect to API server. Please check your network.',
   timeout: 'Request Timeout',
   timeoutDesc: 'Response timed out. Please check your network or retry.',
+  cronTimeoutTitle: 'Scheduled Task Timed Out',
+  cronTimeoutMessage: 'The scheduled task had no engine activity for {minutes} minutes and was stopped. Retry to run it again.',
   processError: 'Engine Process Error',
   processErrorDesc: 'Agent engine exited unexpectedly. Please check config or retry.',
   dataError: 'Data Format Error',

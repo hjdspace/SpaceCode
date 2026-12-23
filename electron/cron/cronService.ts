@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow, Notification, app } from 'electron'
+import { ipcMain, BrowserWindow, Notification, app, powerMonitor, powerSaveBlocker } from 'electron'
 import { join } from 'path'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { CronScheduler } from './cronScheduler'
@@ -6,6 +6,7 @@ import { createCronSessionRunner } from './cronSessionRunner'
 import { readCronTasks, addCronTask, updateCronTask, deleteCronTask } from './cronFileStore'
 import { getRecentRuns, getTaskRuns } from './taskRunLogger'
 import { isValidCron, cronToHuman } from './cronParser'
+import { readGuiSettingsSync } from '../ipc/settingsIpc'
 import type { CronTask } from './cronFileStore'
 import type { TaskRun } from './taskRunLogger'
 import { info, error } from '../infra/logger'
@@ -16,6 +17,28 @@ let scheduler: CronScheduler | null = null
  * 是从未被赋值的死全局，靠它取根等于调度器每分钟直接 return）。
  */
 let activeProjectRoot: string | null = null
+
+/**
+ * 定时任务期间阻止系统休眠的持有者。
+ *
+ * 只拦自动空闲休眠（'prevent-app-suspension'）：屏幕照常可以关闭，机器不会睡过去，
+ * 引擎的网络连接也就不会在夜里断掉。手动睡眠 / 合盖仍然生效 —— 那是用户明确表达的
+ * 意图，不该被应用悄悄推翻。
+ */
+let keepAwakeBlockerId: number | null = null
+
+function setCronKeepAwake(active: boolean): void {
+  if (active) {
+    if (keepAwakeBlockerId !== null && powerSaveBlocker.isStarted(keepAwakeBlockerId)) return
+    keepAwakeBlockerId = powerSaveBlocker.start('prevent-app-suspension')
+    info('Cron', 'Keep-awake acquired: pending scheduled task')
+    return
+  }
+  if (keepAwakeBlockerId === null) return
+  if (powerSaveBlocker.isStarted(keepAwakeBlockerId)) powerSaveBlocker.stop(keepAwakeBlockerId)
+  keepAwakeBlockerId = null
+  info('Cron', 'Keep-awake released')
+}
 
 const CRON_ATTACHMENT_DIR = join('.claude', 'cron-attachments')
 const IMAGE_EXT_BY_MIME: Record<string, string> = {
@@ -52,6 +75,10 @@ export function registerCronIPCHandlers(): void {
     getProjectRoot: () => activeProjectRoot,
     // 执行走聊天侧同一套引擎进程（含随包 bun 解析），任务过程才可能在会话里可见
     runPrompt: createCronSessionRunner(),
+    // 设置文件是主进程唯一能同步读到的真相源；调度器每轮采样重读一次，
+    // 用户改开关后最迟一分钟生效，不需要额外的 IPC 同步通道
+    keepAwakeEnabled: () => readGuiSettingsSync()?.cronKeepAwake === true,
+    setKeepAwake: setCronKeepAwake,
     onTaskFired: (run: TaskRun) => {
       win()?.webContents.send('cron:onTaskFired', run)
     },
@@ -75,6 +102,18 @@ export function registerCronIPCHandlers(): void {
 
   scheduler.start()
   info('Cron', 'CronScheduler started')
+
+  // 锁屏/休眠期间定时器被系统冻结，唤醒时到点的空闲超时会立刻触发误杀正在跑的任务。
+  // 休眠前冻结判定，唤醒/解锁后给仍在执行的任务一整段新的空闲窗口。
+  powerMonitor.on('suspend', () => {
+    scheduler?.notifySuspend()
+  })
+  powerMonitor.on('resume', () => {
+    scheduler?.notifyResume()
+  })
+  powerMonitor.on('unlock-screen', () => {
+    scheduler?.notifyResume()
+  })
 
   ipcMain.on('cron:setProjectRoot', (_event, root: unknown) => {
     activeProjectRoot = typeof root === 'string' && root ? root : null

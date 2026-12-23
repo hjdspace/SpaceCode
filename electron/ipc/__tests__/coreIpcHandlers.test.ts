@@ -147,6 +147,7 @@ vi.mock('../../session/turnCheckpointService', () => ({
 import { registerCoreIPCHandlers } from '../coreIpcHandlers'
 import { channelNames } from '@/shared/channelMap'
 import { terminalNamespace } from '@/shared/channels/terminal'
+import { resetPiCliProbeCache } from '../../engine/engines/piCliResolver'
 
 const TERM = channelNames(terminalNamespace.channels, 'terminal:')
 
@@ -183,6 +184,8 @@ beforeEach(() => {
   probe.handlers = {}
   probe.mainWindow = null
   probe.isPackaged = false
+  // pi CLI 解析的全局查找/版本探针是进程级缓存：每个用例都换了 fs/exec mock，必须清掉
+  resetPiCliProbeCache()
   probe.fs.readFileSync.mockReset().mockImplementation(() => 'file-content')
   probe.fs.readdirSync.mockReset().mockImplementation(() => [])
   probe.fs.statSync.mockReset().mockImplementation(() => ({ size: 10, isDirectory: () => false, isFile: () => true, mtime: new Date(0) }))

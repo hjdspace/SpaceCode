@@ -16,6 +16,8 @@ export default {
   statsDisabled: 'Disabled',
   statsOneShot: 'One-shot',
   taskList: 'Task List',
+  keepAwake: 'Prevent system sleep',
+  keepAwakeDesc: 'Keep the computer awake while any task is enabled or running, so a locked machine does not sleep and tasks are not stuck or skipped overnight. Only idle sleep is prevented — manual sleep and closing the lid still work, and a laptop on battery drains faster.',
   filterAll: 'All',
   filterEnabled: 'Enabled',
   filterDisabled: 'Disabled',

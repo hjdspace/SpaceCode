@@ -114,7 +114,11 @@ export function createUserHandlers(ctx: EventHandlerContext) {
     }
     if (pendingSendMessages.has(sessionId) || userAbortedSessions.has(sessionId)) return
 
-    beginTurn(sessionId, { isAutonomous: true })
+    beginTurn(sessionId, {
+      isAutonomous: true,
+      // 定时任务调度器发起的回合：渲染层不自动重试重发，生命周期（含超时）归调度器
+      ...(data.origin === 'cron' ? { noAutoRetry: true } : {}),
+    })
   }
 
   const handleUser = (sessionId: string, ts: TurnState, userMsg: EngineUserMessagePayload) => {

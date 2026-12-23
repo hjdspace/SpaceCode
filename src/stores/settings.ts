@@ -98,6 +98,8 @@ export interface AuthSettings {
   showSkillsManagerEntry?: boolean
   /** 自动归档阈值（天）：超过这么多天未更新的会话自动归档。0 = 禁用（默认）。 */
   archiveAfterDays?: number
+  /** 有启用中的定时任务或任务执行中时阻止系统休眠（默认关）。 */
+  cronKeepAwake?: boolean
   /** Super Agent 并行 Worker 上限（安全阀，默认 10）。串行固定 1，并行至少 2。 */
   superAgentMaxWorkers?: number
   /** 语音模型的自定义下载地址，仅作为 GitHub 与镜像都失败后的第三顺位来源 */
@@ -385,6 +387,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showSkillsManagerEntry = ref<boolean>(saved.showSkillsManagerEntry ?? false)
   // 默认禁用：升级后若默认开启，超过阈值的旧会话会在首次启动时集体从侧栏消失。
   const archiveAfterDays = ref<number>(saved.archiveAfterDays ?? 0)
+  const cronKeepAwake = ref<boolean>(saved.cronKeepAwake ?? false)
   // Super Agent 并行上限（安全阀）：缺省 10，非法值回落默认。
   const superAgentMaxWorkers = ref<number>(
     normalizeSuperAgentMaxWorkers(saved.superAgentMaxWorkers ?? SUPER_AGENT_DEFAULT_MAX_WORKERS),
@@ -646,6 +649,7 @@ export const useSettingsStore = defineStore('settings', () => {
       aiNextReplyEnabled: aiNextReplyEnabled.value,
       showSkillsManagerEntry: showSkillsManagerEntry.value,
       archiveAfterDays: archiveAfterDays.value,
+      cronKeepAwake: cronKeepAwake.value,
       superAgentMaxWorkers: superAgentMaxWorkers.value,
       voiceInputCustomUrl: voiceInputCustomUrl.value.trim() || undefined,
       lastSelectedModel: lastSelectedModel.value || undefined,
@@ -1012,6 +1016,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (settings.aiNextReplyEnabled !== undefined) aiNextReplyEnabled.value = settings.aiNextReplyEnabled
     if (settings.showSkillsManagerEntry !== undefined) showSkillsManagerEntry.value = settings.showSkillsManagerEntry
     if (settings.archiveAfterDays !== undefined) archiveAfterDays.value = settings.archiveAfterDays
+    if (settings.cronKeepAwake !== undefined) cronKeepAwake.value = settings.cronKeepAwake
     if (settings.superAgentMaxWorkers !== undefined) {
       superAgentMaxWorkers.value = normalizeSuperAgentMaxWorkers(settings.superAgentMaxWorkers)
     }
@@ -1099,6 +1104,12 @@ export const useSettingsStore = defineStore('settings', () => {
   function setInstalledCliPath(cliPath: string | null) {
     installedCliPath.value = cliPath
     saveSettings()
+  }
+
+  /** 定时任务阻止休眠开关。主进程每轮调度采样重读 gui-settings.json，改完最迟一分钟生效。 */
+  function setCronKeepAwake(enabled: boolean): Promise<{ success: boolean; proxyState?: string; error?: string }> {
+    cronKeepAwake.value = enabled
+    return saveSettings()
   }
 
   function setVoiceInputCustomUrl(url: string): Promise<{ success: boolean; proxyState?: string; error?: string }> {
@@ -1203,6 +1214,8 @@ export const useSettingsStore = defineStore('settings', () => {
     aiNextReplyEnabled,
     showSkillsManagerEntry,
     archiveAfterDays,
+    cronKeepAwake,
+    setCronKeepAwake,
     superAgentMaxWorkers,
     voiceInputCustomUrl,
     setVoiceInputCustomUrl,

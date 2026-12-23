@@ -3,9 +3,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { CronScheduler, checkScheduleWindow } from '../cron/cronScheduler'
+import { CronScheduler, checkScheduleWindow, findLastMissedMatch } from '../cron/cronScheduler'
 import type { CronRunContext } from '../cron/cronScheduler'
-import { addCronTask, deleteCronTask, readCronTasks, type CronTask } from '../cron/cronFileStore'
+import { addCronTask, deleteCronTask, readCronTasks, updateCronTask, type CronTask } from '../cron/cronFileStore'
 import { getTaskRuns } from '../cron/taskRunLogger'
 
 function taskWith(extra: Partial<CronTask>): CronTask {
@@ -34,6 +34,29 @@ describe('checkScheduleWindow', () => {
     const task = taskWith({ recurring: false, startsAt })
     expect(checkScheduleWindow(task, new Date(2026, 9, 7, 21, 55, 30))).toBe('active')
     expect(checkScheduleWindow(task, new Date(2026, 9, 7, 21, 56, 0))).toBe('expired')
+  })
+})
+
+describe('findLastMissedMatch', () => {
+  it('返回睡过去的那段时间里最近的调度点', () => {
+    const task = taskWith({ cron: '0 2 * * *' })
+    const from = new Date(2026, 9, 5, 22, 0, 0).getTime()
+    const to = new Date(2026, 9, 6, 8, 0, 30).getTime()
+    expect(findLastMissedMatch(task, from, to)).toBe(new Date(2026, 9, 6, 2, 0, 0).getTime())
+  })
+
+  it('超出补偿窗口的调度点不再补跑', () => {
+    const task = taskWith({ cron: '0 2 * * *' })
+    const to = new Date(2026, 9, 6, 20, 30, 0).getTime()
+    // 02:00 已经过去 18 小时，醒来再跑没有意义
+    expect(findLastMissedMatch(task, to - 20 * 60 * 60 * 1000, to)).toBeNull()
+  })
+
+  it('起点之后（上次已触发之后）没有调度点时不补', () => {
+    const task = taskWith({ cron: '0 2 * * *' })
+    const from = new Date(2026, 9, 6, 2, 30, 0).getTime()
+    const to = new Date(2026, 9, 6, 8, 0, 30).getTime()
+    expect(findLastMissedMatch(task, from, to)).toBeNull()
   })
 })
 
@@ -155,6 +178,91 @@ describe('CronScheduler 执行会话', () => {
       vi.useRealTimers()
     }
   })
+
+  it('执行器被超时中断后自行收口时，记录仍记为 timeout 而不是 failed', async () => {
+    vi.useFakeTimers()
+    try {
+      const scheduler = new CronScheduler({
+        getProjectRoot: () => root,
+        runPrompt: (_prompt, _cwd, context) => new Promise((resolve) => {
+          context.signal.addEventListener('abort', () => {
+            resolve({ exitCode: null, stdout: '', stderr: 'Execution timeout' })
+          })
+        }),
+      })
+      const task = await addCronTask({ cron: '0 9 * * *', prompt: 'p', recurring: true }, root)
+
+      const pending = scheduler.executeTask(task, root)
+      await vi.advanceTimersByTimeAsync(11 * 60 * 1000)
+      const run = await pending
+      expect(run.status).toBe('timeout')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('有引擎活动时刷新空闲超时，长任务不会被固定总时长误杀', async () => {
+    vi.useFakeTimers()
+    try {
+      let context: CronRunContext | undefined
+      const scheduler = new CronScheduler({
+        getProjectRoot: () => root,
+        runPrompt: (_prompt, _cwd, ctx) => {
+          context = ctx
+          return new Promise(() => {})
+        },
+      })
+      const task = await addCronTask({ cron: '0 9 * * *', prompt: 'p', recurring: true }, root)
+
+      void scheduler.executeTask(task, root)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(context?.reportActivity).toBeTypeOf('function')
+
+      await vi.advanceTimersByTimeAsync(9 * 60 * 1000)
+      context!.reportActivity?.()
+      await vi.advanceTimersByTimeAsync(9 * 60 * 1000)
+      expect(context?.signal.aborted).toBe(false)
+
+      // 之后再无活动，空闲满 10 分钟才判超时
+      await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
+      expect(context?.signal.aborted).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('系统休眠期间不误杀；唤醒后重新计时', async () => {
+    vi.useFakeTimers()
+    try {
+      let context: CronRunContext | undefined
+      const scheduler = new CronScheduler({
+        getProjectRoot: () => root,
+        runPrompt: (_prompt, _cwd, ctx) => {
+          context = ctx
+          return new Promise(() => {})
+        },
+      })
+      const task = await addCronTask({ cron: '0 9 * * *', prompt: 'p', recurring: true }, root)
+
+      void scheduler.executeTask(task, root)
+      await vi.advanceTimersByTimeAsync(1)
+
+      await vi.advanceTimersByTimeAsync(9 * 60 * 1000)
+      scheduler.notifySuspend()
+      // 休眠期间计时器被冻结，醒来时到点的定时器不能直接判超时
+      await vi.advanceTimersByTimeAsync(11 * 60 * 1000)
+      expect(context?.signal.aborted).toBe(false)
+
+      scheduler.notifyResume()
+      await vi.advanceTimersByTimeAsync(9 * 60 * 1000)
+      expect(context?.signal.aborted).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
+      expect(context?.signal.aborted).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('CronScheduler 有效期门控', () => {
@@ -232,5 +340,171 @@ describe('CronScheduler 有效期门控', () => {
 
     const stored = await readCronTasks(root)
     expect(stored.find(t => t.id === created.id)?.enabled).toBe(false)
+  })
+})
+
+describe('CronScheduler 睡醒补跑', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'cron-catchup-'))
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  /**
+   * 起一轮采样，然后把墙上时钟直接跳到醒来那一刻（setTimeout 在真休眠里不会走），
+   * 再推 60s 让挂起的那一轮采样落地。
+   */
+  async function sleepUntil(wakeAt: Date) {
+    vi.setSystemTime(wakeAt)
+    await vi.advanceTimersByTimeAsync(60_000)
+    // 让补跑那条 promise 链（落盘 → 起执行器）走完
+    await vi.advanceTimersByTimeAsync(0)
+  }
+
+  it('睡过了调度点，醒来第一轮补跑最近一次', async () => {
+    await addCronTask({ cron: '0 2 * * *', prompt: 'p', recurring: true }, root)
+    const spawn = vi.fn().mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
+
+    vi.setSystemTime(new Date(2026, 9, 5, 22, 0, 30))
+    const scheduler = new CronScheduler({ getProjectRoot: () => root, runPrompt: spawn })
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(spawn).not.toHaveBeenCalled()
+
+    await sleepUntil(new Date(2026, 9, 6, 8, 0, 30))
+    expect(spawn).toHaveBeenCalledTimes(1)
+    scheduler.stop()
+  })
+
+  it('睡过多个调度点也只补一次，不按次数重放', async () => {
+    await addCronTask({ cron: '0 * * * *', prompt: 'p', recurring: true }, root)
+    const spawn = vi.fn().mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
+
+    // 23:10 不是整点，睡前这一轮采样不会命中；睡过去的是 00:00–07:00 那七个整点
+    vi.setSystemTime(new Date(2026, 9, 5, 23, 10, 30))
+    const scheduler = new CronScheduler({ getProjectRoot: () => root, runPrompt: spawn })
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(spawn).not.toHaveBeenCalled()
+
+    await sleepUntil(new Date(2026, 9, 6, 7, 10, 30))
+    expect(spawn).toHaveBeenCalledTimes(1)
+    scheduler.stop()
+  })
+
+  it('睡过太久（超过补偿窗口）就不补跑', async () => {
+    await addCronTask({ cron: '0 2 * * *', prompt: 'p', recurring: true }, root)
+    const spawn = vi.fn().mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
+
+    vi.setSystemTime(new Date(2026, 9, 5, 0, 30, 0))
+    const scheduler = new CronScheduler({ getProjectRoot: () => root, runPrompt: spawn })
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(1)
+
+    // 02:00 那一次已经过去 18 小时
+    await sleepUntil(new Date(2026, 9, 5, 20, 30, 0))
+    expect(spawn).not.toHaveBeenCalled()
+    scheduler.stop()
+  })
+
+  it('睡过去的一次性任务醒来补跑，跑完即禁用', async () => {
+    const created = await addCronTask({
+      cron: '0 2 5 10 *',
+      prompt: 'p',
+      recurring: false,
+      scheduleMode: 'once',
+      startsAt: new Date(2026, 9, 5, 2, 0, 0).getTime(),
+    }, root)
+    const spawn = vi.fn().mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
+
+    vi.setSystemTime(new Date(2026, 9, 5, 1, 0, 30))
+    const scheduler = new CronScheduler({ getProjectRoot: () => root, runPrompt: spawn })
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(1)
+
+    await sleepUntil(new Date(2026, 9, 5, 8, 0, 30))
+    expect(spawn).toHaveBeenCalledTimes(1)
+
+    const stored = await readCronTasks(root)
+    expect(stored.find(t => t.id === created.id)?.enabled).toBe(false)
+    scheduler.stop()
+  })
+
+  it('正常一轮采样（没有被睡过）不会补跑', async () => {
+    await addCronTask({ cron: '0 2 * * *', prompt: 'p', recurring: true }, root)
+    const spawn = vi.fn().mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
+
+    vi.setSystemTime(new Date(2026, 9, 5, 22, 0, 30))
+    const scheduler = new CronScheduler({ getProjectRoot: () => root, runPrompt: spawn })
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(1)
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(spawn).not.toHaveBeenCalled()
+    scheduler.stop()
+  })
+})
+
+describe('CronScheduler 阻止系统休眠', () => {
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'cron-keepawake-'))
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  async function tickOnce(options: { keepAwakeEnabled: boolean }) {
+    const setKeepAwake = vi.fn()
+    vi.setSystemTime(new Date(2026, 9, 5, 10, 0, 30))
+    const scheduler = new CronScheduler({
+      getProjectRoot: () => root,
+      runPrompt: vi.fn(),
+      keepAwakeEnabled: () => options.keepAwakeEnabled,
+      setKeepAwake,
+    })
+    scheduler.start()
+    await vi.advanceTimersByTimeAsync(1)
+    return { scheduler, setKeepAwake }
+  }
+
+  it('开关打开且有启用任务时持有', async () => {
+    await addCronTask({ cron: '0 9 * * *', prompt: 'p', recurring: true }, root)
+    const { scheduler, setKeepAwake } = await tickOnce({ keepAwakeEnabled: true })
+    expect(setKeepAwake).toHaveBeenLastCalledWith(true)
+    scheduler.stop()
+  })
+
+  it('开关关着就不持有', async () => {
+    await addCronTask({ cron: '0 9 * * *', prompt: 'p', recurring: true }, root)
+    const { scheduler, setKeepAwake } = await tickOnce({ keepAwakeEnabled: false })
+    expect(setKeepAwake).toHaveBeenLastCalledWith(false)
+    scheduler.stop()
+  })
+
+  it('任务全部禁用后释放', async () => {
+    const task = await addCronTask({ cron: '0 9 * * *', prompt: 'p', recurring: true }, root)
+    await updateCronTask(task.id, { enabled: false }, root)
+    const { scheduler, setKeepAwake } = await tickOnce({ keepAwakeEnabled: true })
+    expect(setKeepAwake).toHaveBeenLastCalledWith(false)
+    scheduler.stop()
+  })
+
+  it('调度器停止时释放，避免应用退出后还拦着系统休眠', async () => {
+    await addCronTask({ cron: '0 9 * * *', prompt: 'p', recurring: true }, root)
+    const { scheduler, setKeepAwake } = await tickOnce({ keepAwakeEnabled: true })
+    setKeepAwake.mockClear()
+    scheduler.stop()
+    expect(setKeepAwake).toHaveBeenCalledWith(false)
   })
 })

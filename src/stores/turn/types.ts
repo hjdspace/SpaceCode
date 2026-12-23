@@ -22,6 +22,11 @@ export interface TurnState {
   streamingHandledThinking: boolean
   sendStartTime: number
   isAutonomous: boolean
+  /**
+   * 本回合禁止渲染层自动重试重发。定时任务调度器发起的执行由调度器管生命周期：
+   * 渲染层若自动重试会绕过调度器的超时与执行记录，把任务重复跑一遍。
+   */
+  noAutoRetry?: boolean
   settled: boolean
   resolve?: () => void
   reject?: (e: unknown) => void

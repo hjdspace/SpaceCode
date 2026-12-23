@@ -38,11 +38,30 @@ interface Candidate {
   packageDir: string | null
 }
 
-const probedVersions = new Map<string, string | null>()
+const probedVersions = new Map<string, string>()
+/**
+ * 失败结果只做短期负缓存：坏安装/持续不可用时避免每次调用都同步阻塞探针，
+ * 同时让锁屏唤醒后的瞬时失败过片刻能自愈（旧实现把 null 钉死到进程退出）。
+ */
+const NEGATIVE_CACHE_TTL_MS = 10_000
+const failedProbes = new Map<string, number>()
+/**
+ * 全局 `pi` 的查找结果（`where`/`which` 子进程）。成功命中永久复用；
+ * 失败只记短期负缓存，不把瞬时失败钉死。
+ */
+let cachedGlobalCandidate: Candidate | null = null
+let globalLookupFailedAt: number | null = null
 
-/** 全局 `pi` 的探针结果按入口缓存（同一个进程里起 N 个会话只问一次版本）。清缓存目前只给测试用。 */
+function isRecentFailure(at: number | null | undefined): boolean {
+  return typeof at === 'number' && Date.now() - at < NEGATIVE_CACHE_TTL_MS
+}
+
+/** 全局 `pi` 的探针/查找结果缓存。清缓存目前只给测试用。 */
 export function resetPiCliProbeCache(): void {
   probedVersions.clear()
+  failedProbes.clear()
+  cachedGlobalCandidate = null
+  globalLookupFailedAt = null
 }
 
 /**
@@ -113,16 +132,21 @@ function devCandidates(): Candidate[] {
 
 /** `where`/`which` 会列出过期条目，所以命中的路径还得真的在盘上才算数。 */
 function globalCandidate(): Candidate | null {
+  if (cachedGlobalCandidate) return cachedGlobalCandidate
+  if (isRecentFailure(globalLookupFailedAt)) return null
   try {
     const cmd = process.platform === 'win32' ? 'where pi' : 'which pi'
     const output = execSync(cmd, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 5000 }).trim()
     const piPath = output.split(/\r?\n/)[0]?.trim()
     if (piPath && fs.existsSync(piPath)) {
-      return { entry: 'pi', source: 'installed', packageDir: null }
+      cachedGlobalCandidate = { entry: 'pi', source: 'installed', packageDir: null }
+      globalLookupFailedAt = null
+      return cachedGlobalCandidate
     }
   } catch {
     // pi not available globally
   }
+  globalLookupFailedAt = Date.now()
   return null
 }
 
@@ -138,22 +162,31 @@ function readPackageJsonVersion(candidate: Candidate): string | null {
 
 /** 全局 `pi` 没有可读的包清单，只能问它自己是谁 —— 问不出来就算无从核验。 */
 function probeInstalledVersion(command: string): string | null {
-  if (probedVersions.has(command)) return probedVersions.get(command) ?? null
+  const cached = probedVersions.get(command)
+  if (cached) return cached
+  if (isRecentFailure(failedProbes.get(command))) return null
 
-  let version: string | null = null
   try {
     const output = execFileSync(command, ['--version'], {
       encoding: 'utf8',
       timeout: 8000,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    version = output.match(/(\d+\.\d+\.\d+)/)?.[1] ?? null
+    const version = output.match(/(\d+\.\d+\.\d+)/)?.[1] ?? null
+    // 成功版本永久缓存；失败只做短期负缓存，探针瞬时失败（如唤醒瞬间子进程
+    // 启动超时）过片刻能恢复，不会像旧实现那样把 null 钉死到进程退出。
+    if (version) {
+      probedVersions.set(command, version)
+      failedProbes.delete(command)
+    } else {
+      failedProbes.set(command, Date.now())
+    }
+    return version
   } catch (err) {
+    failedProbes.set(command, Date.now())
     warn(TAG, `pi --version probe failed | command=${command} | error=${err instanceof Error ? err.message : String(err)}`)
+    return null
   }
-
-  probedVersions.set(command, version)
-  return version
 }
 
 function readVersion(candidate: Candidate): string | null {

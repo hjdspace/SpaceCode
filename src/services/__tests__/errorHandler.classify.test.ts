@@ -293,3 +293,19 @@ describe('classifyError 引擎拦截原因 (issue #55)', () => {
     assert.equal(classified.message, i18n.global.t('errors.sessionNotActive'))
   })
 })
+
+describe('classifyError 定时任务超时', () => {
+  it('调度器补发的超时标记按定时任务超时文案展示，并可手动重试', async () => {
+    await loadLocale('zh-CN')
+    i18n.global.locale.value = 'zh-CN'
+
+    const classified = classify(
+      'CRON_EXECUTION_TIMEOUT: scheduled task timed out after 10 minutes without engine activity',
+    )
+
+    assert.equal(classified.category, ErrorCategory.TIMEOUT)
+    assert.equal(classified.retryable, true)
+    assert.equal(classified.title, i18n.global.t('errors.cronTimeoutTitle'))
+    assert.equal(classified.message, i18n.global.t('errors.cronTimeoutMessage', { minutes: 10 }))
+  })
+})

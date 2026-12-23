@@ -16,6 +16,8 @@ export default {
   statsDisabled: '禁用',
   statsOneShot: '一次性',
   taskList: '任务列表',
+  keepAwake: '阻止系统休眠',
+  keepAwakeDesc: '有启用的任务或任务执行中时保持系统唤醒，锁屏后电脑不会睡过去，任务不会因为断网卡住或漏跑。只拦自动休眠，手动睡眠与合盖仍然有效；笔记本未接电源时更耗电。',
   filterAll: '全部',
   filterEnabled: '启用',
   filterDisabled: '禁用',
