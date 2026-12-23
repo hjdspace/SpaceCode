@@ -38,7 +38,7 @@
               class="ext-card"
               @click="openDetail(item.name)"
             >
-              <div class="card-icon mcp-icon">
+              <div class="card-icon">
                 <Plug :size="18" />
               </div>
               <div class="card-body">
@@ -83,7 +83,7 @@
               class="ext-card"
               @click="openDesktopBuiltin(item.name)"
             >
-              <div class="card-icon mcp-icon">
+              <div class="card-icon">
                 <Plug :size="18" />
               </div>
               <div class="card-body">
@@ -110,7 +110,7 @@
               class="ext-card"
               @click="handleEditBuiltin(item.key)"
             >
-              <div class="card-icon mcp-icon">
+              <div class="card-icon">
                 <Plug :size="18" />
               </div>
               <div class="card-body">
@@ -152,7 +152,7 @@
         <div v-if="detailName" class="detail-overlay" @click.self="closeDetail">
           <div class="detail-modal">
             <header class="detail-header">
-              <div class="detail-icon mcp-icon">
+              <div class="detail-icon">
                 <Plug :size="18" />
               </div>
               <div class="detail-heading">
@@ -518,11 +518,6 @@ onMounted(() => {
 
 <style scoped lang="scss">
 @use './extensions-shared' as *;
-
-.mcp-icon {
-  background: var(--info-glow);
-  color: var(--info);
-}
 
 .section-empty {
   margin: 0;

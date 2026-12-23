@@ -72,7 +72,7 @@ function handleClose() {
   display: flex;
   height: 100%;
   min-height: 0;
-  background: var(--bg-primary);
+  background: var(--shell-panel);
   color: var(--text-primary);
 }
 
@@ -159,7 +159,7 @@ function handleClose() {
   &.active {
     background: var(--bg-elevated);
     color: var(--text-primary);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    box-shadow: var(--shadow-sm);
   }
 }
 

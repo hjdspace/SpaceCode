@@ -50,7 +50,7 @@
               @click="openDetail(agent)"
             >
               <div class="featured-top">
-                <div class="card-icon agent-icon">
+                <div class="card-icon">
                   <Bot :size="18" />
                 </div>
                 <button
@@ -90,7 +90,7 @@
               class="ext-card"
               @click="openDetail(agent)"
             >
-              <div class="card-icon agent-icon">
+              <div class="card-icon">
                 <Bot :size="18" />
               </div>
               <div class="card-body">
@@ -132,7 +132,7 @@
         <div v-if="selected" class="detail-overlay" @click.self="selected = null">
           <div class="detail-modal">
             <header class="detail-header">
-              <div class="detail-icon agent-icon">
+              <div class="detail-icon">
                 <Bot :size="20" />
               </div>
               <div class="detail-heading">
@@ -351,11 +351,6 @@ onMounted(() => {
 <style scoped lang="scss">
 @use './extensions-shared' as *;
 
-.agent-icon {
-  background: rgba(124, 92, 255, 0.16);
-  color: #8b74ff;
-}
-
 .featured-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -375,14 +370,14 @@ onMounted(() => {
   padding: 14px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: var(--bg-secondary);
+  background: var(--bg-elevated);
   cursor: pointer;
   min-width: 0;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 
   &:hover {
     border-color: var(--surface-border-strong);
-    background: var(--bg-hover);
+    box-shadow: var(--shadow-md);
   }
 }
 

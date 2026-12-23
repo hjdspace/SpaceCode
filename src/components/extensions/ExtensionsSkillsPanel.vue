@@ -62,7 +62,7 @@
               class="ext-card"
               @click="openDetail(item)"
             >
-              <div class="card-icon" :style="{ background: item.accent + '22', color: item.accent }">
+              <div class="card-icon">
                 <component :is="item.kind === 'bundle' || item.kind === 'pack' ? Package : Zap" :size="18" />
               </div>
               <div class="card-body">
@@ -105,7 +105,7 @@
         <div v-if="selected" class="detail-overlay" @click.self="closeDetail">
           <div class="detail-modal">
             <header class="detail-header">
-              <div class="detail-icon" :style="{ background: selected.accent + '22', color: selected.accent }">
+              <div class="detail-icon">
                 <Zap :size="20" />
               </div>
               <div class="detail-heading">
@@ -202,7 +202,6 @@ interface SkillItem {
   enabled?: boolean
   scope?: 'global' | 'project'
   category?: string
-  accent: string
   localSkill?: LocalSkill
   localBundle?: LocalSkillBundle
   localPack?: LocalSkillPack
@@ -272,7 +271,6 @@ const libraryItems = computed<SkillItem[]>(() =>
       installed: skill.isInstalled,
       scope: skill.installedScope,
       category: skill.category,
-      accent: '#7c5cff',
       localSkill: skill,
     })),
 )
@@ -287,7 +285,6 @@ const libraryBundleItems = computed<SkillItem[]>(() =>
     installed: bundle.isInstalled,
     scope: bundle.installedScope === 'mixed' ? undefined : bundle.installedScope,
     category: bundle.category,
-    accent: '#0ea5e9',
     localBundle: bundle,
   })),
 )
@@ -301,7 +298,6 @@ const libraryPackItems = computed<SkillItem[]>(() =>
     kind: 'pack' as const,
     installed: pack.installedCount > 0 && pack.installedCount >= pack.skillCount,
     category: pack.category,
-    accent: '#10b981',
     localPack: pack,
   })),
 )
@@ -335,7 +331,6 @@ const marketItems = computed<SkillItem[]>(() => {
       content: '',
       kind: 'market',
       installed,
-      accent: '#f59e0b',
       marketplace: skill,
     })
   }
@@ -349,7 +344,6 @@ const installedItems = computed<SkillItem[]>(() => {
     const key = `${skill.source}:${skill.installedSource || ''}:${skill.name}`
     if (seen.has(key)) continue
     seen.add(key)
-    const accent = skill.source === 'plugin' ? '#0ea5e9' : skill.source === 'builtin' ? '#10b981' : '#7c5cff'
     items.push({
       id: `installed:${key}`,
       name: skill.name,
@@ -360,7 +354,6 @@ const installedItems = computed<SkillItem[]>(() => {
       enabled: skill.enabled !== false,
       scope: skill.source === 'global' || skill.source === 'installed' ? 'global' : skill.source === 'project' ? 'project' : undefined,
       category: skill.source,
-      accent,
       installedSkill: skill,
     })
   }

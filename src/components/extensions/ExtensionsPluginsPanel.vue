@@ -74,7 +74,7 @@
                 :class="{ disabled: !plugin.enabled }"
                 @click="openDetail('installed', plugin.id)"
               >
-                <div class="card-icon plugin-icon">
+                <div class="card-icon">
                   <Package :size="18" />
                 </div>
                 <div class="card-body">
@@ -144,7 +144,7 @@
                 class="ext-card plugin-card"
                 @click="openDetail('available', plugin.pluginId)"
               >
-                <div class="card-icon plugin-icon">
+                <div class="card-icon">
                   <Package :size="18" />
                 </div>
                 <div class="card-body">
@@ -185,7 +185,7 @@
         <div v-if="selectedDetail" class="detail-overlay" @click.self="closeDetail">
           <div class="detail-modal">
             <header class="detail-header">
-              <div class="detail-icon plugin-icon">
+              <div class="detail-icon">
                 <Package :size="20" />
               </div>
               <div class="detail-heading">
@@ -700,11 +700,6 @@ onMounted(() => {
 
 <style scoped lang="scss">
 @use './extensions-shared' as *;
-
-.plugin-icon {
-  background: rgba(16, 185, 129, 0.14);
-  color: #10b981;
-}
 
 .tab-count {
   margin-left: 4px;
