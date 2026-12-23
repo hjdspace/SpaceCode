@@ -12,6 +12,8 @@ export interface Skill {
   source: SkillSource
   installedSource?: InstalledSource
   filePath: string
+  /** false when the skill file is disabled (`.disabled` suffix); defaults to enabled. */
+  enabled?: boolean
 }
 
 export interface MarketplaceSkill {
@@ -34,9 +36,12 @@ const SKILLS_STORAGE_KEY = 'claude_desktop_skills'
 export const useSkillsStore = defineStore('skills', () => {
   const skills = ref<Skill[]>([])
   const marketplaceSkills = ref<MarketplaceSkill[]>([])
+  const marketplaceFallback = ref(false)
   const loading = ref(false)
   const marketplaceLoading = ref(false)
   const error = ref<string | null>(null)
+  /** cwd whose skills list is already in `skills`; lets callers skip redundant rescans. */
+  const loadedCwd = ref<string | null>(null)
 
   const globalSkills = computed(() => skills.value.filter(s => s.source === 'global'))
   const installedSkills = computed(() => skills.value.filter(s => s.source === 'installed'))
@@ -57,12 +62,28 @@ export const useSkillsStore = defineStore('skills', () => {
       bundled = bundledData.skills || []
 
       skills.value = [...userSkills, ...bundled]
+      loadedCwd.value = cwd ?? ''
     } catch (err) {
       console.error('Failed to fetch skills:', err)
       error.value = err instanceof Error ? err.message : 'Failed to fetch skills'
     } finally {
       loading.value = false
     }
+  }
+
+  /** Skip the IPC scan when this cwd's skill list is already loaded. */
+  async function ensureSkills(cwd?: string) {
+    const key = cwd ?? ''
+    if (loadedCwd.value === key) return
+    await fetchSkills(cwd)
+  }
+
+  async function setSkillEnabled(skill: Skill, enabled: boolean, cwd?: string) {
+    const result = await api.skills.setSkillEnabled(skill.filePath, enabled, cwd)
+    if (!result?.success) throw new Error('Failed to update skill state')
+    skill.enabled = result.enabled
+    skill.filePath = result.filePath
+    return result
   }
 
   async function createSkill(name: string, scope: 'global' | 'project', content: string, cwd?: string) {
@@ -150,9 +171,11 @@ export const useSkillsStore = defineStore('skills', () => {
     try {
       const data = await api.skills.searchMarketplace(query)
       marketplaceSkills.value = data.skills || []
+      marketplaceFallback.value = data.fallback === true
     } catch (err) {
       console.error('Failed to search marketplace:', err)
       marketplaceSkills.value = []
+      marketplaceFallback.value = false
     } finally {
       marketplaceLoading.value = false
     }
@@ -190,15 +213,19 @@ export const useSkillsStore = defineStore('skills', () => {
   return {
     skills,
     marketplaceSkills,
+    marketplaceFallback,
     loading,
     marketplaceLoading,
     error,
+    loadedCwd,
     globalSkills,
     installedSkills,
     pluginSkills,
     projectSkills,
     builtinSkills,
     fetchSkills,
+    ensureSkills,
+    setSkillEnabled,
     createSkill,
     saveSkill,
     deleteSkill,

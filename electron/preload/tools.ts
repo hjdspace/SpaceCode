@@ -15,6 +15,8 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
         ipcRenderer.invoke('skills:createSkill', name, scope, content, cwd),
       saveSkill: (skill: unknown, content: string) => ipcRenderer.invoke('skills:saveSkill', skill, content),
       deleteSkill: (filePath: string) => ipcRenderer.invoke('skills:deleteSkill', filePath),
+      setSkillEnabled: (filePath: string, enabled: boolean, cwd?: string) =>
+        ipcRenderer.invoke('skills:setSkillEnabled', filePath, enabled, cwd),
       searchMarketplace: (query: string) => ipcRenderer.invoke('skills:searchMarketplace', query),
       installMarketplaceSkill: (source: string, skillId: string, global: boolean, cwd?: string) => ipcRenderer.invoke('skills:installMarketplaceSkill', source, skillId, global, cwd),
       uninstallMarketplaceSkill: (skillName: string, global: boolean, cwd?: string) => ipcRenderer.invoke('skills:uninstallMarketplaceSkill', skillName, global, cwd),
@@ -40,6 +42,20 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
       getInstalled: (cwd?: string) => ipcRenderer.invoke('agents:getInstalled', cwd),
       saveCustom: (agentName: string, content: string) =>
         ipcRenderer.invoke('agents:saveCustom', agentName, content),
+    },
+
+    // Claude Code plugins API
+    plugins: {
+      list: (cwd?: string) => ipcRenderer.invoke('plugins:list', cwd),
+      install: (pluginId: string, scope: 'user' | 'project' | 'local', cwd?: string) =>
+        ipcRenderer.invoke('plugins:install', pluginId, scope, cwd),
+      uninstall: (pluginId: string, scope: 'user' | 'project' | 'local', cwd?: string) =>
+        ipcRenderer.invoke('plugins:uninstall', pluginId, scope, cwd),
+      enable: (pluginId: string, scope?: 'user' | 'project' | 'local', cwd?: string) =>
+        ipcRenderer.invoke('plugins:enable', pluginId, scope, cwd),
+      disable: (pluginId: string, scope?: 'user' | 'project' | 'local', cwd?: string) =>
+        ipcRenderer.invoke('plugins:disable', pluginId, scope, cwd),
+      addMarketplace: (source: string) => ipcRenderer.invoke('plugins:addMarketplace', source),
     },
 
     // MCP Probe — 直接探测 MCP 服务器（不依赖 engine session）

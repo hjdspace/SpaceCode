@@ -78,6 +78,7 @@ import team from './team'
 import archive from './archive'
 import todo from './todo'
 import imageGen from './imageGen'
+import extensions from './extensions'
 
 export default {
   common,
@@ -160,4 +161,5 @@ export default {
   archive,
   todo,
   imageGen,
+  extensions,
 }

@@ -87,6 +87,7 @@ const factory = vi.hoisted(() => ({
 const mcpProbe = vi.hoisted(() => ({ probeMcpServer: vi.fn() }))
 const mcpStore = vi.hoisted(() => ({
   loadMcpConfig: vi.fn((): any => ({})),
+  loadClaudeUserMcpServers: vi.fn((): any => ({})),
   saveMcpConfig: vi.fn(),
   buildEnabledMcpConfig: vi.fn((): any => null),
 }))
@@ -166,6 +167,7 @@ beforeEach(() => {
   for (const fn of Object.values(factory)) fn.mockReset()
   for (const fn of Object.values(mcpProbe)) fn.mockReset()
   mcpStore.loadMcpConfig.mockReset().mockReturnValue({})
+  mcpStore.loadClaudeUserMcpServers.mockReset().mockReturnValue({})
   mcpStore.saveMcpConfig.mockReset()
   mcpStore.buildEnabledMcpConfig.mockReset().mockReturnValue(null)
   cuaDriver.findCuaDriverBinary.mockReset().mockReturnValue(null)
@@ -576,6 +578,29 @@ describe('MCP 配置 CRUD 与 pi 同步门控', () => {
   it('getServers 回当前配置', async () => {
     mcpStore.loadMcpConfig.mockReturnValue({ a: { command: 'x' } })
     await expect(handler('mcp:getServers')({})).resolves.toEqual({ mcpServers: { a: { command: 'x' } } })
+  })
+
+  it('getServers 合并 ~/.claude 用户配置，且托管配置同名优先', async () => {
+    mcpStore.loadMcpConfig.mockReturnValue({ a: { command: 'managed' } })
+    mcpStore.loadClaudeUserMcpServers.mockReturnValue({
+      a: { command: 'user', _source: 'claude.json' },
+      codegraph: { command: 'codegraph', _source: 'claude.json' },
+    })
+    await expect(handler('mcp:getServers')({})).resolves.toEqual({
+      mcpServers: {
+        a: { command: 'managed' },
+        codegraph: { command: 'codegraph', _source: 'claude.json' },
+      },
+    })
+  })
+
+  it('updateServers 不把只读的用户 Claude 配置写回 mcp-servers.json', async () => {
+    const servers = {
+      managed: { command: 'x' },
+      codegraph: { command: 'codegraph', _source: 'claude.json' },
+    }
+    await expect(handler('mcp:updateServers')({ sender: {} }, servers)).resolves.toEqual({ success: true })
+    expect(mcpStore.saveMcpConfig).toHaveBeenCalledWith({ managed: { command: 'x' } })
   })
 
   it('addServer 打上 settings.json 来源并落盘', async () => {

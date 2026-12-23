@@ -3,8 +3,8 @@
  */
 
 import { ipcMain, app } from 'electron'
-import { join, dirname, basename, resolve } from 'path'
-import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync, unlinkSync, cpSync, rmSync, mkdtempSync, type Dirent } from 'fs'
+import { join, dirname, basename, resolve, sep } from 'path'
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync, unlinkSync, renameSync, cpSync, rmSync, mkdtempSync, type Dirent } from 'fs'
 import { tmpdir } from 'os'
 import { execFile as execFileCallback } from 'child_process'
 import { promisify } from 'util'
@@ -22,7 +22,11 @@ export interface Skill {
   source: 'global' | 'project' | 'plugin' | 'installed' | 'builtin'
   installedSource?: 'agents' | 'claude'
   filePath: string
+  /** false when the skill file carries the `.disabled` suffix (hidden from Claude Code). */
+  enabled?: boolean
 }
+
+const DISABLED_SKILL_SUFFIX = '.disabled'
 
 export interface MarketplaceSkill {
   id: string
@@ -403,7 +407,7 @@ function readPluginSkill(skillDir: string, pluginName: string): Skill[] {
     const description = fm?.description ||
       content.split('\n').find(l => l.trim() && !l.startsWith('#') && !l.startsWith('---'))?.trim() ||
       `Skill: /${name}`
-    return [{ name, description, content, source: 'plugin', filePath, installedSource: 'claude' }]
+    return [{ name, description, content, source: 'plugin', filePath, installedSource: 'claude', enabled: true }]
   } catch (err) {
     console.error(`[Skills] Failed to read plugin skill: ${filePath}`, err)
     return []
@@ -484,8 +488,14 @@ function readSkillsFromDir(dirPath: string, source: Skill['source']): Skill[] {
     for (const entry of entries) {
       if (entry.isDirectory() || isDirectoryPath(join(dirPath, entry.name))) {
         const skillDir = join(dirPath, entry.name)
-        const filePath = join(skillDir, 'SKILL.md')
-        if (!existsSync(filePath)) {
+        const enabledPath = join(skillDir, 'SKILL.md')
+        const disabledPath = `${enabledPath}${DISABLED_SKILL_SUFFIX}`
+        const filePath = existsSync(enabledPath)
+          ? enabledPath
+          : existsSync(disabledPath)
+            ? disabledPath
+            : null
+        if (!filePath) {
           continue
         }
         try {
@@ -501,17 +511,20 @@ function readSkillsFromDir(dirPath: string, source: Skill['source']): Skill[] {
             description,
             content,
             source,
-            filePath
+            filePath,
+            enabled: filePath === enabledPath
           })
         } catch (err) {
           console.error(`[Skills] Failed to read skill file: ${filePath}`, err)
         }
-      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      } else if (entry.isFile() && (entry.name.endsWith('.md') || entry.name.endsWith(`.md${DISABLED_SKILL_SUFFIX}`))) {
         const filePath = join(dirPath, entry.name)
+        const enabled = !entry.name.endsWith(DISABLED_SKILL_SUFFIX)
         try {
           const content = readFileSync(filePath, 'utf-8')
           const frontMatter = parseYamlFrontMatter(content)
-          const name = frontMatter?.name || entry.name.replace('.md', '')
+          const baseName = entry.name.replace(new RegExp(`\\.md(?:\\${DISABLED_SKILL_SUFFIX})?$`, 'i'), '')
+          const name = frontMatter?.name || baseName
           const description = frontMatter?.description ||
             content.split('\n')[0]?.replace(/^#+\s*/, '') ||
             `Skill: /${name}`
@@ -521,7 +534,8 @@ function readSkillsFromDir(dirPath: string, source: Skill['source']): Skill[] {
             description,
             content,
             source,
-            filePath
+            filePath,
+            enabled
           })
         } catch (err) {
           console.error(`[Skills] Failed to read skill file: ${filePath}`, err)
@@ -665,14 +679,22 @@ const DEFAULT_MARKETPLACE_SKILLS: MarketplaceSkill[] = [
   }
 ]
 
+interface MarketplaceFetchResult {
+  skills: MarketplaceSkill[]
+  /** True when the live API could not be reached and the bundled sample list is returned. */
+  fallback?: boolean
+}
+
 /**
- * Fetch marketplace skills from skills.sh API or cache
+ * Fetch marketplace skills from skills.sh API or cache.
+ * Fallback defaults are intentionally NOT cached so a transient network failure
+ * does not pin the UI to the 5 built-in samples for an hour.
  */
-async function fetchMarketplaceSkills(query: string = 'skill'): Promise<MarketplaceSkill[]> {
+async function fetchMarketplaceSkills(query: string = 'skill'): Promise<MarketplaceFetchResult> {
   const normalizedQuery = query.trim() || 'skill'
   const cached = marketplaceCache.get(normalizedQuery)
   if (cached && Date.now() - cached.timestamp < SKILL_MARKETPLACE_CACHE_TIME) {
-    return cached.skills
+    return { skills: cached.skills }
   }
 
   try {
@@ -680,8 +702,7 @@ async function fetchMarketplaceSkills(query: string = 'skill'): Promise<Marketpl
     const response = await net.fetch(url, {
       method: 'GET',
       headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'Claude-Code-Desktop'
+        'Accept': 'application/json'
       }
     })
 
@@ -698,18 +719,13 @@ async function fetchMarketplaceSkills(query: string = 'skill'): Promise<Marketpl
         skills: data.skills,
         timestamp: Date.now()
       })
-      return data.skills
+      return { skills: data.skills }
     }
 
-    return []
+    return { skills: [] }
   } catch (err) {
     console.log('[Skills] Online marketplace not available, using default skills list:', err)
-    // Return default skills when online marketplace is not available
-    marketplaceCache.set(normalizedQuery, {
-      skills: DEFAULT_MARKETPLACE_SKILLS,
-      timestamp: Date.now()
-    })
-    return DEFAULT_MARKETPLACE_SKILLS
+    return { skills: DEFAULT_MARKETPLACE_SKILLS, fallback: true }
   }
 }
 
@@ -865,6 +881,7 @@ export function registerSkillsIPCHandlers(): void {
       content: getBundledSkillContent(name, description),
       source: 'builtin' as const,
       filePath: `builtin://${name}`,
+      enabled: true,
     }))
     return { skills }
   })
@@ -918,6 +935,43 @@ export function registerSkillsIPCHandlers(): void {
     }
   })
 
+  // Enable / disable a disk-backed skill by toggling the `.disabled` suffix.
+  // Claude Code only loads `*.md` / `SKILL.md`, so the suffix hides the skill
+  // from the engine without deleting it; the UI keeps listing it as disabled.
+  ipcMain.handle('skills:setSkillEnabled', async (_event, filePath: string, enabled: boolean, cwd?: string) => {
+    if (!filePath || filePath.startsWith('builtin://')) {
+      throw new Error('Built-in skills cannot be disabled')
+    }
+    const allowedDirs = [
+      ...getGlobalSkillsDirs(),
+      ...(cwd ? getProjectSkillsDirs(cwd) : []),
+    ]
+    const resolvedFile = resolve(filePath)
+    const withinManagedDir = allowedDirs.some((dir) => {
+      const resolvedDir = resolve(dir)
+      return resolvedFile === resolvedDir || resolvedFile.startsWith(`${resolvedDir}${sep}`)
+    })
+    if (!withinManagedDir) {
+      throw new Error('Skill file is outside managed skill directories')
+    }
+
+    const isDisabled = resolvedFile.endsWith(DISABLED_SKILL_SUFFIX)
+    const target = enabled
+      ? isDisabled ? resolvedFile.slice(0, -DISABLED_SKILL_SUFFIX.length) : resolvedFile
+      : isDisabled ? resolvedFile : `${resolvedFile}${DISABLED_SKILL_SUFFIX}`
+
+    if (target !== resolvedFile) {
+      if (!existsSync(resolvedFile)) {
+        throw new Error(`Skill file not found: ${filePath}`)
+      }
+      if (existsSync(target)) {
+        throw new Error(`Skill target already exists: ${target}`)
+      }
+      renameSync(resolvedFile, target)
+    }
+    return { success: true, filePath: target, enabled: Boolean(enabled) }
+  })
+
   // Delete a skill
   ipcMain.handle('skills:deleteSkill', async (_event, filePath: string) => {
     if (filePath.startsWith('builtin://')) {
@@ -937,7 +991,7 @@ export function registerSkillsIPCHandlers(): void {
     try {
       // Use the query parameter to fetch from API, default to the full skill index.
       const searchQuery = query && query.trim() ? query.trim() : 'skill'
-      const marketplaceSkills = await fetchMarketplaceSkills(searchQuery)
+      const { skills: marketplaceSkills, fallback } = await fetchMarketplaceSkills(searchQuery)
       const globalDirs = getGlobalSkillsDirs()
       const globalSkills = globalDirs.flatMap(dir => readSkillsFromDir(dir, 'global'))
 
@@ -957,7 +1011,7 @@ export function registerSkillsIPCHandlers(): void {
         isInstalled: isSkillInstalled(s.name, globalSkills)
       }))
 
-      return { skills: withStatus }
+      return fallback ? { skills: withStatus, fallback: true } : { skills: withStatus }
     } catch (err) {
       console.error('[Skills] Failed to search marketplace:', err)
       return { skills: [] }
@@ -1496,25 +1550,34 @@ function inferBundleCategory(
   return inferCategory(bundleDir, pseudoContent)
 }
 
-function checkSkillInstalled(skillName: string, cwd?: string): boolean {
-  const globalDirs = getGlobalSkillsDirs()
-  const globalSkills = globalDirs.flatMap(dir => readSkillsFromDir(dir, 'global'))
-  if (isSkillInstalled(skillName, globalSkills)) return true
+let installedSkillNameCache: { cwd: string; names: Set<string> } | null = null
 
-  if (cwd) {
-    const projectDirs = getProjectSkillsDirs(cwd)
-    const projectSkills = projectDirs.flatMap(dir => readSkillsFromDir(dir, 'project'))
-    if (isSkillInstalled(skillName, projectSkills)) return true
+/** Build the installed-skill name set once per scan (avoids re-reading dirs per library skill). */
+function collectInstalledSkillNames(cwd?: string): Set<string> {
+  const names = new Set<string>()
+  const add = (skill: Skill) => {
+    names.add(skill.name.toLowerCase())
+    const parts = skill.name.split(':')
+    if (parts.length === 2) names.add(parts[1].toLowerCase())
   }
+  for (const dir of getGlobalSkillsDirs()) {
+    for (const skill of readSkillsFromDir(dir, 'global')) add(skill)
+  }
+  if (cwd) {
+    for (const dir of getProjectSkillsDirs(cwd)) {
+      for (const skill of readSkillsFromDir(dir, 'project')) add(skill)
+    }
+  }
+  for (const skill of readPluginSkills(cwd)) add(skill)
+  return names
+}
 
-  const pluginSkills = readPluginSkills(cwd)
-  if (pluginSkills.some(s => {
-    const parts = s.name.split(':')
-    return s.name.toLowerCase() === skillName.toLowerCase() ||
-      (parts.length === 2 && parts[1].toLowerCase() === skillName.toLowerCase())
-  })) return true
-
-  return false
+function checkSkillInstalled(skillName: string, cwd?: string): boolean {
+  const key = cwd ?? ''
+  if (!installedSkillNameCache || installedSkillNameCache.cwd !== key) {
+    installedSkillNameCache = { cwd: key, names: collectInstalledSkillNames(cwd) }
+  }
+  return installedSkillNameCache.names.has(skillName.toLowerCase())
 }
 
 function readLocalSkillFile(
@@ -1808,6 +1871,7 @@ async function handleScanLocalLibrary(
   cwd?: string
 ): Promise<{ skills: LocalSkill[]; bundles: LocalSkillBundle[]; packs: LocalSkillPack[] }> {
   try {
+    installedSkillNameCache = null
     const allSkills: LocalSkill[] = []
     const allBundles: LocalSkillBundle[] = []
     const allPacks: LocalSkillPack[] = []

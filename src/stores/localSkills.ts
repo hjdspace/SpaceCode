@@ -96,6 +96,8 @@ export const useLocalSkillsStore = defineStore('localSkills', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
   const installingId = ref<string | null>(null)
+  /** cwd whose local library scan is already in `skills`; lets callers skip redundant rescans. */
+  const loadedCwd = ref<string | null>(null)
 
   const allDirectoryPaths = computed(() => [BUILTIN_DIR, ...customDirectories.value])
 
@@ -218,12 +220,20 @@ export const useLocalSkillsStore = defineStore('localSkills', () => {
       skills.value = data.skills || []
       bundles.value = data.bundles || []
       packs.value = data.packs || []
+      loadedCwd.value = cwd ?? ''
     } catch (err) {
       console.error('Failed to fetch local skills:', err)
       error.value = err instanceof Error ? err.message : 'Failed to fetch local skills'
     } finally {
       loading.value = false
     }
+  }
+
+  /** Skip the IPC scan when this cwd's local library is already loaded. */
+  async function ensureLocalSkills(cwd?: string) {
+    const key = cwd ?? ''
+    if (loadedCwd.value === key) return
+    await fetchLocalSkills(cwd)
   }
 
   async function installSkill(skillName: string, scope: 'global' | 'project', cwd?: string) {
@@ -367,6 +377,7 @@ export const useLocalSkillsStore = defineStore('localSkills', () => {
     loading,
     error,
     installingId,
+    loadedCwd,
     allDirectoryPaths,
     filteredSkills,
     filteredBundles,
@@ -376,6 +387,7 @@ export const useLocalSkillsStore = defineStore('localSkills', () => {
     categoryStats,
     categoriesWithCount,
     fetchLocalSkills,
+    ensureLocalSkills,
     installSkill,
     uninstallSkill,
     installBundle,

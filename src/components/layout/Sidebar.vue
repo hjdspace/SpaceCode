@@ -176,37 +176,12 @@
           <!-- PA-15 #144: Super Agent 入口已移除，Router 由侧边栏团队分区第一位行接管 -->
           <div class="feature-nav">
             <button
-              v-if="settingsStore.showSkillsManagerEntry"
               class="feature-nav-item"
-              :class="{ active: appStore.showSkillsManager }"
-              @click="handleOpenSkillsManager"
+              :class="{ active: appStore.showExtensions }"
+              @click="handleOpenExtensions"
             >
-              <Zap :size="13" />
-              <span>{{ t('sidebar.skillsManager') }}</span>
-            </button>
-            <button
-              class="feature-nav-item"
-              :class="{ active: appStore.showOldSkills }"
-              @click="handleOpenOldSkills"
-            >
-              <Wrench :size="13" />
-              <span>{{ t('sidebar.skills') }}</span>
-            </button>
-            <button
-              class="feature-nav-item"
-              :class="{ active: appStore.showAgentManager }"
-              @click="handleOpenAgents"
-            >
-              <Cpu :size="13" />
-              <span>{{ t('sidebar.agents') }}</span>
-            </button>
-            <button
-              class="feature-nav-item"
-              :class="{ active: appStore.showMCPManager }"
-              @click="handleOpenMcp"
-            >
-              <Plug :size="13" />
-              <span>MCP</span>
+              <Package :size="13" />
+              <span>{{ t('sidebar.extensions') }}</span>
             </button>
             <button
               v-if="appStore.mode === 'work'"
@@ -396,10 +371,7 @@ import {
   GitBranch,
   Search,
   FolderPlus,
-  Zap,
-  Plug,
   Activity,
-  Cpu,
   Clock,
   ListTodo,
   FolderOpen,
@@ -407,7 +379,6 @@ import {
   LayoutGrid,
   Workflow,
   Factory as FactoryIcon,
-  Wrench,
   X,
   Bot
 } from 'lucide-vue-next'
@@ -606,22 +577,8 @@ function toggleTraceViewer() {
   appStore.showTraceViewer = !appStore.showTraceViewer
 }
 
-function handleOpenSkillsManager() {
-  appStore.showOldSkills = false
-  appStore.showSkillsManager = true
-}
-
-function handleOpenOldSkills() {
-  appStore.showSkillsManager = false
-  appStore.showOldSkills = true
-}
-
-function handleOpenAgents() {
-  appStore.showAgentManager = true
-}
-
-function handleOpenMcp() {
-  appStore.showMCPManager = true  // 使用全局状态，平铺显示在 center-panel
+function handleOpenExtensions() {
+  appStore.openExtensions('skills')
 }
 
 function handleOpenCron() {

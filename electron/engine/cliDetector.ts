@@ -154,21 +154,18 @@ async function getVersion(cliPath: string): Promise<string | null> {
   }
 }
 
+/** Locate the `claude` CLI binary without probing its version. */
+export async function resolveClaudeCliPath(): Promise<string | null> {
+  let cliPath = await findInPath('claude')
+  if (!cliPath) cliPath = await checkNpmGlobal('claude-code', 'claude')
+  if (!cliPath) cliPath = scanCommonPaths('claude')
+  return cliPath
+}
+
 export async function detectInstalledCli(): Promise<CliDetectionResult> {
   debug(SCOPE, 'Starting CLI detection')
 
-  let cliPath = await findInPath('claude')
-  debug(SCOPE, 'PATH lookup result', { cliPath })
-
-  if (!cliPath) {
-    cliPath = await checkNpmGlobal('claude-code', 'claude')
-    debug(SCOPE, 'npm global check result', { cliPath })
-  }
-
-  if (!cliPath) {
-    cliPath = scanCommonPaths('claude')
-    debug(SCOPE, 'Common paths scan result', { cliPath })
-  }
+  const cliPath = await resolveClaudeCliPath()
 
   if (!cliPath) {
     info(SCOPE, 'CLI not found')

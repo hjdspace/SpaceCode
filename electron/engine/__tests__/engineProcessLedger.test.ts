@@ -26,6 +26,27 @@ vi.mock('child_process', () => ({
 }))
 vi.mock('../../infra/logger', () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }))
 
+/**
+ * killProcessTreeSync 在 win32 上走 spawnSync('taskkill')，在 POSIX 上走
+ * process.kill(pid, 'SIGKILL')。测试需要同时兼容两种平台（CI 跑 Linux、
+ * 本地常跑 Windows），所以按平台分别断言对应的杀进程调用。
+ */
+const isWin32 = process.platform === 'win32'
+const processKillSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
+
+/** 返回被「杀」过的 pid 列表，不关心底层用的是 taskkill 还是 process.kill。 */
+function getKilledPids(): number[] {
+  if (isWin32) {
+    return spawned.spawnSync.mock.calls
+      .map(c => (c[1] as string[]).join(' '))
+      .flatMap(s => {
+        const m = s.match(/(?:\/PID\s+)(\d+)/)
+        return m ? [Number(m[1])] : []
+      })
+  }
+  return processKillSpy.mock.calls.map(c => c[0] as number)
+}
+
 const ledger = await import('../engineProcessLedger')
 
 let dir = ''
@@ -262,18 +283,23 @@ describe('同步退出兜底', () => {
 
     expect(typeof handler).toBe('function')
     expect(spawned.spawnSync).not.toHaveBeenCalled()
+    if (!isWin32) expect(processKillSpy).not.toHaveBeenCalled()
 
     handler()
 
-    const killed = spawned.spawnSync.mock.calls.map(c => (c[1] as string[]).join(' '))
-    expect(killed.some(c => c.includes('801'))).toBe(true)
-    expect(killed.some(c => c.includes('802'))).toBe(true)
+    const killed = getKilledPids()
+    expect(killed).toContain(801)
+    expect(killed).toContain(802)
   })
 
   it('杀失败的进程记录必须留在磁盘上（下次启动再收）', () => {
     ledger.configureEngineProcessLedger({ dir, enableWatchdog: false })
     ledger.recordEngineProcess({ pid: 803, sessionId: 's1', startedAtMs: 1 })
-    spawned.spawnSync.mockReturnValueOnce({ status: 1 })
+    if (isWin32) {
+      spawned.spawnSync.mockReturnValueOnce({ status: 1 })
+    } else {
+      processKillSpy.mockImplementationOnce(() => { throw new Error('EPERM') })
+    }
     const handler = ledger.installEngineProcessExitGuard()
 
     handler()

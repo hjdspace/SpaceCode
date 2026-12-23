@@ -68,8 +68,10 @@ export const skills = {
     (electronAPI?.skills?.saveSkill(skill, content) || Promise.resolve(null)) as Promise<{ skill: Skill } | null>,
   deleteSkill: (filePath: string): Promise<void> =>
     electronAPI?.skills?.deleteSkill(filePath) || Promise.resolve(),
-  searchMarketplace: (query: string): Promise<{ skills: MarketplaceSkill[] }> =>
-    (electronAPI?.skills?.searchMarketplace(query) || Promise.resolve({ skills: [] })) as Promise<{ skills: MarketplaceSkill[] }>,
+  setSkillEnabled: (filePath: string, enabled: boolean, cwd?: string): Promise<{ success: boolean; filePath: string; enabled: boolean }> =>
+    (electronAPI?.skills?.setSkillEnabled(filePath, enabled, cwd) || Promise.resolve({ success: false, filePath, enabled })) as Promise<{ success: boolean; filePath: string; enabled: boolean }>,
+  searchMarketplace: (query: string): Promise<{ skills: MarketplaceSkill[]; fallback?: boolean }> =>
+    (electronAPI?.skills?.searchMarketplace(query) || Promise.resolve({ skills: [] })) as Promise<{ skills: MarketplaceSkill[]; fallback?: boolean }>,
   installMarketplaceSkill: (source: string, skillId: string, global: boolean, cwd?: string): Promise<{ success: boolean; logs: string[]; installPath?: string; error?: string }> =>
     // type-assertion: electronAPI 面向 IPC 透传声明为 unknown，主进程返回 { success, logs, installPath?, error? }
     (electronAPI?.skills?.installMarketplaceSkill(source, skillId, global, cwd) || Promise.resolve({ success: false })) as Promise<{ success: boolean; logs: string[]; installPath?: string; error?: string }>,

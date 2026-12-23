@@ -83,6 +83,7 @@ import { warn, error as logError } from '../../infra/logger'
 import {
   MCP_CONFIG_PATH,
   buildEnabledMcpConfig,
+  loadClaudeUserMcpServers,
   loadMcpConfig,
   saveMcpConfig,
 } from '../mcpConfigStore'
@@ -456,5 +457,57 @@ describe('buildEnabledMcpConfig — handshake budget flag', () => {
     expect(resolver.usesPackageManagerLauncher).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'stdio', command: 'npx' }),
     )
+  })
+})
+
+describe('loadClaudeUserMcpServers', () => {
+  it('reads mcpServers from ~/.claude.json and marks entries read-only', () => {
+    const home = path.join(store.userData, 'home-a')
+    store.files.set(
+      path.join(home, '.claude.json'),
+      JSON.stringify({ mcpServers: { codegraph: { command: 'codegraph', args: ['serve'] } } }),
+    )
+
+    expect(loadClaudeUserMcpServers(home)).toEqual({
+      codegraph: {
+        command: 'codegraph',
+        args: ['serve'],
+        enabled: true,
+        _source: 'claude.json',
+      },
+    })
+  })
+
+  it('merges ~/.claude/settings.json and ~/.claude/mcp.json, first definition wins', () => {
+    const home = path.join(store.userData, 'home-b')
+    store.files.set(
+      path.join(home, '.claude.json'),
+      JSON.stringify({ mcpServers: { shared: { command: 'from-claude-json' } } }),
+    )
+    store.files.set(
+      path.join(home, '.claude', 'settings.json'),
+      JSON.stringify({
+        mcpServers: {
+          shared: { command: 'from-settings' },
+          remote: { type: 'http', url: 'https://example.com/mcp' },
+        },
+      }),
+    )
+    store.files.set(
+      path.join(home, '.claude', 'mcp.json'),
+      JSON.stringify({ local: { command: 'flat-mcp' } }),
+    )
+
+    const servers = loadClaudeUserMcpServers(home)
+    expect(servers.shared.command).toBe('from-claude-json')
+    expect(servers.remote).toMatchObject({ url: 'https://example.com/mcp', _source: 'claude.json' })
+    expect(servers.local.command).toBe('flat-mcp')
+  })
+
+  it('ignores corrupt files instead of throwing', () => {
+    const home = path.join(store.userData, 'home-c')
+    store.files.set(path.join(home, '.claude.json'), '{broken')
+
+    expect(loadClaudeUserMcpServers(home)).toEqual({})
   })
 })

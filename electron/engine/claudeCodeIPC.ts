@@ -18,7 +18,7 @@ import {
 } from './cliDetector'
 import { proxyManager } from '../infra/proxyManager'
 import { probeMcpServer, type McpProbeConfig, type McpProbeResult } from '../tools/mcpProbe'
-import { loadMcpConfig, saveMcpConfig, buildEnabledMcpConfig, type PersistedMcpServer } from '../tools/mcpConfigStore'
+import { loadMcpConfig, loadClaudeUserMcpServers, saveMcpConfig, buildEnabledMcpConfig, type PersistedMcpServer } from '../tools/mcpConfigStore'
 import { findCuaDriverBinary, getCuaDriverVersion } from '../tools/cuaDriverService'
 import {
   detectBuiltinFromConfig,
@@ -393,8 +393,10 @@ ipcMain.handle('mcp:checkDependency', async (_, command: string) => {
   // --mcp-config 注入路径复用，避免两边各自实现导致行为分歧。
 
   ipcMain.handle('mcp:getServers', async () => {
-    const servers = loadMcpConfig()
-    return { mcpServers: servers }
+    // 合并用户级 ~/.claude* 配置只用于页面展示与工具探测；SpaceCode 托管配置优先。
+    const managed = loadMcpConfig()
+    const claudeUser = loadClaudeUserMcpServers()
+    return { mcpServers: { ...claudeUser, ...managed } }
   })
 
   ipcMain.handle('mcp:addServer', async (_event, name: string, server: PersistedMcpServer) => {
@@ -406,7 +408,11 @@ ipcMain.handle('mcp:checkDependency', async (_, command: string) => {
   })
 
   ipcMain.handle('mcp:updateServers', async (_event, servers: Record<string, PersistedMcpServer>) => {
-    saveMcpConfig(servers)
+    // 用户级 ~/.claude.json 的只读条目不能落进 mcp-servers.json，否则会被重复注入。
+    const managed = Object.fromEntries(
+      Object.entries(servers).filter(([, server]) => server?._source !== 'claude.json'),
+    )
+    saveMcpConfig(managed)
     await syncPiMcpIfPiSelected('updateServers')
     return { success: true }
   })

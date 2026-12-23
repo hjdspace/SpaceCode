@@ -669,6 +669,8 @@ describe('mcp 内置预设本地化（启用即后台一次性安装）', () => 
       command: 'uvx',
       args: ['cdp-bridge@latest'],
     })
+    // 传给 IPC 的参数必须可被结构化克隆（不能带 Vue 响应式 Proxy）
+    expect(() => structuredClone(mocks.localizeBuiltin.mock.calls[0][1])).not.toThrow()
 
     // 用户自建的 npx 条目不归内置预设管，不该被装上机器
     mocks.localizeBuiltin.mockClear()
@@ -699,14 +701,14 @@ describe('mcp 内置预设本地化（启用即后台一次性安装）', () => 
     expect(mocks.localizeBuiltin).not.toHaveBeenCalled()
   })
 
-  it('already-local 只标记，不重复 probe 一遍', async () => {
+  it('already-local 标记已本地化并 probe 一次，让面板直接看到工具列表', async () => {
     mocks.localizeBuiltin.mockResolvedValue({ status: 'already-local' })
     const store = await loadStore()
     store.servers = { 'cdp-bridge': builtinCdp() }
 
     await store.toggleServerEnabled('cdp-bridge', true)
     await vi.waitFor(() => expect(store.localizedPresets['cdp-bridge']).toBe(true))
-    expect(mocks.probeServer).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(mocks.probeServer).toHaveBeenCalledTimes(1))
   })
 
   it('装失败保持静默：不写 installError、不 probe、开关状态一个字不改', async () => {

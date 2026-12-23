@@ -12,6 +12,7 @@
 import { app } from 'electron'
 import { existsSync, readFileSync, writeFileSync, statSync } from 'fs'
 import { join } from 'path'
+import { homedir } from 'os'
 import { warn, error as logError } from '../infra/logger'
 import { builtinNameFromServerKey, resolveBuiltinMcp, usesPackageManagerLauncher } from './mcpConfigResolver'
 
@@ -97,6 +98,47 @@ export function loadMcpConfig(): Record<string, PersistedMcpServer> {
     warn('McpConfigStore', `Failed to load config: ${e}`)
     return {}
   }
+}
+
+/**
+ * 读取用户级 Claude 配置里的 MCP 服务器（只读展示用）。
+ *
+ * 支持 `~/.claude.json` 的顶层 `mcpServers`、`~/.claude/settings.json` 的
+ * `mcpServers` 以及 `~/.claude/mcp.json`（嵌套或扁平格式）。这些条目由 Claude Code
+ * CLI 自己发现，SpaceCode 不通过 --mcp-config 重复注入，也不写入 mcp-servers.json。
+ */
+export function loadClaudeUserMcpServers(homeDir: string = homedir()): Record<string, PersistedMcpServer> {
+  const result: Record<string, PersistedMcpServer> = {}
+  const candidates = [
+    join(homeDir, '.claude.json'),
+    join(homeDir, '.claude', 'settings.json'),
+    join(homeDir, '.claude', 'mcp.json'),
+  ]
+
+  for (const filePath of candidates) {
+    try {
+      if (!existsSync(filePath)) continue
+      const raw = JSON.parse(readFileSync(filePath, 'utf-8'))
+      if (!raw || typeof raw !== 'object') continue
+      const nested = raw.mcpServers && typeof raw.mcpServers === 'object' && !Array.isArray(raw.mcpServers)
+        ? raw.mcpServers
+        : filePath.endsWith('mcp.json')
+          ? raw
+          : null
+      if (!nested || typeof nested !== 'object') continue
+      for (const [name, value] of Object.entries(nested as Record<string, unknown>)) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+        if (name === 'mcpServers' || result[name]) continue
+        const entry = value as PersistedMcpServer
+        // 顶层 Claude 配置不保存 enabled 字段，展示时默认启用
+        result[name] = { ...entry, enabled: entry.enabled !== false, _source: 'claude.json' }
+      }
+    } catch (e) {
+      warn('McpConfigStore', `Failed to load Claude user MCP config (${filePath}): ${e}`)
+    }
+  }
+
+  return result
 }
 
 /** 写回 MCP 配置文件（覆盖式） */

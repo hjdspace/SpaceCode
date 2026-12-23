@@ -17,19 +17,19 @@
       />
       <template v-else>
         <Sidebar
-          v-if="!appStore.showSkillsManager && !appStore.showOldSkills"
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && !appStore.showExtensions"
           :collapsed="appStore.sidebarCollapsed"
           :style="{ width: appStore.sidebarCollapsed ? '48px' : leftWidth + 'px' }"
         />
         <!-- H5 模式侧边栏遮罩层 — 点击关闭侧边栏
              z-index 层级：遮罩层 150 位于主内容之上，侧边栏 200 之下 -->
         <div
-          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && h5Mode && !appStore.sidebarCollapsed"
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && !appStore.showExtensions && h5Mode && !appStore.sidebarCollapsed"
           class="h5-sidebar-overlay"
           @click="appStore.sidebarCollapsed = true"
         ></div>
         <div
-          v-if="!appStore.showSkillsManager && !appStore.showOldSkills"
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && !appStore.showExtensions"
           class="resize-handle vertical"
           @mousedown="startLeftResize"
           :class="{ active: isLeftResizing }"
@@ -38,6 +38,10 @@
         <div class="center-panel" :class="{ 'has-info-panel': infoPanelDocked }" v-show="!appStore.infoPanelFullscreen">
           <OnboardingBanner v-if="!appStore.showSettings" />
           <div class="center-content">
+            <!-- KeepAlive: 离开扩展页后保留面板实例，回到技能库/MCP/插件不重新扫描 -->
+            <KeepAlive>
+              <ExtensionsPage v-if="appStore.showExtensions" />
+            </KeepAlive>
             <SkillsManager v-if="appStore.showSkillsManager" />
             <OldSkillsManager v-else-if="appStore.showOldSkills" />
             <AgentManager v-else-if="appStore.showAgentManager" />
@@ -70,13 +74,13 @@
           </div>
         </div>
         <div
-          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && appStore.infoPanelVisible && !appStore.infoPanelFullscreen"
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && !appStore.showExtensions && appStore.infoPanelVisible && !appStore.infoPanelFullscreen"
           class="resize-handle vertical panel-divider"
           @mousedown="startRightResize"
           :class="{ active: isRightResizing }"
         ></div>
         <InfoPanel
-          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && (appStore.infoPanelVisible || appStore.infoPanelTabs.length > 0)"
+          v-if="!appStore.showSkillsManager && !appStore.showOldSkills && !appStore.showExtensions && (appStore.infoPanelVisible || appStore.infoPanelTabs.length > 0)"
           v-show="appStore.infoPanelVisible"
           :class="{ 'info-panel-fullscreen': appStore.infoPanelFullscreen, 'info-panel-docked': infoPanelDocked }"
           :style="appStore.infoPanelFullscreen ? undefined : { width: rightWidth + 'px' }"
@@ -169,6 +173,7 @@ const SkillsManager = defineAsyncComponent({
   loadingComponent: AsyncLoadingState,
   delay: 0,
 })
+const ExtensionsPage = lazyPage(() => import('./components/extensions/ExtensionsPage.vue'))
 const loadOldSkills = () => import('./components/skills/SkillsManager.vue')
 const OldSkillsManager = defineAsyncComponent({
   loader: loadOldSkills,
@@ -215,15 +220,15 @@ const changelogVersion = ref('')
 
 // 事件处理函数（提升到组件作用域，供 onMounted/onUnmounted 使用）
 const handleOpenSkillsManager = () => {
-  appStore.showSkillsManager = true
+  appStore.openExtensions('skills')
 }
 
 const handleOpenOldSkills = () => {
-  appStore.showOldSkills = true
+  appStore.openExtensions('skills')
 }
 
 const handleOpenMCPManager = () => {
-  appStore.showMCPManager = true
+  appStore.openExtensions('mcp')
 }
 
 let removeNotificationClickListener: (() => void) | undefined
@@ -323,7 +328,8 @@ const infoPanelDocked = computed(() =>
   appStore.infoPanelVisible &&
   !appStore.infoPanelFullscreen &&
   !appStore.showSkillsManager &&
-  !appStore.showOldSkills
+  !appStore.showOldSkills &&
+  !appStore.showExtensions
 )
 
 // 退出全屏时恢复全屏前的面板宽度

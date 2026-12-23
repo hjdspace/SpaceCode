@@ -54,6 +54,7 @@ interface SkillDto {
   content: string
   source: string
   filePath: string
+  enabled?: boolean
   paths?: string[]
 }
 
@@ -190,6 +191,52 @@ describe('skills:getBundledSkills', () => {
 
     expect(loop?.content).toContain('# /loop')
     expect(loop?.content).not.toBe('# Skill')
+  })
+})
+
+describe('skills:setSkillEnabled — disable marker suffix', () => {
+  it('lists disabled directory and flat-file skills with enabled=false and renames on toggle', async () => {
+    const dirSkill = join(home, '.claude', 'skills', 'paused')
+    writeSkill(dirSkill, '---\nname: paused\ndescription: d\n---')
+    mkdirSync(join(home, '.claude', 'commands'), { recursive: true })
+    writeFileSync(join(home, '.claude', 'commands', 'legacy-off.md.disabled'), '---\nname: legacy-off\ndescription: d\n---', 'utf-8')
+
+    const before = await invoke<{ skills: SkillDto[] }>('skills:getSkills')
+    const byName = Object.fromEntries(before.skills.map((s) => [s.name, s]))
+    expect(byName.paused.enabled).toBe(true)
+    expect(byName['legacy-off'].enabled).toBe(false)
+    expect(byName['legacy-off'].filePath).toBe(join(home, '.claude', 'commands', 'legacy-off.md.disabled'))
+
+    const disabled = await invoke<{ success: boolean; filePath: string; enabled: boolean }>(
+      'skills:setSkillEnabled',
+      join(dirSkill, 'SKILL.md'),
+      false,
+    )
+    expect(disabled).toEqual({ success: true, filePath: join(dirSkill, 'SKILL.md.disabled'), enabled: false })
+    expect(existsSync(join(dirSkill, 'SKILL.md.disabled'))).toBe(true)
+    expect(existsSync(join(dirSkill, 'SKILL.md'))).toBe(false)
+
+    const afterDisable = await invoke<{ skills: SkillDto[] }>('skills:getSkills')
+    const pausedAfter = afterDisable.skills.find((s) => s.name === 'paused')
+    expect(pausedAfter?.enabled).toBe(false)
+    expect(pausedAfter?.filePath).toBe(join(dirSkill, 'SKILL.md.disabled'))
+
+    const enabledAgain = await invoke<{ success: boolean; filePath: string; enabled: boolean }>(
+      'skills:setSkillEnabled',
+      join(dirSkill, 'SKILL.md.disabled'),
+      true,
+    )
+    expect(enabledAgain).toEqual({ success: true, filePath: join(dirSkill, 'SKILL.md'), enabled: true })
+    expect(existsSync(join(dirSkill, 'SKILL.md'))).toBe(true)
+  })
+
+  it('rejects builtin and out-of-scope paths', async () => {
+    await expect(invoke('skills:setSkillEnabled', 'builtin://debug', false)).rejects.toThrow(
+      'Built-in skills cannot be disabled',
+    )
+    await expect(invoke('skills:setSkillEnabled', join(home, 'outside', 'SKILL.md'), false)).rejects.toThrow(
+      'Skill file is outside managed skill directories',
+    )
   })
 })
 

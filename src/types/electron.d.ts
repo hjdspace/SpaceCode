@@ -355,6 +355,7 @@ export interface ElectronSkillsAPI {
   createSkill: (name: string, scope: string, content: string, cwd?: string) => Promise<unknown>
   saveSkill: (skill: unknown, content: string) => Promise<unknown>
   deleteSkill: (filePath: string) => Promise<void>
+  setSkillEnabled: (filePath: string, enabled: boolean, cwd?: string) => Promise<{ success: boolean; filePath: string; enabled: boolean }>
   searchMarketplace: (query: string) => Promise<unknown>
   installMarketplaceSkill: (source: string, skillId: string, global: boolean, cwd?: string) => Promise<unknown>
   uninstallMarketplaceSkill: (skillName: string, global: boolean, cwd?: string) => Promise<void>
@@ -368,6 +369,15 @@ export interface ElectronSkillsAPI {
   getCustomDirs: () => Promise<unknown>
   addCustomDir: (dirPath: string) => Promise<void>
   removeCustomDir: (dirPath: string) => Promise<void>
+}
+
+export interface ElectronPluginsAPI {
+  list: (cwd?: string) => Promise<unknown>
+  install: (pluginId: string, scope: 'user' | 'project' | 'local', cwd?: string) => Promise<unknown>
+  uninstall: (pluginId: string, scope: 'user' | 'project' | 'local', cwd?: string) => Promise<unknown>
+  enable: (pluginId: string, scope?: 'user' | 'project' | 'local', cwd?: string) => Promise<unknown>
+  disable: (pluginId: string, scope?: 'user' | 'project' | 'local', cwd?: string) => Promise<unknown>
+  addMarketplace: (source: string) => Promise<unknown>
 }
 
 export interface ElectronAgentsAPI {
@@ -585,6 +595,7 @@ export interface ElectronAPI {
   browserUse: ElectronBrowserUseAPI
   skills: ElectronSkillsAPI
   agents: ElectronAgentsAPI
+  plugins: ElectronPluginsAPI
   mobile: ElectronMobileAPI
   h5Access: ElectronH5AccessAPI
   rtk: ElectronRtkAPI

@@ -36,6 +36,22 @@ let resizeObserver: ResizeObserver | null = null
 let contextmenuHandler: ((e: Event) => void) | null = null
 
 /**
+ * 仅在容器真实可见且有尺寸时 fit。
+ * 隐藏容器（v-show 切 tab / 0 尺寸宿主）里 getComputedStyle 读到的是百分比
+ * （100% 被 parseInt 成 100），fitAddon 会算出极小行列并 resize pty；
+ * ConPTY 重排会清屏重绘，导致切回 tab 后终端历史内容丢失。
+ */
+function fitIfVisible() {
+  const el = containerRef.value
+  if (!el || el.clientWidth === 0 || el.clientHeight === 0) return
+  try {
+    fitAddon?.fit()
+  } catch (e) {
+    // Ignore fit errors
+  }
+}
+
+/**
  * 从剪贴板读取文本并粘贴到终端
  */
 async function pasteFromClipboard() {
@@ -109,11 +125,7 @@ async function initTerminal() {
 
     await nextTick()
     setTimeout(() => {
-      try {
-        fitAddon?.fit()
-      } catch (e) {
-        // Ignore fit errors
-      }
+      fitIfVisible()
     }, 50)
 
     // 右键菜单：有选区时复制，无选区时粘贴
@@ -182,11 +194,7 @@ async function initTerminal() {
     })
 
     resizeObserver = new ResizeObserver(() => {
-      try {
-        fitAddon?.fit()
-      } catch (e) {
-        // Ignore fit errors during resize
-      }
+      fitIfVisible()
     })
     resizeObserver.observe(containerRef.value)
 
@@ -194,6 +202,8 @@ async function initTerminal() {
     if (isReconnect && terminalId) {
       setTimeout(() => {
         try {
+          const el = containerRef.value
+          if (!el || el.clientWidth === 0 || el.clientHeight === 0) return
           const cols = terminal?.cols
           const rows = terminal?.rows
           if (cols && rows && terminalId) {

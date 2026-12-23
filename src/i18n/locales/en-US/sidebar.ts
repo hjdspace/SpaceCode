@@ -6,6 +6,7 @@ export default {
   terminal: 'Terminal',
   settings: 'Settings',
   mcpManager: 'MCP Manager',
+  extensions: 'Extensions',
   skillsManager: 'Skills Manager',
   skills: 'Skills',
   threads: 'THREADS',
