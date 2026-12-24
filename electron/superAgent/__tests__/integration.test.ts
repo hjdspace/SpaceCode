@@ -981,9 +981,10 @@ describe('T14 错误码与双语核验', () => {
     expect(
       await codeOf(() => service.workerReport(REPO, { text: '没有报告块的普通消息' })),
     ).toBe('reportMissing')
-    const twoBlocks = [reportText(a.assignmentId, 'rep-1'), reportText(a.assignmentId, 'rep-2')].join(
-      '\n',
-    )
+    const twoBlocks = [
+      reportText(a.assignmentId, 'rep-1'),
+      reportText('assignment-other', 'rep-2'),
+    ].join('\n')
     expect(await codeOf(() => service.workerReport(REPO, { text: twoBlocks }))).toBe(
       'reportNotUnique',
     )
@@ -1158,5 +1159,112 @@ describe('P3 分析票依赖计划展开', () => {
     h.release(firstLaunch.assignmentId)
     await waitUntil(() => h.launches.some((launch) => launch.ticketId === second!.ticketId))
     expect(h.launches.filter((launch) => launch.ticketId === second!.ticketId)).toHaveLength(1)
+  })
+
+  it('expands the plan when the worker message carries progress and final reports', async () => {
+    const h = makeHarness({ userDataDir })
+    const source = 'https://github.com/o/r/issues 列表里有两个 issue 待处理'
+    const analysis = h.service.dispatch(REPO, {
+      requestId: 'plan-multi-report',
+      title: '分析 issue 列表',
+      text: source,
+      actor: 'alice',
+      planning: true,
+    })
+    await waitUntil(() => h.launches.length === 1)
+
+    const planFence = [
+      `\`\`\`${SUPER_AGENT_PLAN_FENCE}`,
+      JSON.stringify({
+        version: 1,
+        items: [
+          { ref: 'i12', title: '处理 #12', scope: 'https://github.com/o/r/issues 列表中的 #12' },
+          {
+            ref: 'i15',
+            title: '处理 #15',
+            scope: 'https://github.com/o/r/issues 列表中的 #15',
+            dependsOn: ['i12'],
+          },
+        ],
+      }),
+      '```',
+    ].join('\n')
+
+    h.service.workerReport(REPO, {
+      text: [
+        reportText(analysis.assignmentId, 'rep-progress', { kind: 'progress', summary: '分析中' }),
+        reportText(analysis.assignmentId, 'rep-final', { kind: 'ready', summary: '分析完成' }),
+        planFence,
+      ].join('\n\n'),
+    })
+
+    const cards = h.service.tickets(REPO).tickets
+    expect(cards).toHaveLength(3)
+    expect(cards.find((card) => card.title === '处理 #12')).toBeDefined()
+  })
+
+  it('accepts plan scopes enumerated from an authorized issue-list URL', async () => {
+    const h = makeHarness({ userDataDir })
+    const source =
+      'https://github.com/o/r/issues 这个目录里有两个 issue 待处理，请依次处理并关闭'
+    const analysis = h.service.dispatch(REPO, {
+      requestId: 'plan-list-source',
+      title: '分析 issue 列表依赖',
+      text: source,
+      actor: 'alice',
+      planning: true,
+    })
+    await waitUntil(() => h.launches.length === 1)
+
+    const planFence = [
+      `\`\`\`${SUPER_AGENT_PLAN_FENCE}`,
+      JSON.stringify({
+        version: 1,
+        items: [
+          { ref: 'i12', title: '处理 #12', scope: 'https://github.com/o/r/issues 列表中的 #12' },
+          {
+            ref: 'i15',
+            title: '处理 #15',
+            scope: 'https://github.com/o/r/issues 列表中的 #15',
+            dependsOn: ['i12'],
+          },
+        ],
+      }),
+      '```',
+    ].join('\n')
+    h.service.workerReport(REPO, {
+      text: `${reportText(analysis.assignmentId, 'rep-list-plan', {
+        kind: 'ready',
+        summary: '依赖已分析',
+      })}\n\n${planFence}`,
+    })
+
+    const cards = h.service.tickets(REPO).tickets
+    expect(cards).toHaveLength(3)
+    expect(cards.find((card) => card.title === '处理 #12')).toBeDefined()
+  })
+
+  it('accepts a planning ticket report without a plan instead of failing the status request', async () => {
+    const h = makeHarness({ userDataDir })
+    const analysis = h.service.dispatch(REPO, {
+      requestId: 'plan-no-plan',
+      title: '分析 issue 依赖',
+      text: '处理 https://github.com/o/r/issues/12',
+      actor: 'alice',
+      planning: true,
+    })
+    await waitUntil(() => h.launches.length === 1)
+
+    // 补状态报告只带 Report、不带 plan：报告必须生效，且不展开任何工单
+    h.service.workerReport(REPO, {
+      text: reportText(analysis.assignmentId, 'rep-status', {
+        kind: 'ready',
+        summary: '分析完成，但没有产出计划',
+      }),
+    })
+
+    const cards = h.service.tickets(REPO).tickets
+    expect(cards).toHaveLength(1)
+    expect(cards[0]).toMatchObject({ ticketId: analysis.ticketId, state: 'review' })
   })
 })

@@ -40,6 +40,7 @@
           :session-id="mirror.sessionId"
           :loading="mirror.running"
           :readonly="!isTakenOver"
+          bubble-user-messages
           @tool-submit="handleToolSubmit"
           @tool-skip="handleToolSkip"
         />

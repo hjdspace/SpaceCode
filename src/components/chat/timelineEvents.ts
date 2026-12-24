@@ -34,6 +34,8 @@ export interface TimelineEvent {
   icon: Component
   label: string
   content: string
+  /** 文本事件来自哪条消息；观察面板据此把 Router 的任务消息渲染成气泡。 */
+  role?: Message['role']
   /** 工具事件只存身份，toolCall 本体在渲染时从 messages 解析 —— 缓存里存对象引用会握住被替换掉的旧 input */
   toolCallId?: string
   /** reasoning 事件的耗时（秒）。工具耗时由 toolCall 实时计算，不进缓存 */
@@ -350,6 +352,8 @@ export function createTimelineEventsBuilder(
               icon: markRaw(MessageCircle),
               label: ctx.translate('timeline.response'),
               content: event.content || '',
+              role: msg.role,
+              messageId: msg.id,
             })
             continue
           }
@@ -416,6 +420,8 @@ export function createTimelineEventsBuilder(
             icon: markRaw(MessageCircle),
             label: ctx.translate('timeline.response'),
             content: msg.content,
+            role: msg.role,
+            messageId: msg.id,
           })
         }
       }

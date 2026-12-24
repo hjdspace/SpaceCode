@@ -36,6 +36,34 @@ function textContents(wrapper: ReturnType<typeof mount>) {
 describe('AgentTimeline timelineEvents 归一化', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
+  it('renders the Router assignment as a labeled user bubble when asked', () => {
+    const msg: Message = {
+      id: 'm1',
+      role: 'user',
+      content: '分析两个 issue 并产出执行计划',
+      timestamp: Date.now(),
+    }
+    const wrapper = mount(AgentTimeline, {
+      props: { messages: [msg], loading: false, bubbleUserMessages: true },
+      global: { stubs: STUBS },
+    })
+
+    expect(wrapper.find('.event-text-content--user').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="timeline-user-author"]').text()).toBe('Router')
+  })
+
+  it('keeps ordinary timeline text unbubbled when bubbleUserMessages is not set', () => {
+    const msg: Message = {
+      id: 'm1',
+      role: 'user',
+      content: '普通用户消息',
+      timestamp: Date.now(),
+    }
+    const wrapper = mountTimeline([msg])
+    expect(wrapper.find('.event-text-content--user').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="timeline-user-author"]').exists()).toBe(false)
+  })
+
   it('把兼容层按帧切碎的相邻 text 事件合并成一个 Markdown 文档', () => {
     // 复现网关每个 content 分片都回传 reasoning_content:"" 时的形状：
     // 一段答复被切成 3 个 text 块，块之间夹着 2 个空 thinking 块。

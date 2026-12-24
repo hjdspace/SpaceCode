@@ -169,7 +169,13 @@ describe('workerReport 严格接缝', () => {
 
     const cases: Array<[string, string]> = [
       ['没有报告块的普通消息', 'reportMissing'],
-      [`\`\`\`${SUPER_AGENT_REPORT_FENCE}\n{}\n\`\`\`\n\`\`\`${SUPER_AGENT_REPORT_FENCE}\n{}\n\`\`\``, 'reportNotUnique'],
+      [
+        [
+          `\`\`\`${SUPER_AGENT_REPORT_FENCE}\n${JSON.stringify({ assignmentId: 'assignment-a', reportId: 'r1', kind: 'ready', summary: 'a' })}\n\`\`\``,
+          `\`\`\`${SUPER_AGENT_REPORT_FENCE}\n${JSON.stringify({ assignmentId: 'assignment-b', reportId: 'r2', kind: 'ready', summary: 'b' })}\n\`\`\``,
+        ].join('\n'),
+        'reportNotUnique',
+      ],
       [`\`\`\`${SUPER_AGENT_REPORT_FENCE}\n{oops}\n\`\`\``, 'reportUnparsable'],
       [`\`\`\`${SUPER_AGENT_REPORT_FENCE}\n[]\n\`\`\``, 'reportInvalid'],
     ]

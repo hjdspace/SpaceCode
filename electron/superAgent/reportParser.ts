@@ -1,16 +1,19 @@
 /**
  * Report 严格 JSON 块解析（T06 #76）。
  *
- * Worker 消息中必须携带唯一的 ```super-agent:report 围栏块；块内是一份 JSON
+ * Worker 消息必须携带至少一个 ```super-agent:report 围栏块；块内是一份 JSON
  * 对象，必填 assignmentId/reportId/kind/summary，可选 details/artifacts/
  * question/askedBy/answers，progress 类专属 currentTool/toolCalls/elapsedMs。
  *
  * 严格校验：未知字段、非对象 JSON、恶意嵌套、类型不符、progress 专属字段
  * 出现在其他 kind 上一律按协议失败拒绝，抛稳定错误码（refused 类）：
  *   reportMissing    — 没有报告块（turn 结束协议失败的判定交给 Executor）
- *   reportNotUnique   — 报告块不唯一
+ *   reportNotUnique   — 同一消息里出现不同 assignmentId 的报告块
  *   reportUnparsable  — JSON 无法解析
  *   reportInvalid     — 字段缺失/类型不符/越权字段
+ *
+ * 同一 assignmentId 的多个块按顺序取最后一份非 progress（模型常在一条消息里
+ * 先写 progress、再写最终 Report）；重复的最终块也以最后一份为准。
  * 解析成功时保留原文块（raw）供审计；assignmentId 归属/状态迁移由 Domain 校验。
  */
 import type { SuperAgentReportKind } from './model'
@@ -190,12 +193,35 @@ export function findSuperAgentReportBlocks(text: string): string[] {
 }
 
 /**
- * 解析整条 Worker 消息：0 个报告块 → reportMissing；多于 1 个 →
- * reportNotUnique；恰好 1 个 → 严格校验后返回解析结果。
+ * 解析整条 Worker 消息。
+ *
+ * 模型经常在一条消息里先写一份 progress、再写最终 Report；严格按"只能有一个块"
+ * 会把整轮判成协议失败，连同一消息里的 plan 也一起丢掉。这里的口径是：
+ *  - 0 个块 → reportMissing；
+ *  - 每个块都严格校验（坏块仍然失败）；
+ *  - 不同 assignmentId 的块 → reportNotUnique（跨执行的事实不可猜）；
+ *  - 同一执行内以**最后一份非 progress** 为准，没有最终报告时用最后一份 progress。
+ *
+ * 这样重复/分段的同执行报告不会阻断收尾，真正冲突的跨执行报告仍然被拒。
  */
 export function parseSuperAgentReportText(text: string): ParsedSuperAgentReport {
   const blocks = findSuperAgentReportBlocks(text)
   if (blocks.length === 0) throw superAgentError('reportMissing')
-  if (blocks.length > 1) throw superAgentError('reportNotUnique')
-  return parseSuperAgentReportBlock(blocks[0])
+
+  const parsed: ParsedSuperAgentReport[] = []
+  blocks.forEach((raw, index) => {
+    try {
+      parsed.push(parseSuperAgentReportBlock(raw))
+    } catch (err) {
+      // 末尾块坏掉 = 最新状态不可读，必须失败；中间坏块只是被最终报告覆盖的
+      // 中间产物，丢掉它继续读后面的最终 Report。
+      if (index === blocks.length - 1) throw err
+    }
+  })
+
+  const assignmentIds = new Set(parsed.map((report) => report.assignmentId))
+  if (assignmentIds.size > 1) throw superAgentError('reportNotUnique')
+
+  const finals = parsed.filter((report) => report.kind !== 'progress')
+  return finals.length > 0 ? finals[finals.length - 1]! : parsed[parsed.length - 1]!
 }

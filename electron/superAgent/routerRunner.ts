@@ -397,16 +397,12 @@ export function createSuperAgentRouterRunner(
         if (route.kind === 'accept') {
           if (sourceText === null) throw superAgentError('routeInvalid', { field: 'sourceRequestId' })
           let goal = sourceText
-          // 气泡只展示任务本身：当前人消息或它引用的那条原话，不把宿主拼的
-          // "前文人消息" JSON 带进 Worker 面板。
-          let displayText = sourceText
           if (route.sourceRequestId) {
             const sourceIndex = turnSources.findIndex((source) => source.requestId === route.sourceRequestId)
             if (sourceIndex < 0) throw superAgentError('routeInvalid', { field: 'sourceRequestId' })
             const source = turnSources[sourceIndex]!
             const followups = turnSources.slice(sourceIndex + 1)
             goal = source.text
-            displayText = source.text
             if (followups.length) {
               goal += `\n\n## 后续人消息（按时间排序，保留补充、撤回与范围约束）\n\n${JSON.stringify(followups)}`
             }
@@ -417,7 +413,9 @@ export function createSuperAgentRouterRunner(
             requestId,
             title: route.title,
             text: goal,
-            displayText: route.note ? `${displayText}\n\n${route.note}` : displayText,
+            // Worker 面板展示 Router 理解后的任务，不是人的原话；原文仍在
+            // `text`/工单目标里，Worker 模型照常拿到。
+            displayText: route.note ? `${route.title}\n\n${route.note}` : route.title,
             note: route.note,
             model: selectedModel ?? undefined,
             ...(route.resumeTicketId !== undefined ? { resumeTicketId: route.resumeTicketId } : {}),

@@ -186,6 +186,8 @@ describe('createSuperAgentRouterRunner route protocol', () => {
       title: '改保存按钮文案',
       // 目标是人说的那句话；Router 写的只有旁注
       text: '把设置页的保存按钮文案改成"保存"，顺手补个测试',
+      // Worker 面板气泡展示 Router 理解后的任务（标题 + 旁注），不是人的原话
+      displayText: '改保存按钮文案\n\n文案与测试一起做',
       note: '文案与测试一起做',
       requestId: `route:${SESSION}:${EPOCH}:1:0`,
     })

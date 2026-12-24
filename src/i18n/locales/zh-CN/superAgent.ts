@@ -31,7 +31,7 @@ export default {
     notAnswerable: '这条消息没有被认领为问题答案',
     invalidAnswer: '回答内容不能为空',
     reportMissing: 'Worker 消息中没有结构化报告块',
-    reportNotUnique: 'Worker 消息中的报告块不唯一',
+    reportNotUnique: 'Worker 消息中的报告块属于不同执行',
     reportUnparsable: '报告块不是合法 JSON',
     reportInvalid: '报告块字段不合法',
     routeNotUnique: 'Router 回复中的路由块不唯一',
@@ -226,6 +226,7 @@ export default {
     composerPlaceholder: '向此 Worker 输入指令…',
     generation: '第 {n} 代',
     emptyHint: 'Worker 镜像暂不可用',
+    routerAuthor: 'Router',
     states: {
       pending: '排队中',
       running: '执行中',

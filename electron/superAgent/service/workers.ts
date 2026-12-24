@@ -21,6 +21,7 @@ import type { ProjectState, SuperAgentServiceOptions, SuperAgentWorkerDeliverer,
 import { renderSuperAgentDesktopResultReply, renderSuperAgentResultReply } from './replies'
 import {
   renderSuperAgentPlanExpandedEvent,
+  renderSuperAgentPlanMissingEvent,
   renderSuperAgentRouterNotify,
   renderSuperAgentStatusRequest,
 } from '../prompts'
@@ -125,20 +126,35 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
   }
 
   /**
-   * 计划范围必须能在人的原话里找到。
+   * 计划范围必须能在人的原话里找到授权来源。
    *
    * 这是"计划不是新授权"的代码闸门：Worker 可以拆解人已说过的一组 issue，但不能
-   * 凭空把一个新目标塞进工单。URL 用包含匹配；`#12`/`12` 用编号边界匹配。
+   * 凭空把一个新目标塞进工单。真实用法里人给的是一条 issue 列表链接，Worker 再
+   * 枚举 `#230` 这样的编号，所以不能要求 scope 整句是原话的子串：
+   *  - scope 整句出现 → 通过；
+   *  - scope 里的 URL 在原话里出现 → 通过（列表链接就是授权来源）；
+   *  - scope 里的编号在原话里出现，或原话里有 issue 列表链接 → 通过（从列表枚举）。
    */
   function planScopeMatchesSource(scope: string, source: string): boolean {
     const normalizedScope = normalizePlanToken(scope)
     const normalizedSource = normalizePlanToken(source)
     if (normalizedScope === '') return false
     if (normalizedSource.includes(normalizedScope)) return true
-    const issue = /^#?(\d+)$/.exec(scope.trim())
-    if (issue) {
-      const number = issue[1]
-      return new RegExp(`(^|[^0-9])#?${number}([^0-9]|$)`).test(normalizedSource)
+
+    const urls = scope.match(/https?:\/\/[^\s)）]+/g) ?? []
+    if (urls.some((url) => normalizedSource.includes(normalizePlanToken(url)))) return true
+
+    const numbers = [...scope.matchAll(/#(\d+)/g)].map((match) => match[1])
+    if (numbers.length > 0) {
+      if (
+        numbers.some((number) =>
+          new RegExp(`(^|[^0-9])#?${number}([^0-9]|$)`).test(normalizedSource),
+        )
+      ) {
+        return true
+      }
+      // 人给的是 issue 列表（/issues 或 /issues/12），Worker 从中枚举编号属于同一授权。
+      if (/https?:\/\/[^\s]+\/issues(?:\/|\b)/.test(normalizedSource)) return true
     }
     return false
   }
@@ -589,10 +605,9 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
         throw superAgentError('planInvalid', { field: 'report.kind' })
       }
       assertPlanScopesInSource(project, planningTicket!, plan.items)
-    } else if (planningTicket?.planning === true && parsed.kind === 'ready') {
-      // 分析票报告 ready 却没有计划：这不是完成，按协议失败处理，避免"分析了个寂寞"。
-      throw superAgentError('planInvalid', { field: 'plan' })
     }
+    // 分析票 ready 但没有计划块不是协议失败：状态请求、Worker 只补一份收尾报告
+    // 都会走到这里。缺计划作为宿主事实回报给 Router，不能把报告本身一起拒掉。
     const result = project.domain.report({
       ticketId: assignment.ticketId,
       assignmentId: parsed.assignmentId,
@@ -705,6 +720,12 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
           }),
         )
       }
+    } else if (planningTicket?.planning === true && parsed.kind === 'ready' && planningTicket.plan === null) {
+      // 分析票收尾没有计划块：报告照常生效，但宿主没有可展开的计划，必须如实告诉
+      // Router，避免它继续声称"计划已产出"。
+      project.routerRunner?.relay(
+        renderSuperAgentPlanMissingEvent({ ticketId: planningTicket.ticketId }),
+      )
     }
     return {
       ticketId: assignment.ticketId,

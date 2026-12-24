@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
  * Report 严格 JSON 块解析契约（T06 #76）：
- *  - Worker 消息中 ```super-agent:report 围栏块必须唯一（0/多个都按协议失败）；
+ *  - Worker 消息必须至少有一个 ```super-agent:report 围栏块；同一 assignmentId
+ *    的多个块以最后一份非 progress 为准，不同 assignmentId 的块按协议失败；
  *  - 必填 assignmentId/reportId/kind/summary，可选 details/artifacts/question/
  *    askedBy/answers；progress 类专属字段 currentTool/toolCalls/elapsedMs
  *    只允许出现在 kind='progress'；
@@ -59,9 +60,43 @@ describe('parseSuperAgentReportText 唯一性', () => {
     expectCode(() => parseSuperAgentReportText('普通消息，没有报告块'), 'reportMissing')
   })
 
-  it('rejects multiple report blocks (reportNotUnique)', () => {
+  it('uses the last final report when the message carries progress and final blocks', () => {
+    const parsed = parseSuperAgentReportText(
+      `${validReport()}\n中间正文\n${validReport({ reportId: 'r2', kind: 'ready', summary: '完成' })}`,
+    )
+    expect(parsed.reportId).toBe('r2')
+    expect(parsed.kind).toBe('ready')
+    expect(parsed.summary).toBe('完成')
+  })
+
+  it('uses the last of duplicated final reports for the same assignment', () => {
+    const parsed = parseSuperAgentReportText(
+      [
+        validReport({ reportId: 'r1', kind: 'ready', summary: '第一份' }),
+        validReport({ reportId: 'r2', kind: 'ready', summary: '最后一份' }),
+      ].join('\n'),
+    )
+    expect(parsed.reportId).toBe('r2')
+    expect(parsed.summary).toBe('最后一份')
+  })
+
+  it('ignores a malformed intermediate block when the final block is valid', () => {
+    const parsed = parseSuperAgentReportText(
+      [
+        `\`\`\`${SUPER_AGENT_REPORT_FENCE}\n{not json}\n\`\`\``,
+        validReport({ reportId: 'r-final', kind: 'ready', summary: '最终完成' }),
+      ].join('\n'),
+    )
+    expect(parsed.reportId).toBe('r-final')
+    expect(parsed.kind).toBe('ready')
+  })
+
+  it('rejects report blocks for different assignments (reportNotUnique)', () => {
     expectCode(
-      () => parseSuperAgentReportText(`${validReport()}\n中间正文\n${validReport({ reportId: 'r2' })}`),
+      () =>
+        parseSuperAgentReportText(
+          `${validReport()}\n${validReport({ assignmentId: 'assignment-2', reportId: 'r2' })}`,
+        ),
       'reportNotUnique',
     )
   })

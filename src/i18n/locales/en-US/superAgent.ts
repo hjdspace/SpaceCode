@@ -31,7 +31,7 @@ export default {
     notAnswerable: 'That message was not claimed as an answer',
     invalidAnswer: 'The answer cannot be empty',
     reportMissing: 'The worker message carries no report block',
-    reportNotUnique: 'The worker message carries more than one report block',
+    reportNotUnique: 'The worker message carries report blocks from different assignments',
     reportUnparsable: 'The report block is not valid JSON',
     reportInvalid: 'The report block has invalid fields',
     routeNotUnique: 'The router reply carries more than one route block',
@@ -229,6 +229,7 @@ export default {
     composerPlaceholder: 'Type an instruction for this Worker…',
     generation: 'Gen {n}',
     emptyHint: 'Worker mirror is not available yet',
+    routerAuthor: 'Router',
     states: {
       pending: 'Queued',
       running: 'Running',

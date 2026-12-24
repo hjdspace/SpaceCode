@@ -262,7 +262,17 @@
                 <span class="im-author-name">{{ imAuthorName }}</span>
                 <span class="im-author-time">{{ formatMessageTime(messages[0].timestamp) }}</span>
               </div>
-              <div class="event-text-content">
+              <div
+                v-if="isRouterAssignment(item.event!)"
+                class="event-user-author"
+                data-testid="timeline-user-author"
+              >
+                {{ t('superAgent.worker.routerAuthor') }}
+              </div>
+              <div
+                class="event-text-content"
+                :class="{ 'event-text-content--user': bubbleUserMessages && item.event!.role === 'user' }"
+              >
                 <MarkdownRenderer :content="item.event!.content" />
               </div>
             </template>
@@ -500,12 +510,30 @@ const props = defineProps<{
    * 频道这类多作者消息仍按消息 metadata.authorName 逐条取。
    */
   assistantAuthorName?: string
+  /**
+   * 观察面板（Worker 只读镜像）把 Router 发来的任务消息按用户气泡展示。
+   * 主聊天只把助手消息交给 AgentTimeline，这个开关不会影响普通会话。
+   */
+  bubbleUserMessages?: boolean
 }>()
 
 const isIm = computed(() => props.presentation === 'im' || props.presentation === 'im-rich')
 const imAuthorName = computed(
   () => props.messages[0]?.metadata?.authorName || props.assistantAuthorName || '',
 )
+
+/**
+ * 观察面板里只有会话的第一条用户消息是 Router 派工；后续接管消息是真人输入，
+ * 不能再标成 Router。
+ */
+function isRouterAssignment(event: TimelineEvent): boolean {
+  return (
+    props.bubbleUserMessages === true &&
+    event.role === 'user' &&
+    event.messageId !== undefined &&
+    event.messageId === props.messages[0]?.id
+  )
+}
 
 const expandedEvents = reactive<Record<string, boolean>>({})
 
@@ -1254,6 +1282,26 @@ function formatOutput(output: string): string {
 <style lang="scss" scoped>
 .agent-timeline {
   padding: 12px 0;
+}
+
+/*
+ * Worker 只读镜像不是 IM 模式：默认文本是 `padding: 4px 0` 的纯文本，
+ * Router 派工消息要用明确的气泡外壳，避免看起来像一段系统说明。
+ */
+.agent-timeline .event-text-content--user {
+  display: inline-block;
+  max-width: min(100%, 720px);
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+}
+
+.agent-timeline .event-user-author {
+  margin: 0 0 4px 2px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 /*

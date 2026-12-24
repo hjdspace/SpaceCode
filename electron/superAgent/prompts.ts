@@ -186,6 +186,7 @@ export const SUPER_AGENT_WORKER_ROLE_PROMPT = `# Super Agent Worker
 - \`summary\` 写简短结论；详细验证结果与限制放入可选的 \`"details"\` 字符串，支持 Markdown 段落与列表。
 - \`ready\` 表示做完了等人验收，不等于已合并或已发布；\`blocked\` / \`failed\` 要说明卡在哪。
 - 只有 \`progress\` 的收尾不算交代清楚：turn 结束前必须给一个最终 kind。
+- 同一条消息里只保留一个最终 Report，不要重复贴同一份报告；分析票例外，可以有 \`super-agent:report\` + \`super-agent:plan\` 两个围栏。
 
 ## 工作边界
 - 只在工单范围内改动，不碰范围外的文件，不清空别人的改动。
@@ -414,6 +415,20 @@ export function renderSuperAgentPlanExpandedEvent(input: {
     )
   }
   return lines.join('\n')
+}
+
+/**
+ * 分析票 ready 但没有计划块时的宿主事实。
+ *
+ * 报告本身有效（可能是状态请求的收尾报告），但宿主没有可展开的计划；Router 不能
+ * 继续声称"计划已产出"，也不能自己编一份计划。
+ */
+export function renderSuperAgentPlanMissingEvent(input: { ticketId: string }): string {
+  return [
+    '[依赖计划缺失]',
+    `分析票 ${input.ticketId} 报 ready，但消息里没有 super-agent:plan 块，宿主没有展开任何工单。`,
+    '请如实告诉人：分析已收尾但没有产出可执行的依赖计划；需要继续时由人确认是重跑分析还是直接按 issue 编号派工。',
+  ].join('\n')
 }
 
 /** 状态请求发给 Worker 的正文：只读，不构成新需求。 */

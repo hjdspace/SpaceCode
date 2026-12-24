@@ -140,6 +140,17 @@ beforeEach(() => {
 })
 
 describe('WorkerLivePanel readonly mirror（T07 #77）', () => {
+  it('asks the timeline to render Router task messages as user bubbles', async () => {
+    probe.mirror = workerMirror()
+    probe.messages = [
+      { id: 'm1', role: 'user', content: '分析两个 issue 并产出计划', timestamp: 1, metadata: {} },
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.findComponent(AgentTimeline).props('bubbleUserMessages')).toBe(true)
+    wrapper.unmount()
+  })
+
   it('shows pending acceptance and stops the real timeline loading prop while the ready assignment stays reusable', async () => {
     const segment = workerMirror().segments[0]!
     probe.mirror = workerMirror({
