@@ -130,6 +130,10 @@ describe('serial scheduling', () => {
 
     const firstRequest = launchSpy.mock.calls[0][0] as WorkerLaunchRequest
     expect(firstRequest.assignmentId).not.toBe('')
+    // 气泡消息只带任务原文；授权/工作区提示词留在 firstMessage 的宿主段里
+    expect(firstRequest.displayMessage).toContain('工单一')
+    expect(firstRequest.displayMessage).not.toContain('工单指派')
+    expect(firstRequest.firstMessage).toContain('工单指派')
 
     const queueAfter = scheduler.queue()
     expect(queueAfter.running.map((e) => e.title)).toEqual(['工单二'])

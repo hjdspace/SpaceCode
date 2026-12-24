@@ -737,6 +737,7 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
             requestId: input.requestId,
             title: input.title,
             text: input.text,
+            displayText: input.displayText,
             note: input.note ?? undefined,
             model: input.model,
             resumeTicketId: input.resumeTicketId,

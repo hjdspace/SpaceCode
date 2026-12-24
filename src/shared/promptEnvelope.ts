@@ -77,6 +77,17 @@ const LEGACY_HOST_ANCHORS = [
 /** 供漂移守卫使用：这些字面量的真源在主进程提示词里，改一边就得同时改另一边。 */
 export const SUPER_AGENT_LEGACY_HOST_ANCHORS = LEGACY_HOST_ANCHORS
 
+/**
+ * 旧版 Worker 首条消息没有 host-context 信封：整段 `# 工单指派 … ## 目标 …`
+ * 都写进了引擎转录。重开旧会话时只取 `## 目标` 段落作为任务气泡，别把授权、
+ * 工作区、汇报要求再显示一遍。
+ */
+function extractLegacyWorkerGoal(text: string): string | null {
+  if (!/^\s*#\s+工单指派[:：]/.test(text)) return null
+  const match = /(?:^|\n)##\s+目标\s*\r?\n+([\s\S]*?)(?=\r?\n##\s|\r?\n#\s|$)/.exec(text)
+  return match ? match[1]!.trim() : ''
+}
+
 function cutLegacyHostContext(text: string): string {
   let cut = -1
   for (const anchor of LEGACY_HOST_ANCHORS) {
@@ -103,7 +114,12 @@ export function parseEngineUserPrompt(raw: string): EngineUserPrompt {
 
   if (internal) text = prompt
 
-  text = cutLegacyHostContext(text.replace(HOST_CONTEXT_RE, ''))
+  text = text.replace(HOST_CONTEXT_RE, '')
+  const legacyWorkerGoal = extractLegacyWorkerGoal(text)
+  if (legacyWorkerGoal !== null) {
+    return { text: legacyWorkerGoal, fileRefs }
+  }
+  text = cutLegacyHostContext(text)
 
   while (TRAILING_META_RE.test(text)) {
     text = text.replace(TRAILING_META_RE, '')

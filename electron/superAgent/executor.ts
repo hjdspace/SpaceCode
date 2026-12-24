@@ -383,12 +383,17 @@ export function createSuperAgentExecutor(options: SuperAgentExecutorOptions): Su
         workDir: request.repoRoot,
         humanInputIds: options.humanInputIds?.(request.ticketId),
       })
-      const firstMessage = `${request.firstMessage}\n\n${identity}`
+      // 引擎正文保留完整宿主上下文；气泡只展示任务消息。身份块同样包进信封，
+      // 回放侧 parseEngineUserPrompt 会把它剥掉，不让人看到 assignmentId 规则。
+      const engineMessage = [request.firstMessage, wrapSuperAgentHostContext([identity])]
+        .filter(Boolean)
+        .join('\n\n')
+      const displayMessage = request.displayMessage.trim() || request.firstMessage
 
       // 气泡先推再发：引擎不会回显宿主写进 stdin 的人消息，不推就只剩答复没有指派。
       bridge.pushUserMessage({
         sessionId,
-        content: firstMessage,
+        content: displayMessage,
         title: options.titleOf?.(request.ticketId) ?? request.ticketId,
         sessionType: 'superAgentWorker',
         projectPath: request.repoRoot,
@@ -399,7 +404,7 @@ export function createSuperAgentExecutor(options: SuperAgentExecutorOptions): Su
       try {
         await bridge.startSession(sessionId, workerConfig(request.repoRoot, request.model))
         run.started = true
-        await bridge.sendMessage(sessionId, firstMessage)
+        await bridge.sendMessage(sessionId, engineMessage)
       } catch (err) {
         finish(run)
         forget(run)

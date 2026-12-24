@@ -230,6 +230,11 @@ export interface SuperAgentTicket {
   planning: boolean
   /** 分析票产出的计划；未产出或非分析票为 null。 */
   plan: SuperAgentTicketPlan | null
+  /**
+   * 给人看的任务消息（Worker 会话首条气泡）：人/计划拆分后的任务本身，
+   * 不含授权、工作区、汇报要求等宿主提示词。完整提示词只进引擎，不进气泡。
+   */
+  displayText: string | null
   /** 永久投递失败；瞬时退避保持 null。 */
   delivery: SuperAgentTicketDelivery | null
   undelivered: string[]

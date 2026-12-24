@@ -73,6 +73,8 @@ export interface CreateTicketInput {
   planId?: string | null
   /** 分析票：Worker 产出结构化计划，宿主再展开成多张工单。 */
   planning?: boolean
+  /** 给人看的任务消息（Worker 首条气泡）；缺省用 Trigger 原文。 */
+  displayText?: string
   at?: string
   /**
    * PA-16 / #145：建单来源。只有 'router' 和 'desktop' 是合法值；
@@ -123,6 +125,8 @@ export interface DispatchInput {
   planId?: string | null
   /** 分析票：Worker 产出结构化计划，宿主再展开成多张工单。 */
   planning?: boolean
+  /** 给人看的任务消息（Worker 首条气泡）；缺省用 text。 */
+  displayText?: string
   /** 授权强度与依据；计划展开用 followup，普通派工缺省 explicit/addressed。 */
   strength?: SuperAgentMandateStrength
   basis?: SuperAgentMandateBasis

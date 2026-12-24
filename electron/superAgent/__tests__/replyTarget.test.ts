@@ -80,6 +80,7 @@ function ticket(overrides: Partial<SuperAgentTicket> = {}): SuperAgentTicket {
     planId: null,
     planning: false,
     plan: null,
+    displayText: null,
     delivery: null,
     undelivered: [],
     reviewRemindedAt: null,

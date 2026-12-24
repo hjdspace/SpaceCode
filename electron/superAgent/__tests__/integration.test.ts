@@ -1146,6 +1146,10 @@ describe('P3 分析票依赖计划展开', () => {
     const firstLaunch = h.launches.find((launch) => launch.ticketId === first!.ticketId)!
     expect(firstLaunch.firstMessage).toContain(source)
     expect(firstLaunch.firstMessage).toContain('本工单范围')
+    // Worker 面板首条气泡只展示计划拆分后的任务与范围
+    expect(firstLaunch.displayMessage).toBe(
+      '处理 issue #12\nhttps://github.com/o/r/issues/12',
+    )
 
     // #12 ready → 释放槽位 → #15 自动启动
     h.service.workerReport(REPO, {

@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { SUPER_AGENT_CONTEXT_BUDGETS, assembleWorkerFirstMessage } from '../context'
+import { parseEngineUserPrompt } from '@/shared/promptEnvelope'
 import { createSuperAgentDomain } from '../domain'
 import type { SuperAgentWorkspaceStatus } from '../workspace'
 import type { SuperAgentPolicyRule, SuperAgentTrigger } from '../model'
@@ -110,6 +111,27 @@ describe('assembleWorkerFirstMessage', () => {
     expect(text).toContain('@src/login.ts')
     expect(text).toContain('docs/需求.md')
     expect(message.spillFiles).toEqual([])
+  })
+
+  it('returns a clean displayText and keeps host prompts inside the replay envelope', () => {
+    const fixture = makeFixture()
+    const message = assemble(fixture, CLEAN)
+
+    expect(message.displayText).toBe('登录按钮点击后无响应，请排查并修复')
+    // 完整正文仍以任务开头，但宿主提示词都在信封里；回放剥离后只剩任务气泡
+    expect(message.text.startsWith(message.displayText)).toBe(true)
+    expect(message.text).toContain('# 工单指派')
+    expect(message.text).toContain('## 目标')
+    expect(parseEngineUserPrompt(message.text).text).toBe(message.displayText)
+  })
+
+  it('uses the persisted displayText for plan-split tickets', () => {
+    const fixture = makeFixture()
+    fixture.domain.state.tickets[fixture.ticketId]!.displayText = '处理 issue #12\nhttps://github.com/o/r/issues/12'
+    const message = assemble(fixture, CLEAN)
+
+    expect(message.displayText).toBe('处理 issue #12\nhttps://github.com/o/r/issues/12')
+    expect(message.text).toContain('## 目标')
   })
 
   it('renders the routing note right after the goal and marks it non-authorizing', () => {

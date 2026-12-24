@@ -74,6 +74,7 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
       dependsOn?: string[]
       planId?: string | null
       planning?: boolean
+      displayText?: string
       strength?: 'explicit' | 'inferred'
       basis?: 'addressed' | 'followup' | 'admission' | 'bot'
     },
@@ -83,6 +84,7 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
       title: command.title,
       repoRoot,
       text: command.text,
+      displayText: command.displayText,
       note: command.note,
       model: command.model,
       resumeTicketId: command.resumeTicketId,
@@ -220,6 +222,8 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
             requestId: `plan:${planId}:${item.ref}`,
             title: item.title,
             text: composePlanGoal(sourceText, item),
+            // Worker 面板只展示这一项的任务与范围，不展示整段人的原话与宿主提示词。
+            displayText: `${item.title}\n${item.scope}`,
             actor: origin?.actor ?? 'desktop-user',
             creator: 'router',
             // 人已经授权"处理这组 issue"，这里只是把原话拆成可执行单元。

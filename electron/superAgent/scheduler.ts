@@ -52,7 +52,10 @@ export interface WorkerLaunchRequest {
   sessionId: string
   /** Worker 实际执行的根目录：串行 = repoRoot，并行 = per-ticket worktree。 */
   repoRoot: string
+  /** 完整引擎正文（任务 + 宿主上下文）。 */
   firstMessage: string
+  /** Worker 会话首条气泡：只有任务消息，不含宿主提示词。 */
+  displayMessage: string
   model?: string
   workspace: SuperAgentWorkspaceStatus
   /** T12 #82：per-ticket worktree 信息；串行为 null。 */
@@ -403,7 +406,7 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
         workerRoot = prepared.worktree.absolute
       }
       const workerWorkspace = worktree ? await probe.probe(workerRoot) : workspace
-      const firstMessage = assembleWorkerFirstMessage({
+      const message = assembleWorkerFirstMessage({
         ticket,
         mandate: state.mandates[ticket.mandateId],
         decision: state.decisions[ticketId],
@@ -437,7 +440,8 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
         assignmentId,
         sessionId: superAgentTicketWorkerSessionId(ticket),
         repoRoot: workerRoot,
-        firstMessage: firstMessage.text,
+        firstMessage: message.text,
+        displayMessage: message.displayText,
         model: ticket.execution.model,
         workspace: workerWorkspace,
         worktree,

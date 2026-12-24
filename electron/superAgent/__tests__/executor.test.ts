@@ -33,7 +33,10 @@ function launchRequest(overrides: Partial<WorkerLaunchRequest> = {}): WorkerLaun
     assignmentId: 'assignment-1',
     sessionId: superAgentWorkerEngineSessionId('ticket-1'),
     repoRoot: REPO,
-    firstMessage: '# 工单指派：修登录\n\n## 目标\n\n让登录页可用',
+    firstMessage: `让登录页可用\n\n${wrapSuperAgentHostContext([
+      '# 工单指派：修登录\n\n## 目标\n\n让登录页可用',
+    ])}`,
+    displayMessage: '让登录页可用',
     workspace: {
       head: 'abc123',
       dirty: false,
@@ -188,12 +191,20 @@ describe('createSuperAgentExecutor launch', () => {
 
     expect(fake.pushed).toHaveLength(1)
     expect(fake.pushed[0]).toMatchObject({
-      content: expect.stringContaining('assignment-1'),
+      // 气泡只展示任务本身，授权/身份/工作区等宿主提示词留在引擎正文里
+      content: '让登录页可用',
       title: '修登录',
       sessionType: 'superAgentWorker',
       projectPath: REPO,
       permissionMode: 'bypassPermissions',
     })
+    expect(fake.pushed[0]?.content).not.toContain('assignment-1')
+    expect(fake.pushed[0]?.content).not.toContain('工单指派')
+    // 引擎正文仍带完整上下文；回放侧剥离信封后只剩任务气泡
+    const engineText = fake.sent[0]?.content ?? ''
+    expect(engineText).toContain('# 工单指派')
+    expect(engineText).toContain('assignmentId:') // 身份块在信封里
+    expect(parseEngineUserPrompt(engineText).text).toBe('让登录页可用')
     await fake.emit(fake.started[0]!.sessionId, 'result', {
       result: reportFence({ assignmentId: 'assignment-1', reportId: 'r1', kind: 'waiting', summary: '等' }),
     })

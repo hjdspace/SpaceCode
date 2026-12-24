@@ -56,6 +56,8 @@ export interface SuperAgentRouterDispatchInput {
   planId?: string | null
   /** 分析票：Worker 产出计划，宿主展开。 */
   planning?: boolean
+  /** Worker 会话首条气泡展示的任务消息（不含宿主提示词）。 */
+  displayText?: string
 }
 
 export interface SuperAgentRouterSource {
@@ -395,12 +397,16 @@ export function createSuperAgentRouterRunner(
         if (route.kind === 'accept') {
           if (sourceText === null) throw superAgentError('routeInvalid', { field: 'sourceRequestId' })
           let goal = sourceText
+          // 气泡只展示任务本身：当前人消息或它引用的那条原话，不把宿主拼的
+          // "前文人消息" JSON 带进 Worker 面板。
+          let displayText = sourceText
           if (route.sourceRequestId) {
             const sourceIndex = turnSources.findIndex((source) => source.requestId === route.sourceRequestId)
             if (sourceIndex < 0) throw superAgentError('routeInvalid', { field: 'sourceRequestId' })
             const source = turnSources[sourceIndex]!
             const followups = turnSources.slice(sourceIndex + 1)
             goal = source.text
+            displayText = source.text
             if (followups.length) {
               goal += `\n\n## 后续人消息（按时间排序，保留补充、撤回与范围约束）\n\n${JSON.stringify(followups)}`
             }
@@ -411,6 +417,7 @@ export function createSuperAgentRouterRunner(
             requestId,
             title: route.title,
             text: goal,
+            displayText: route.note ? `${displayText}\n\n${route.note}` : displayText,
             note: route.note,
             model: selectedModel ?? undefined,
             ...(route.resumeTicketId !== undefined ? { resumeTicketId: route.resumeTicketId } : {}),

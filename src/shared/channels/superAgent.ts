@@ -92,6 +92,8 @@ export interface SuperAgentDispatchCommand {
   actor?: string
   /** 分析票：Worker 产出结构化依赖计划，宿主再展开成多张工单。 */
   planning?: boolean
+  /** Worker 会话首条气泡展示的任务消息；缺省用 text。 */
+  displayText?: string
 }
 
 export interface SuperAgentDispatchResult {

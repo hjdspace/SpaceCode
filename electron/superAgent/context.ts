@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { SUPER_AGENT_CONTEXT_BUDGETS } from './contextBudget'
 import { SUPER_AGENT_PLANNING_GUIDE, renderSuperAgentRoutingNote } from './prompts'
+import { wrapSuperAgentHostContext } from '@/shared/promptEnvelope'
 import type {
   SuperAgentDecision,
   SuperAgentMandate,
@@ -38,13 +39,27 @@ export interface WorkerFirstMessageInput {
   note?: string | null
   /** 当前 Policy 的规则表：把 Mandate 里命中的规则名翻成必须遵守的约束。 */
   policyRules?: SuperAgentPolicyRule[]
+  /** 给人看的任务消息；缺省用 Trigger 原文。 */
+  displayText?: string | null
   spillWriter: SpillWriter
 }
 
 export interface WorkerFirstMessage {
+  /** 完整引擎正文：展示消息 + 包裹在 host-context 里的宿主提示词。 */
   text: string
+  /** Worker 会话首条气泡只展示这一句任务消息。 */
+  displayText: string
   /** 本次组装产生的 Spill 文件路径（供审计与测试）。 */
   spillFiles: string[]
+}
+
+/** 首条气泡的字数上限：与 Worker Trigger 预算对齐，超出部分只在工单目标里看。 */
+const MAX_WORKER_DISPLAY_CHARS = SUPER_AGENT_CONTEXT_BUDGETS.workerTriggerChars
+
+function truncateDisplayText(text: string): string {
+  const normalized = text.replace(/\r\n/g, '\n').trim()
+  if (normalized.length <= MAX_WORKER_DISPLAY_CHARS) return normalized
+  return `${normalized.slice(0, MAX_WORKER_DISPLAY_CHARS)}…（完整任务见右侧工单目标）`
 }
 
 /** 截断占位：标注完整长度与内联长度，附 Spill 路径。 */
@@ -59,9 +74,10 @@ function spillMarkdown(title: string, content: string): string {
 export function assembleWorkerFirstMessage(input: WorkerFirstMessageInput): WorkerFirstMessage {
   const {
     ticket, mandate, decision, trigger, workspace, contextPaths, attachments, note, policyRules,
-    spillWriter,
+    displayText, spillWriter,
   } = input
   const spillFiles: string[] = []
+  const visibleText = truncateDisplayText(displayText ?? ticket.displayText ?? trigger.text)
 
   const sections: string[] = []
 
@@ -144,7 +160,13 @@ export function assembleWorkerFirstMessage(input: WorkerFirstMessageInput): Work
   }
   sections.push(contextSection)
 
-  return { text: sections.join('\n\n'), spillFiles }
+  // 宿主提示词整段放进 host-context 信封：引擎照常读，回放侧按标记剥掉，
+  // Worker 会话气泡只留人该看的任务消息（parseEngineUserPrompt）。
+  return {
+    text: [visibleText, wrapSuperAgentHostContext(sections)].filter(Boolean).join('\n\n'),
+    displayText: visibleText,
+    spillFiles,
+  }
 }
 
 /** 把 Spill 文件写进 `<baseDir>/<ticketId>/<name>`；返回绝对路径。 */
