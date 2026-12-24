@@ -3,7 +3,9 @@
  *
  * Router 的回复里最多一个 ```super-agent:route 围栏块，块内是一份 JSON：
  *   {"version":2,"routes":[
- *     {"kind":"accept","title":"…","note":"路由说明"},
+ *     {"kind":"accept","ref":"a","title":"…","note":"路由说明"},
+ *     {"kind":"accept","ref":"b","title":"…","dependsOn":["a"]},
+ *     {"kind":"accept","title":"…","planning":true},
  *     {"kind":"attach","ticketId":"…","note":"路由说明","triggerId":"外部 Source Trigger"},
  *     {"kind":"retry","ticketId":"…"},
  *     {"kind":"status","ticketId":"…"},
@@ -34,8 +36,16 @@
 import { SUPER_AGENT_ROUTE_FENCE } from '@/shared/channels/superAgent'
 import { superAgentError } from './errors'
 
-/** 一次回复最多给出的路由指令数：再多说明 Router 在拆碎一件事，宁可退回给人看。 */
+/** 一次回复最多给出的普通路由指令数：再多说明 Router 在拆碎一件事，宁可退回给人看。 */
 export const MAX_ROUTER_ROUTES = 4
+
+/**
+ * 依赖计划（每条 accept 都带 ref）允许的条数上限。
+ *
+ * 超过普通 4 条的场景只有一种：按 issue 拆分并表达依赖。要求每条都带 `ref`，
+ * 既让宿主能解析 dependsOn，也避免把"随手多写几条"当成计划放行。
+ */
+export const MAX_ROUTER_PLAN_ROUTES = 20
 
 /**
  * 路由说明的长度上限（设计 §B.11「路由说明 ≤30 字」）。
@@ -54,7 +64,16 @@ const ROUTE_BLOCK_PATTERN = new RegExp(
 const ROOT_FIELDS = new Set(['version', 'routes'])
 /** 每种 kind 允许的字段；多一个就按 routeInvalid 拒，不静默忽略。 */
 const ROUTE_FIELDS: Record<SuperAgentRouteKind, ReadonlySet<string>> = {
-  accept: new Set(['kind', 'title', 'note', 'sourceRequestId', 'resumeTicketId']),
+  accept: new Set([
+    'kind',
+    'title',
+    'note',
+    'sourceRequestId',
+    'resumeTicketId',
+    'ref',
+    'dependsOn',
+    'planning',
+  ]),
   attach: new Set(['kind', 'ticketId', 'note', 'triggerId']),
   // retry 不带 note：新一代的目标仍是人的原话，路由旁注在这里没有可落的位置，
   // 留个字段只会被当成"写了就会传给 Worker"。
@@ -77,7 +96,19 @@ export type SuperAgentRouteKind =
   | 'ignore'
 
 export type SuperAgentRouteAction =
-  | { kind: 'accept'; title: string; note: string | null; sourceRequestId?: string; resumeTicketId?: string }
+  | {
+      kind: 'accept'
+      title: string
+      note: string | null
+      sourceRequestId?: string
+      resumeTicketId?: string
+      /** 本轮计划内的局部 id；dependsOn 可以引用它。 */
+      ref?: string
+      /** 依赖：本轮的 ref 或既有 ticketId。 */
+      dependsOn?: string[]
+      /** 分析票：Worker 产出 super-agent:plan，由宿主展开成多张工单。 */
+      planning?: boolean
+    }
   | { kind: 'attach'; ticketId: string; note: string | null; triggerId?: string }
   | { kind: 'retry'; ticketId: string }
   | { kind: 'status'; ticketId: string }
@@ -144,6 +175,34 @@ function optionalReason(value: unknown, field: string): string | null {
   return requireNonEmptyString(value, field)
 }
 
+/** 计划内局部 id：短、可读即可；真正的唯一性在整块解析后校验。 */
+function optionalRef(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined
+  const ref = requireNonEmptyString(value, field)
+  if (ref.length > 40) throw superAgentError('routeInvalid', { field: `${field}.length` })
+  return ref
+}
+
+/** 依赖列表：只允许浅层字符串数组，重复项直接拒绝。 */
+function optionalDependsOn(value: unknown, field: string): string[] | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value) || value.length > MAX_ROUTER_PLAN_ROUTES) {
+    throw superAgentError('routeInvalid', { field })
+  }
+  const seen = new Set<string>()
+  const deps: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim() === '') {
+      throw superAgentError('routeInvalid', { field })
+    }
+    const dep = item.trim()
+    if (seen.has(dep)) throw superAgentError('routeInvalid', { field })
+    seen.add(dep)
+    deps.push(dep)
+  }
+  return deps
+}
+
 /** 提取回复中的全部块原文。 */
 export function findSuperAgentRouteBlocks(text: string): string[] {
   const blocks: string[] = []
@@ -171,6 +230,13 @@ function toRouteAction(value: unknown, index: number): SuperAgentRouteAction {
   }
   const note = optionalNote(route.note, `routes[${index}].note`)
   if (kind === 'accept') {
+    let planning: boolean | undefined
+    if (route.planning !== undefined) {
+      if (typeof route.planning !== 'boolean') {
+        throw superAgentError('routeInvalid', { field: `routes[${index}].planning` })
+      }
+      planning = route.planning
+    }
     return {
       kind,
       title: requireNonEmptyString(route.title, `routes[${index}].title`),
@@ -181,6 +247,13 @@ function toRouteAction(value: unknown, index: number): SuperAgentRouteAction {
       ...(route.resumeTicketId !== undefined
         ? { resumeTicketId: requireNonEmptyString(route.resumeTicketId, `routes[${index}].resumeTicketId`) }
         : {}),
+      ...(route.ref !== undefined
+        ? { ref: optionalRef(route.ref, `routes[${index}].ref`) }
+        : {}),
+      ...(route.dependsOn !== undefined
+        ? { dependsOn: optionalDependsOn(route.dependsOn, `routes[${index}].dependsOn`) }
+        : {}),
+      ...(planning !== undefined ? { planning } : {}),
     }
   }
   if (kind === 'ignore') {
@@ -219,6 +292,46 @@ function toRouteAction(value: unknown, index: number): SuperAgentRouteAction {
  * 无块 → `{routes: [], rejected: [], raw: null}`（纯对话，正常路径）；
  * 有块 → 根级严格校验后逐条解析：坏的指令进 rejected，好的照常执行。
  */
+/** 计划形状：超过普通上限时，必须每条都是带 ref 的 accept。 */
+function isPlanShape(items: unknown[]): boolean {
+  return items.every((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return false
+    const route = item as Record<string, unknown>
+    return (
+      typeof route.kind === 'string' &&
+      route.kind.trim() === 'accept' &&
+      typeof route.ref === 'string' &&
+      route.ref.trim() !== ''
+    )
+  })
+}
+
+/** 计划内 ref 唯一、dependsOn 无环；坏计划整块拒绝，不做半截派发。 */
+function assertPlanRefsValid(routes: SuperAgentRouteAction[]): void {
+  const refs = new Map<string, number>()
+  routes.forEach((route, index) => {
+    if (route.kind !== 'accept' || !route.ref) return
+    if (refs.has(route.ref)) throw superAgentError('routeInvalid', { field: `routes[${index}].ref` })
+    refs.set(route.ref, index)
+  })
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  const visit = (ref: string): void => {
+    if (visited.has(ref)) return
+    if (visiting.has(ref)) throw superAgentError('routeInvalid', { field: 'routes.dependsOn' })
+    visiting.add(ref)
+    const route = routes[refs.get(ref)!]
+    if (route?.kind === 'accept') {
+      for (const dep of route.dependsOn ?? []) {
+        if (refs.has(dep)) visit(dep)
+      }
+    }
+    visiting.delete(ref)
+    visited.add(ref)
+  }
+  for (const ref of refs.keys()) visit(ref)
+}
+
 export function parseSuperAgentRouteText(text: string): ParsedSuperAgentRoute {
   const blocks = findSuperAgentRouteBlocks(text)
   if (blocks.length === 0) return { routes: [], rejected: [], raw: null }
@@ -245,7 +358,11 @@ export function parseSuperAgentRouteText(text: string): ParsedSuperAgentRoute {
   if (!Array.isArray(routesRaw) || routesRaw.length === 0) {
     throw superAgentError('routeInvalid', { field: 'routes' })
   }
-  if (routesRaw.length > MAX_ROUTER_ROUTES) {
+  if (routesRaw.length > MAX_ROUTER_PLAN_ROUTES) {
+    throw superAgentError('routeInvalid', { field: 'routes.length' })
+  }
+  // 普通轮最多 4 条；超过时必须是一个明确的依赖计划（每条 accept 都带 ref）。
+  if (routesRaw.length > MAX_ROUTER_ROUTES && !isPlanShape(routesRaw)) {
     throw superAgentError('routeInvalid', { field: 'routes.length' })
   }
 
@@ -266,5 +383,16 @@ export function parseSuperAgentRouteText(text: string): ParsedSuperAgentRoute {
     }
   })
 
+  // 分析票必须独占这一轮：既能避免"分析票 + 一堆猜测票"重复派发，也让计划
+  // 展开成为唯一的后续建单入口（P3 的授权链）。
+  const planningRoutes = routes.filter((route) => route.kind === 'accept' && route.planning === true)
+  if (
+    planningRoutes.length > 1 ||
+    (planningRoutes.length === 1 && routes.some((route) => route.kind === 'accept' && route.planning !== true))
+  ) {
+    throw superAgentError('routeInvalid', { field: 'routes.planning' })
+  }
+
+  assertPlanRefsValid(routes)
   return { routes, rejected, raw }
 }

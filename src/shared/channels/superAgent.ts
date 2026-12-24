@@ -90,6 +90,8 @@ export interface SuperAgentDispatchCommand {
   contextPaths?: string[]
   attachments?: string[]
   actor?: string
+  /** 分析票：Worker 产出结构化依赖计划，宿主再展开成多张工单。 */
+  planning?: boolean
 }
 
 export interface SuperAgentDispatchResult {
@@ -110,6 +112,10 @@ export interface SuperAgentQueueEntry {
   state: 'running' | 'queued'
   /** launch 前脏区检查结果；queued 尚未检查为 null。 */
   dirty: boolean | null
+  /** 依赖未满足时列出仍在等待/已挡住的依赖票；空数组表示可调度。 */
+  blockedOn?: string[]
+  /** waiting = 依赖还在跑/排队；blocked = 依赖失败或停止，等人处置。 */
+  dependency?: 'waiting' | 'blocked'
 }
 
 export interface SuperAgentQueueSnapshot {
@@ -176,6 +182,12 @@ export interface SuperAgentTicketCard {
   generation: number
   /** Mandate scope 相对路径；空数组 = 整个仓库。 */
   scopePaths: string[]
+  /** 依赖的工单；空数组表示没有依赖。 */
+  dependsOn?: string[]
+  /** 尚未满足的依赖票（含失败/停止的）；空数组表示依赖已满足或无依赖。 */
+  blockedOn?: string[]
+  /** waiting = 依赖还在跑；blocked = 依赖失败/停止，等人处置。 */
+  dependencyState?: 'waiting' | 'blocked'
   /** Worker 报告中的产物与文档，按执行目录解析后的绝对路径。 */
   artifacts?: string[]
   createdAt: string

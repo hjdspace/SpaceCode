@@ -139,6 +139,92 @@ describe('serial scheduling', () => {
     await vi.waitFor(() => expect(scheduler.queue().running).toHaveLength(0))
   })
 
+  it('holds a dependent ticket until its dependency reaches ready', async () => {
+    const { launcher, launchSpy, resolve } = deferredLaunch()
+    const { domain, scheduler } = makeScheduler({ launcher })
+
+    const a = scheduler.dispatch({
+      requestId: 'd-a',
+      title: 'A',
+      repoRoot: '/repo',
+      text: 'A 的目标',
+      actor: 'alice',
+    })
+    const b = scheduler.dispatch({
+      requestId: 'd-b',
+      title: 'B',
+      repoRoot: '/repo',
+      text: 'B 的目标',
+      actor: 'alice',
+      dependsOn: [a.ticket.ticketId],
+    })
+
+    await vi.waitFor(() => expect(launchSpy).toHaveBeenCalledTimes(1))
+    expect((launchSpy.mock.calls[0][0] as WorkerLaunchRequest).ticketId).toBe(a.ticket.ticketId)
+    expect(scheduler.queue().queued).toEqual([
+      expect.objectContaining({
+        ticketId: b.ticket.ticketId,
+        blockedOn: [a.ticket.ticketId],
+        dependency: 'waiting',
+      }),
+    ])
+
+    // A 的 turn 结束释放槽位；此时还没有 ready，B 仍然不动
+    resolve()
+    await vi.waitFor(() => expect(scheduler.queue().running).toHaveLength(0))
+    expect(launchSpy).toHaveBeenCalledTimes(1)
+
+    // A 报告 ready → B 的依赖满足，下一次泵送才启动
+    domain.report({
+      ticketId: a.ticket.ticketId,
+      assignmentId: a.assignment.assignmentId,
+      reportId: 'report-a',
+      kind: 'ready',
+      summary: 'A 完成',
+    })
+    scheduler.resume()
+    await vi.waitFor(() => expect(launchSpy).toHaveBeenCalledTimes(2))
+    expect((launchSpy.mock.calls[1][0] as WorkerLaunchRequest).ticketId).toBe(b.ticket.ticketId)
+    resolve()
+  })
+
+  it('keeps a dependent ticket blocked when its dependency is stopped', async () => {
+    const { launcher, launchSpy, resolve } = deferredLaunch()
+    const { domain, scheduler } = makeScheduler({ launcher })
+
+    const a = scheduler.dispatch({
+      requestId: 'd-a',
+      title: 'A',
+      repoRoot: '/repo',
+      text: 'A 的目标',
+      actor: 'alice',
+    })
+    const b = scheduler.dispatch({
+      requestId: 'd-b',
+      title: 'B',
+      repoRoot: '/repo',
+      text: 'B 的目标',
+      actor: 'alice',
+      dependsOn: [a.ticket.ticketId],
+    })
+
+    await vi.waitFor(() => expect(launchSpy).toHaveBeenCalledTimes(1))
+    resolve()
+    await vi.waitFor(() => expect(scheduler.queue().running).toHaveLength(0))
+
+    domain.ticketStop({ ticketId: a.ticket.ticketId })
+    scheduler.resume()
+
+    expect(launchSpy).toHaveBeenCalledTimes(1)
+    expect(scheduler.queue().queued).toEqual([
+      expect.objectContaining({
+        ticketId: b.ticket.ticketId,
+        blockedOn: [a.ticket.ticketId],
+        dependency: 'blocked',
+      }),
+    ])
+  })
+
   it('marks the pending assignment running and keeps the queue visible until it ends', async () => {
     const { launcher, resolve } = deferredLaunch()
     const { domain, scheduler } = makeScheduler({ launcher })

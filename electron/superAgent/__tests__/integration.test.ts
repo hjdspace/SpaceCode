@@ -35,6 +35,7 @@ import {
   type SuperAgentWorkerDeliveryRequest,
 } from '../service'
 import { SUPER_AGENT_REPORT_FENCE } from '../reportParser'
+import { SUPER_AGENT_PLAN_FENCE } from '../planParser'
 import { SUPER_AGENT_ERROR_CODES } from '../errors'
 import { superAgentWorkerEngineSessionId } from '../sessionId'
 import type { WorkerLaunchRequest } from '../scheduler'
@@ -1072,5 +1073,86 @@ describe('T14 暗色主题静态核验', () => {
       })
     }
     expect(violations).toEqual([])
+  })
+})
+
+describe('P3 分析票依赖计划展开', () => {
+  it('expands a ready plan into dependent tickets and runs them in dependency order', async () => {
+    const h = makeHarness({ userDataDir })
+    const source =
+      '处理这些 issue：https://github.com/o/r/issues/12 和 https://github.com/o/r/issues/15'
+    const analysis = h.service.dispatch(REPO, {
+      requestId: 'plan-analysis',
+      title: '分析 issue 依赖',
+      text: source,
+      actor: 'alice',
+      planning: true,
+    })
+
+    await waitUntil(() => h.launches.length === 1)
+    expect(h.launches[0]).toMatchObject({ ticketId: analysis.ticketId })
+    expect(h.launches[0]?.firstMessage).toContain('这是分析票')
+
+    const planFence = [
+      `\`\`\`${SUPER_AGENT_PLAN_FENCE}`,
+      JSON.stringify({
+        version: 1,
+        items: [
+          {
+            ref: 'i12',
+            title: '处理 issue #12',
+            scope: 'https://github.com/o/r/issues/12',
+          },
+          {
+            ref: 'i15',
+            title: '处理 issue #15',
+            scope: 'https://github.com/o/r/issues/15',
+            dependsOn: ['i12'],
+          },
+        ],
+      }),
+      '```',
+    ].join('\n')
+    h.service.workerReport(REPO, {
+      text: `${reportText(analysis.assignmentId, 'rep-plan', {
+        kind: 'ready',
+        summary: '依赖已分析',
+      })}\n\n${planFence}`,
+    })
+
+    const cards = h.service.tickets(REPO).tickets
+    const first = cards.find((card) => card.title === '处理 issue #12')
+    const second = cards.find((card) => card.title === '处理 issue #15')
+    expect(first).toBeDefined()
+    expect(second).toBeDefined()
+
+    // 分析票仍占槽：计划已展开，但依赖票在队列里，不会抢先启动
+    expect(h.launches).toHaveLength(1)
+    expect(h.service.queue(REPO).queued.map((entry) => entry.ticketId).sort()).toEqual(
+      [first!.ticketId, second!.ticketId].sort(),
+    )
+
+    // 释放分析票 → 无依赖的 #12 先启动，#15 等待 #12
+    h.release(analysis.assignmentId)
+    await waitUntil(() => h.launches.some((launch) => launch.ticketId === first!.ticketId))
+    expect(h.service.queue(REPO).queued).toEqual([
+      expect.objectContaining({
+        ticketId: second!.ticketId,
+        blockedOn: [first!.ticketId],
+        dependency: 'waiting',
+      }),
+    ])
+
+    const firstLaunch = h.launches.find((launch) => launch.ticketId === first!.ticketId)!
+    expect(firstLaunch.firstMessage).toContain(source)
+    expect(firstLaunch.firstMessage).toContain('本工单范围')
+
+    // #12 ready → 释放槽位 → #15 自动启动
+    h.service.workerReport(REPO, {
+      text: reportText(firstLaunch.assignmentId, 'rep-i12', { kind: 'ready', summary: '#12 完成' }),
+    })
+    h.release(firstLaunch.assignmentId)
+    await waitUntil(() => h.launches.some((launch) => launch.ticketId === second!.ticketId))
+    expect(h.launches.filter((launch) => launch.ticketId === second!.ticketId)).toHaveLength(1)
   })
 })

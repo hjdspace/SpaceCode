@@ -26,6 +26,7 @@ import {
   SUPER_AGENT_ROUTE_REPAIR_PROMPT,
   SUPER_AGENT_ROUTER_ROLE_PROMPT,
   renderSuperAgentAttachedMessage,
+  renderSuperAgentRouteFailureNotice,
 } from './prompts'
 import {
   findSuperAgentRouteBlocks,
@@ -49,6 +50,12 @@ export interface SuperAgentRouterDispatchInput {
   model?: string
   /** 人明确要求续聊的已结束工单；新工单继承它的 Worker session。 */
   resumeTicketId?: string
+  /** 依赖的工单（本轮 ref 已解析成 ticketId）；只有全部满足后才会起跑。 */
+  dependsOn?: string[]
+  /** 同一批依赖计划的标识。 */
+  planId?: string | null
+  /** 分析票：Worker 产出计划，宿主展开。 */
+  planning?: boolean
 }
 
 export interface SuperAgentRouterSource {
@@ -100,6 +107,19 @@ export interface SuperAgentRouterRouteRejection {
   index?: number
 }
 
+/**
+ * 宿主给用户看的系统回执（不是模型正文）。
+ *
+ * 缺 route 块、根级解析失败、路由被拒时，模型正文往往还在说"已安排"。只把这些
+ * 失败记进 health，人听到的永远是那句兑现不了的承诺；所以宿主必须自己补一条
+ * 可见气泡，明确"没有执行"。noticeId 稳定，重复投递由渲染端按 id 去重。
+ */
+export interface SuperAgentRouterHostNotice {
+  noticeId: string
+  code: string
+  text: string
+}
+
 export interface SuperAgentRouterRunnerOptions {
   repoRoot: string
   sessionId: string
@@ -136,6 +156,8 @@ export interface SuperAgentRouterRunnerOptions {
      * 让它向人如实交代。宿主没动手却没人知道，人听到的就是一句兑现不了的承诺。
      */
     onRouteRejected?(info: SuperAgentRouterRouteRejection): void
+    /** 给用户看的宿主回执：路由没执行时兜底，避免模型口头承诺被当真。 */
+    onHostNotice?(notice: SuperAgentRouterHostNotice): void
     /** 会话标题（渲染端会话名）。 */
     titleOf?(): string
     /**
@@ -180,6 +202,9 @@ export interface SuperAgentRouterRunner {
   dispose(): void
 }
 
+/** 缺 route 块时最多补正一次：再补只会拖长对话；失败由可见回执兜底。 */
+const MAX_ROUTE_REPAIRS = 1
+
 function resultText(data: unknown): string {
   const record = data as { result?: unknown } | null | undefined
   return typeof record?.result === 'string' ? record.result : ''
@@ -217,8 +242,8 @@ export function createSuperAgentRouterRunner(
   let selectedModel: string | null = null
   /** 已经落到当前这条会话上的模型选择；与 selectedModel 不一致才需要动作。 */
   let appliedModel: string | null = null
-  /** 当前人的轮次是否已要求补一次路由；中继轮不补，单个轮次最多补一次。 */
-  let routeRepairSent = false
+  /** 当前人的轮次已经补正过几次路由；中继轮不补，单个轮次最多 MAX_ROUTE_REPAIRS 次。 */
+  let routeRepairCount = 0
 
   const routerConfig = () => {
     const base = bridge.loadConfig(repoRoot)
@@ -275,12 +300,36 @@ export function createSuperAgentRouterRunner(
       : fallback
   }
 
+  /** 错误参数里的字段名（如 sourceRequestId），只用于把回执说清楚一点。 */
+  function errorField(err: unknown): string | undefined {
+    if (!err || typeof err !== 'object' || !('params' in err)) return undefined
+    const field = (err as { params?: Record<string, unknown> }).params?.field
+    return typeof field === 'string' ? field : undefined
+  }
+
+  /**
+   * 宿主回执：告诉人"这条指令没有执行"。
+   *
+   * 只在有 onHostNotice 时才推；noticeId 绑定轮次 + code + field，同一轮同一类
+   * 失败只出现一条，不会因为一块里坏了好几条而刷屏。
+   */
+  function emitNotice(code: string, field?: string): void {
+    if (!hooks.onHostNotice) return
+    hooks.onHostNotice({
+      noticeId: `router-notice:${sessionId}:${epoch}:${turnSeq}:${code}${field ? `:${field}` : ''}`,
+      code,
+      text: renderSuperAgentRouteFailureNotice(code, field),
+    })
+  }
+
   function settleRoute(text: string): void {
     let parsed: ReturnType<typeof parseSuperAgentRouteText>
     try {
       parsed = parseSuperAgentRouteText(text)
     } catch (err) {
-      hooks.onFailure(errorCode(err, 'routeInvalid'))
+      const code = errorCode(err, 'routeInvalid')
+      hooks.onFailure(code)
+      emitNotice(code, errorField(err))
       return
     }
     const seq = turnSeq
@@ -288,6 +337,7 @@ export function createSuperAgentRouterRunner(
     // 逐条拒绝不拖垮整块：坏的先回报，再执行同块里合法的指令。
     for (const rejected of parsed.rejected) {
       hooks.onFailure(rejected.code)
+      emitNotice(rejected.code, rejected.field)
       hooks.onRouteRejected?.({
         kind: rejected.kind,
         ticketId: null,
@@ -296,7 +346,50 @@ export function createSuperAgentRouterRunner(
         index: rejected.index,
       })
     }
-    parsed.routes.forEach((route, index) => {
+    // 同一块里出现 ref/dependsOn 就是一个依赖计划：所有 accept 共用同一个 planId，
+    // 方便卡片分组与审计；普通路由保持 null。
+    const planId = parsed.routes.some(
+      (route) =>
+        route.kind === 'accept' &&
+        (route.ref !== undefined || (route.dependsOn?.length ?? 0) > 0),
+    )
+      ? `plan:${sessionId}:${epoch}:${seq}`
+      : null
+
+    const declaredRefs = new Set<string>()
+    for (const route of parsed.routes) {
+      if (route.kind === 'accept' && route.ref) declaredRefs.add(route.ref)
+    }
+    const refToTicket = new Map<string, string>()
+    const failedRefs = new Set<string>()
+    const done = new Set<number>()
+    const failedIndexes = new Set<number>()
+
+    function rejectRoute(
+      index: number,
+      route: SuperAgentRouteAction,
+      code: string,
+      field?: string,
+    ): void {
+      hooks.onFailure(code)
+      emitNotice(code, field)
+      // 指令被领域拒绝时除累计健康外，还要把"这条没执行"作为事实送回会话尾部：
+      // 否则人听到的永远是 Router 按自己承诺编出来的进展。
+      hooks.onRouteRejected?.({
+        kind: route.kind,
+        ticketId: 'ticketId' in route ? route.ticketId : null,
+        code,
+        humanTurn: sourceText !== null,
+        index,
+      })
+    }
+
+    /** 返回新建工单 id（accept）或 null（其它 kind / 失败）。 */
+    function dispatchRoute(
+      route: SuperAgentRouteAction,
+      index: number,
+      resolvedDeps: string[] | undefined,
+    ): string | null {
       const requestId = `route:${sessionId}:${epoch}:${seq}:${index}`
       try {
         if (route.kind === 'accept') {
@@ -314,15 +407,20 @@ export function createSuperAgentRouterRunner(
           } else if (turnSources.length > 1) {
             goal = `本轮人消息：\n\n${sourceText}\n\n## 前文人消息（按时间排序，仅供核对任务来源）\n\n${JSON.stringify(turnSources.slice(0, -1))}\n\n这不是执行全部历史需求的清单。本轮明确的新任务只按本轮执行；续接任务须核对人的原话与后续撤回、暂停和范围约束，不得重复已派发的任务。问候不构成新的执行授权，任务归属不明确时先提问。`
           }
-          hooks.dispatch({
+          const dispatched = hooks.dispatch({
             requestId,
             title: route.title,
             text: goal,
             note: route.note,
             model: selectedModel ?? undefined,
             ...(route.resumeTicketId !== undefined ? { resumeTicketId: route.resumeTicketId } : {}),
+            ...(resolvedDeps !== undefined ? { dependsOn: resolvedDeps } : {}),
+            ...(planId !== null ? { planId } : {}),
+            ...(route.planning !== undefined ? { planning: route.planning } : {}),
           })
-        } else if (route.kind === 'attach') {
+          return dispatched.ticketId
+        }
+        if (route.kind === 'attach') {
           // attach 的全部内容就是"这条人消息属于那张单"；本轮没有人的原话可带时
           // 它无从成立 —— 拒绝比投一段转述更诚实。
           if (sourceText === null) {
@@ -348,19 +446,65 @@ export function createSuperAgentRouterRunner(
           hooks.stop({ requestId, ticketId: route.ticketId, note: route.note })
         }
         // ignore 是"什么都不做"的显式记录：领域侧没有对应动作，也不该有。
+        return null
       } catch (err) {
-        const code = errorCode(err, 'invalidDispatch')
-        hooks.onFailure(code)
-        // 指令被领域拒绝时除累计健康外，还要把"这条没执行"作为事实送回会话尾部：
-        // 否则人听到的永远是 Router 按自己承诺编出来的进展。
-        hooks.onRouteRejected?.({
-          kind: route.kind,
-          ticketId: 'ticketId' in route ? route.ticketId : null,
-          code,
-          humanTurn: sourceText !== null,
-          index,
-        })
+        rejectRoute(index, route, errorCode(err, 'invalidDispatch'), errorField(err))
+        return null
       }
+    }
+
+    // 按依赖拓扑派发：本轮 ref 先映射到新建 ticketId，后置依赖在下一轮扫描解决。
+    // 非 accept 指令保持原顺序立即执行；解析器已拒绝环，这里只处理顺序与失败传播。
+    let progressed = true
+    while (progressed) {
+      progressed = false
+      parsed.routes.forEach((route, index) => {
+        if (done.has(index) || failedIndexes.has(index)) return
+        if (route.kind !== 'accept') {
+          dispatchRoute(route, index, undefined)
+          done.add(index)
+          progressed = true
+          return
+        }
+        const deps = route.dependsOn ?? []
+        const resolved: string[] = []
+        let blocked = false
+        for (const dep of deps) {
+          const ticketId = refToTicket.get(dep)
+          if (ticketId) {
+            resolved.push(ticketId)
+            continue
+          }
+          if (declaredRefs.has(dep)) {
+            // 依赖票还没派发；若它已经失败，本票不再等待，直接如实拒绝。
+            if (failedRefs.has(dep)) {
+              rejectRoute(index, route, 'routeInvalid', 'dependsOn')
+              failedIndexes.add(index)
+              if (route.ref) failedRefs.add(route.ref)
+              return
+            }
+            blocked = true
+            break
+          }
+          // 既有 ticketId：交给领域校验存在性。
+          resolved.push(dep)
+        }
+        if (blocked) return
+        const ticketId = dispatchRoute(route, index, deps.length > 0 ? resolved : undefined)
+        if (ticketId) {
+          if (route.ref) refToTicket.set(route.ref, ticketId)
+          done.add(index)
+        } else {
+          failedIndexes.add(index)
+          if (route.ref) failedRefs.add(route.ref)
+        }
+        progressed = true
+      })
+    }
+    // 仍没派发的只剩「依赖引用了不存在的 ref / 上游失败」：逐条如实拒绝。
+    parsed.routes.forEach((route, index) => {
+      if (done.has(index) || failedIndexes.has(index)) return
+      rejectRoute(index, route, 'routeInvalid', 'dependsOn')
     })
   }
 
@@ -393,13 +537,17 @@ export function createSuperAgentRouterRunner(
         return
       }
       const missingRoute = turnSourceText !== null && findSuperAgentRouteBlocks(text).length === 0
-      if (missingRoute && !routeRepairSent) {
-        routeRepairSent = true
+      if (missingRoute && routeRepairCount < MAX_ROUTE_REPAIRS) {
+        routeRepairCount += 1
         void repairRoute()
         return
       }
       turnInFlight = false
-      if (missingRoute) hooks.onFailure('routeMissing')
+      if (missingRoute) {
+        hooks.onFailure('routeMissing')
+        // 补正也用完了还没有块：模型正文可能仍在说"已安排"，宿主必须自己兜底。
+        emitNotice('routeMissing')
+      }
       settleRoute(text)
       hooks.onStatusChanged(false)
       void pump()
@@ -485,7 +633,7 @@ export function createSuperAgentRouterRunner(
     turnInFlight = true
     turnEval = next.evalTurn ?? null
     turnSeq += 1
-    routeRepairSent = false
+    routeRepairCount = 0
     // 这一轮的目标正文只可能在"人在问话"时存在；中继轮带的是工单事实，不是需求。
     turnSourceText = next.human ? next.input.text : null
     turnSources = next.human && next.input.requestId

@@ -21,6 +21,7 @@ import { createLifecycleCommands } from './lifecycle'
 import { createEvalCommands, type EvalCommands } from './evaluation'
 import { createSubscriptionCommands } from './subscriptions'
 import { createOutboxCommands } from './outbox'
+import { createPlanCommands } from './plans'
 import { createReportCommands } from './report'
 import type { SuperAgentDomain, SuperAgentDomainOptions } from './types'
 
@@ -44,6 +45,7 @@ export function createSuperAgentDomain(options: SuperAgentDomainOptions = {}): S
   const evals = createEvalCommands(core, tickets, lifecycle, subscriptions)
   late.evals = evals
   const outbox = createOutboxCommands(core)
+  const plans = createPlanCommands(core)
   const report = createReportCommands(core, lifecycle)
 
   return {
@@ -64,6 +66,8 @@ export function createSuperAgentDomain(options: SuperAgentDomainOptions = {}): S
     markInputUncertain: inputs.markInputUncertain,
     failDelivery: inputs.failDelivery,
     report: report.report,
+    recordTicketPlan: plans.recordTicketPlan,
+    markTicketPlanExpanded: plans.markTicketPlanExpanded,
     endTicket: lifecycle.endTicket,
     ticketAccept: lifecycle.ticketAccept,
     ticketStop: lifecycle.ticketStop,

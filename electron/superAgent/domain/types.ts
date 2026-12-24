@@ -21,6 +21,7 @@ import type {
   SuperAgentMandateStrength,
   SuperAgentOutboxMessage,
   SuperAgentOutboxPayload,
+  SuperAgentPlanItem,
   SuperAgentPolicy,
   SuperAgentPolicyRule,
   SuperAgentReport,
@@ -29,6 +30,7 @@ import type {
   SuperAgentThread,
   SuperAgentTicket,
   SuperAgentTicketOutcome,
+  SuperAgentTicketPlan,
   SuperAgentTicketStage,
   SuperAgentTrigger,
   SuperAgentTriggerAddress,
@@ -65,6 +67,12 @@ export interface CreateTicketInput {
   policyVersion?: number
   strength?: SuperAgentMandateStrength
   basis?: SuperAgentMandateBasis
+  /** 依赖的工单；只有全部满足后 Scheduler 才会启动本票。 */
+  dependsOn?: string[]
+  /** 同一批依赖计划的标识。 */
+  planId?: string | null
+  /** 分析票：Worker 产出结构化计划，宿主再展开成多张工单。 */
+  planning?: boolean
   at?: string
   /**
    * PA-16 / #145：建单来源。只有 'router' 和 'desktop' 是合法值；
@@ -109,6 +117,15 @@ export interface DispatchInput {
   model?: string
   /** 人明确要求续聊的已结束工单；新工单继承它的 Worker session。 */
   resumeTicketId?: string
+  /** 依赖的工单；只有全部满足后 Scheduler 才会启动本票。 */
+  dependsOn?: string[]
+  /** 同一批依赖计划的标识。 */
+  planId?: string | null
+  /** 分析票：Worker 产出结构化计划，宿主再展开成多张工单。 */
+  planning?: boolean
+  /** 授权强度与依据；计划展开用 followup，普通派工缺省 explicit/addressed。 */
+  strength?: SuperAgentMandateStrength
+  basis?: SuperAgentMandateBasis
   actor: string
   /** 派工时携带的 @ 上下文（相对路径），注入 Worker 首轮消息。 */
   contextPaths?: string[]
@@ -122,6 +139,32 @@ export interface DispatchResult {
   decision: SuperAgentDecision
   mandate: SuperAgentMandate
   assignment: SuperAgentAssignment
+  duplicate: boolean
+}
+
+/** 分析票落库其依赖计划；同一计划重复落库幂等，已展开后不允许替换。 */
+export interface RecordTicketPlanInput {
+  ticketId: string
+  planId: string
+  items: SuperAgentPlanItem[]
+  at?: string
+}
+
+export interface RecordTicketPlanResult {
+  plan: SuperAgentTicketPlan
+  duplicate: boolean
+}
+
+/** 标记计划已展开为工单；重复标记幂等，防止同一计划重复建单。 */
+export interface MarkTicketPlanExpandedInput {
+  ticketId: string
+  planId: string
+  ticketIds: string[]
+  at?: string
+}
+
+export interface MarkTicketPlanExpandedResult {
+  plan: SuperAgentTicketPlan
   duplicate: boolean
 }
 
@@ -668,6 +711,10 @@ export interface SuperAgentDomain {
   ticketStop(input: TicketStopInput): EndTicketResult
   /** T10 #80：继续追问 —— 复用原 Assignment 回到 working。 */
   ticketMessage(input: TicketMessageInput): AddInputResult
+  /** 分析票落库依赖计划；只有 planning 票可落，展开后不允许替换。 */
+  recordTicketPlan(input: RecordTicketPlanInput): RecordTicketPlanResult
+  /** 标记依赖计划已展开为工单（幂等）。 */
+  markTicketPlanExpanded(input: MarkTicketPlanExpandedInput): MarkTicketPlanExpandedResult
   /** T10 #80：人工重试 —— 新建 generation+1 的 pending Assignment。 */
   retryTicket(input: RetryTicketInput): RetryTicketResult
   /**

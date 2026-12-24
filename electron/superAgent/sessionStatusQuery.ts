@@ -55,6 +55,12 @@ export interface SuperAgentStatusEntry {
   generation: number
   /** 0 = 已占槽执行中；≥1 = FIFO 队列位；null = 不在队列里（已结束或尚未派生指派）。 */
   queuePosition: number | null
+  /** 依赖的工单；空数组表示没有依赖。 */
+  dependsOn: string[]
+  /** 尚未满足的依赖票；非空时本票不会起跑。 */
+  blockedOn: string[]
+  /** waiting = 依赖还在跑；blocked = 依赖失败/停止，等人处置；null = 无依赖或已满足。 */
+  dependencyState: 'waiting' | 'blocked' | null
   currentTool: string | null
   elapsedMs: number | null
   lastActivityAt: string | null
@@ -167,6 +173,9 @@ export function createSuperAgentSessionStatusQuery(
         assignmentId: card.assignmentId,
         generation: card.generation,
         queuePosition: positions.get(card.ticketId) ?? null,
+        dependsOn: card.dependsOn ?? [],
+        blockedOn: card.blockedOn ?? [],
+        dependencyState: card.dependencyState ?? null,
         currentTool: light?.currentTool ?? null,
         elapsedMs: light?.elapsedMs ?? null,
         lastActivityAt: light?.lastActivityAt ?? card.updatedAt,

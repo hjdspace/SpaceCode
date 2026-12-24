@@ -25,6 +25,7 @@ import {
   Cog,
   Eye,
   LoaderCircle,
+  Link2,
   MessageCircleQuestion,
   OctagonAlert,
   PauseCircle,
@@ -80,6 +81,18 @@ const STATE_ICONS: Record<SuperAgentTicketCardState, LucideIcon> = {
 
 const icon = computed(() => STATE_ICONS[props.card.state])
 const stateLabel = computed(() => t(`superAgent.ticket.states.${props.card.state}`))
+const dependencyLabel = computed(() => {
+  const count = props.card.blockedOn?.length ?? 0
+  if (count === 0) return ''
+  return props.card.dependencyState === 'blocked'
+    ? t('superAgent.ticket.dependencyBlocked', { count })
+    : t('superAgent.ticket.dependencyWaiting', { count })
+})
+const dependencyTitle = computed(() =>
+  (props.card.blockedOn ?? []).length > 0
+    ? t('superAgent.ticket.dependencyTooltip', { ids: props.card.blockedOn!.join(', ') })
+    : '',
+)
 const ticketLabel = computed(() => `#${props.card.ticketId.slice(0, 8)}`)
 const generationLabel = computed(() => t('superAgent.ticket.generation', { count: props.card.generation }))
 const scopeLabel = computed(() => {
@@ -162,6 +175,17 @@ function closeFollowup(): void {
       >
         <AlarmClockCheck :size="12" />
         <span v-if="!compact">{{ t('superAgent.ticket.remindedMark') }}</span>
+      </span>
+      <span
+        v-if="dependencyLabel"
+        class="dependency"
+        :class="{ blocked: card.dependencyState === 'blocked' }"
+        :title="dependencyTitle"
+        :aria-label="dependencyTitle"
+        data-testid="worker-task-card-dependency"
+      >
+        <Link2 :size="12" />
+        <span v-if="!compact">{{ dependencyLabel }}</span>
       </span>
       <span class="state" data-testid="worker-task-card-state">
         <span class="dot" />
@@ -384,6 +408,23 @@ function closeFollowup(): void {
   border-radius: 10px;
   color: var(--warning);
   white-space: nowrap;
+}
+
+.dependency {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+
+  &.blocked {
+    border-color: var(--warning);
+    color: var(--warning);
+  }
 }
 
 .state {

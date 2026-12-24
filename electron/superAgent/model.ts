@@ -166,6 +166,26 @@ export interface SuperAgentTicketEnding {
   reason: string
 }
 
+/** 分析票产出的依赖计划条目：scope 只描述范围事实，不构成新需求。 */
+export interface SuperAgentPlanItem {
+  /** 计划内局部 id，dependsOn 引用它。 */
+  ref: string
+  /** 卡片标题（宿主建票时使用）。 */
+  title: string
+  /** 范围事实（issue URL / #编号）；必须是人的原话里出现过的片段。 */
+  scope: string
+  dependsOn: string[]
+}
+
+/** 分析票的结构化计划；展开后保留审计，不重复展开。 */
+export interface SuperAgentTicketPlan {
+  planId: string
+  createdAt: string
+  items: SuperAgentPlanItem[]
+  expandedAt: string | null
+  expandedTicketIds: string[]
+}
+
 /** 一次授权工作；持有 Mandate、Thread、Input、Assignment 与结束信息。 */
 export interface SuperAgentTicket {
   ticketId: string
@@ -196,6 +216,20 @@ export interface SuperAgentTicket {
   }
   /** 跟随的 Thread（如 PR），只补上下文。 */
   follows: string[]
+  /**
+   * 依赖的工单（ticketId 列表）。只有全部依赖满足后 Scheduler 才会启动本票；
+   * 依赖票报告 ready / 完成即视为满足，失败或停止则挡住本票等待人工处置。
+   */
+  dependsOn: string[]
+  /** 同一批依赖计划的标识（Router plan 或分析计划展开）；单票为 null。 */
+  planId: string | null
+  /**
+   * 分析票：Worker 先读外部 issue/需求，产出 super-agent:plan，由宿主展开成
+   * 多张带 dependsOn 的工单；普通工单为 false。
+   */
+  planning: boolean
+  /** 分析票产出的计划；未产出或非分析票为 null。 */
+  plan: SuperAgentTicketPlan | null
   /** 永久投递失败；瞬时退避保持 null。 */
   delivery: SuperAgentTicketDelivery | null
   undelivered: string[]

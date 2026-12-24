@@ -958,3 +958,148 @@ describe('stage derivation through the domain', () => {
     expect(domain.stageOf(ticket.ticketId)).toBe('working')
   })
 })
+
+describe('ticket dependencies', () => {
+  it('persists dependsOn/planId and rejects unknown or duplicate dependencies', () => {
+    const domain = makeDomain()
+    const a = domain.dispatch({
+      requestId: 'dep-a',
+      title: 'A',
+      repoRoot: '/repo',
+      text: 'A 的目标',
+      actor: 'alice',
+    })
+    const b = domain.dispatch({
+      requestId: 'dep-b',
+      title: 'B',
+      repoRoot: '/repo',
+      text: 'B 的目标',
+      actor: 'alice',
+      dependsOn: [a.ticket.ticketId],
+      planId: 'plan-1',
+    })
+
+    expect(b.ticket.dependsOn).toEqual([a.ticket.ticketId])
+    expect(b.ticket.planId).toBe('plan-1')
+
+    expect(
+      codeOf(() =>
+        domain.dispatch({
+          requestId: 'dep-c',
+          title: 'C',
+          repoRoot: '/repo',
+          text: 'C 的目标',
+          actor: 'alice',
+          dependsOn: ['ticket-missing'],
+        }),
+      ),
+    ).toBe('ticketNotFound')
+
+    expect(
+      codeOf(() =>
+        domain.dispatch({
+          requestId: 'dep-d',
+          title: 'D',
+          repoRoot: '/repo',
+          text: 'D 的目标',
+          actor: 'alice',
+          dependsOn: [a.ticket.ticketId, a.ticket.ticketId],
+        }),
+      ),
+    ).toBe('invalidDispatch')
+  })
+})
+
+describe('ticket plans', () => {
+  const items = [
+    { ref: 'i12', title: '处理 #12', scope: '#12', dependsOn: [] },
+    { ref: 'i15', title: '处理 #15', scope: '#15', dependsOn: ['i12'] },
+  ]
+
+  it('records a plan on a planning ticket and marks it expanded once', () => {
+    const domain = makeDomain()
+    const ticket = domain.dispatch({
+      requestId: 'plan-ticket',
+      title: '分析依赖',
+      repoRoot: '/repo',
+      text: '处理 #12 和 #15',
+      actor: 'alice',
+      planning: true,
+    })
+
+    const recorded = domain.recordTicketPlan({
+      ticketId: ticket.ticket.ticketId,
+      planId: 'plan-1',
+      items,
+    })
+    expect(recorded.duplicate).toBe(false)
+    expect(domain.state.tickets[ticket.ticket.ticketId]?.plan?.items).toEqual(items)
+
+    const again = domain.recordTicketPlan({
+      ticketId: ticket.ticket.ticketId,
+      planId: 'plan-1',
+      items,
+    })
+    expect(again.duplicate).toBe(true)
+
+    const expanded = domain.markTicketPlanExpanded({
+      ticketId: ticket.ticket.ticketId,
+      planId: 'plan-1',
+      ticketIds: ['ticket-a', 'ticket-b'],
+    })
+    expect(expanded.plan.expandedAt).not.toBeNull()
+    expect(expanded.plan.expandedTicketIds).toEqual(['ticket-a', 'ticket-b'])
+
+    expect(
+      codeOf(() =>
+        domain.recordTicketPlan({
+          ticketId: ticket.ticket.ticketId,
+          planId: 'plan-2',
+          items,
+        }),
+      ),
+    ).toBe('planAlreadyExpanded')
+  })
+
+  it('rejects plans on ordinary tickets and invalid items', () => {
+    const domain = makeDomain()
+    const ticket = domain.dispatch({
+      requestId: 'normal-ticket',
+      title: '普通工单',
+      repoRoot: '/repo',
+      text: '做点事',
+      actor: 'alice',
+    })
+
+    expect(
+      codeOf(() =>
+        domain.recordTicketPlan({
+          ticketId: ticket.ticket.ticketId,
+          planId: 'plan-1',
+          items,
+        }),
+      ),
+    ).toBe('planInvalid')
+
+    const planning = domain.dispatch({
+      requestId: 'planning-ticket',
+      title: '分析依赖',
+      repoRoot: '/repo',
+      text: '处理 #12',
+      actor: 'alice',
+      planning: true,
+    })
+    expect(
+      codeOf(() =>
+        domain.recordTicketPlan({
+          ticketId: planning.ticket.ticketId,
+          planId: 'plan-1',
+          items: [
+            { ref: 'a', title: 'A', scope: '#12', dependsOn: [] },
+            { ref: 'b', title: 'B', scope: '#13', dependsOn: ['a', 'b'] },
+          ],
+        }),
+      ),
+    ).toBe('planInvalid')
+  })
+})

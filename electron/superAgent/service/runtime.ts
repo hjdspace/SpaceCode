@@ -740,6 +740,9 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
             note: input.note ?? undefined,
             model: input.model,
             resumeTicketId: input.resumeTicketId,
+            dependsOn: input.dependsOn,
+            planId: input.planId,
+            planning: input.planning,
             actor: 'router',
             // PA-16 / #145：Router 建单路径标 creator='router'
             creator: 'router',
@@ -772,6 +775,20 @@ export function createServiceRuntime(options: SuperAgentServiceOptions) {
         onRouteRejected: (rejection) => {
           if (!rejection.humanTurn) return
           project.routerRunner?.relay(renderSuperAgentRouteRejected(rejection))
+        },
+        // 路由没执行时给用户一条宿主回执气泡：模型正文说"已安排"、宿主却一条
+        // 都没落地时，只有这条能打破错觉。稳定 messageId 让重投去重。
+        onHostNotice: (notice) => {
+          bridge.pushUserMessage({
+            sessionId: superAgentRouterEngineSessionId(repoRoot),
+            content: notice.text,
+            title: 'Super Agent',
+            projectPath: repoRoot,
+            sessionType: 'superAgent',
+            messageId: notice.noticeId,
+            startTurn: false,
+            role: 'assistant',
+          })
         },
         sourceRequests: (requestId) => {
           const sources = Object.values(project.domain.state.triggers)

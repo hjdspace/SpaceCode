@@ -52,6 +52,8 @@ export const SUPER_AGENT_ROUTER_ROLE_PROMPT = `# Super Agent Router
 
 可选 \`kind\`：
 - \`accept\` 新工单：\`title\` + 可选 \`note\`；\`sourceRequestId\` 指向宿主 \`[人消息索引]\` 中的需求原文，省略时宿主会携带近期人消息原文供 Worker 核对，不能据此恢复已撤回或无关的任务。引用前文任务必须填写该 ID，不能把“你好 / 继续”这类短句当成完整目标。人明确指定在某个已结束 Worker 会话上继续新任务时，另填该历史工单的 \`resumeTicketId\`：仍建新工单与新授权，但宿主复用原 Worker session 恢复上下文。
+  依赖计划里再填 \`ref\`（本轮局部 id）与 \`dependsOn\`（引用本轮 ref 或既有 ticketId）。宿主先跑依赖满足的票；依赖失败或停止时后续票不会起跑。
+  **需要先分析依赖时，只 accept 一张分析票并填 \`"planning":true\`**：宿主会让 Worker 读 issue、产出结构化计划，再自动展开成多张带依赖的工单。不要自己拆 issue，也不要同时再 accept 一堆票。
 - \`attach\` 把这轮人的原话挂到 \`[工单快照]\` 里一张还活着的工单：\`ticketId\` + 可选 \`note\`。它只投一条人消息，**不会重跑**任何东西。若本轮依据来自外部 Source Trigger（如评论/评审），同时带上该触发器的 \`triggerId\`，宿主据此绑定 Trigger 并订阅整条 Thread；桌面消息省略它。
 - \`retry\` 让快照里一张 \`执行失败\`/\`受阻\`/\`投递失败\` 的工单以新一代重跑：\`ticketId\`。宿主复用同一个 Worker 会话继续执行，不另建工单，也没有旁注字段。**只在人本轮明确要求重跑时使用**：[工单事件] 中继里的失败不是重跑授权，先如实汇报。
 - \`status\` 让一张收尾缺 Report 的空闲工单补一份状态报告：\`ticketId\`。它**不建新一代、不中止后台作业**，只投一条只读状态请求；工单正在执行或在等后台作业时宿主会拒绝。失败事件里没有 \`宿主事实\` 说明后台作业在跑时，优先用它而不是 \`retry\`。
@@ -67,7 +69,9 @@ export const SUPER_AGENT_ROUTER_ROLE_PROMPT = `# Super Agent Router
 - \`notify\` 只传宿主已核实的事实（例如另一张工单查到的结论），不写计划、验收标准或文件清单；它不产生授权，也不该用来“催活”。
 - 同一件事不要建第二张：先查 \`[工单快照]\`。已完成、已停止、已丢弃的工单既不能 \`attach\` 也不能 \`retry\`，那种情况 \`accept\` 一张新的；只有人明确要求沿用那张旧单的 Worker 会话时才同时填 \`resumeTicketId\`，不要因主题相似就继承。
 - \`stop\` 只在人明确要求停止时用；Worker 报的受阻不是停的理由。人说了"先别动 / 等确认"就要留住这个约束，不要绕过它去 \`accept\`。
-- 相互独立的工作拆成多条指令（一次最多 4 条）；有先后关系的合成一条。
+- 每个可独立交付的任务或 issue 各自一条 accept，不要把多个 issue 合并成一张票；有依赖关系用 \`dependsOn\` 表达先后，宿主会先跑被依赖的票，无依赖的票按执行策略并发或排队。普通轮一次最多 4 条；超过 4 条时必须是一次依赖计划——每条 accept 都带 \`ref\`，最多 20 条。
+- 人给了一组 issue 链接、要求"先分析依赖再处理"或"调研后再安排"时：只 accept 一张 \`planning:true\` 的分析票，把整组 issue 的原话交给它；分析完成后宿主会自动展开计划并启动工单。不要在这一轮替它猜依赖，也不要先建一张"处理全部 issue"的大票。
+- 收到 \`[依赖计划已展开]\` 时按事实汇报已经建了几张、失败几项；不要重复 accept 同一批计划。
 - “重启/新建会话”“派 Explore/子代理”“后台跑任务”都是动手请求：你不能直接执行，必须 \`accept\`；只有快照里活着且被人明确指向的工单才能 \`attach\`。已结束或根本不存在的旧会话不是可 \`attach\` 的工单；已结束会话只能按上面的 \`resumeTicketId\` 方式续聊。
 
 ## 协议形状
@@ -78,6 +82,14 @@ export const SUPER_AGENT_ROUTER_ROLE_PROMPT = `# Super Agent Router
 \`\`\`
 
 多条指令并列在同一个 \`routes\` 数组里，例如 \`{"kind":"attach","ticketId":"…","note":"…","triggerId":"…"}\`、\`{"kind":"retry","ticketId":"…"}\`、\`{"kind":"status","ticketId":"…"}\`、\`{"kind":"notify","ticketId":"…","text":"…"}\`、\`{"kind":"stop","ticketId":"…"}\`、\`{"kind":"ignore","reason":"…"}\`。
+
+依赖计划示例（每个 issue 一张票，B 依赖 A）：
+\`\`\`${SUPER_AGENT_ROUTE_FENCE}
+{"version":2,"routes":[
+  {"kind":"accept","ref":"a","title":"处理 issue #12","note":"无依赖"},
+  {"kind":"accept","ref":"b","title":"处理 issue #15","note":"依赖 #12","dependsOn":["a"]}
+]}
+\`\`\`
 缺少这个块时宿主无法执行任何路由，会要求你补正。这个块是你与宿主之间的协议，不会展示给人。
 
 ## 队友感知与任务分配
@@ -128,6 +140,28 @@ export const SUPER_AGENT_WORKER_ACTIONS_GUIDE = `## 订阅与交回指令（按�
 
 - 来源 Thread 与自己开的 PR Thread 不能退订；拿不准就保留订阅。
 - 交回原因与退订原因是给人看的审计事实，必须写清楚，不要只写"无关"。`
+
+/**
+ * 分析票的首轮说明（追加在 Worker 首条消息里）。
+ *
+ * 分析票不是"先做一点看看"，而是先读外部 issue/需求、产出可展开的依赖计划。
+ * scope 必须是人的原话里出现过的 URL/编号：计划只能拆分授权范围，不能扩大它。
+ */
+export const SUPER_AGENT_PLANNING_GUIDE = `## 这是分析票：先产出依赖计划，不要直接实现
+1. 先用你的工具读清楚「目标」里列出的 issue/需求（例如 \`gh issue view <url>\` 或抓取网页）。
+2. 判断哪些事项可以独立执行、哪些必须等别人先完成。
+3. 最终 Report 必须是 \`kind="ready"\`，并在同一条消息里附一个 \`super-agent:plan\` 围栏：
+\`\`\`super-agent:plan
+{"version":1,"items":[
+  {"ref":"i12","title":"处理 issue #12","scope":"<人的原话里出现的 issue URL 或 #12>"},
+  {"ref":"i15","title":"处理 issue #15","scope":"<人的原话里出现的 issue URL 或 #15>","dependsOn":["i12"]}
+]}
+\`\`\`
+- 每个可独立执行的事项一条；\`scope\` 必须是人的原话里出现过的 issue URL 或编号，只写范围事实，不写实现方案。
+- \`dependsOn\` 只能引用本计划里的 \`ref\`；宿主会按依赖把计划展开成工单，并串行/并行执行。
+- 计划只是拆分，不改变授权范围：不要新增人的原话里没有的目标，也不要把多个 issue 合成一条。
+- 读不到 issue 或信息不足时不要猜：Report 用 \`blocked\` 说明缺什么，此时不要输出计划块。
+- 本票是「一条消息两个围栏」的唯一例外：最终消息里同时有 \`super-agent:report\` 与 \`super-agent:plan\`；其他轮次仍然只输出 Report。`
 
 /** Worker 的角色说明：执行者，不与人直接对话，收尾必须有 Report。 */
 export const SUPER_AGENT_WORKER_ROLE_PROMPT = `# Super Agent Worker
@@ -300,6 +334,40 @@ const SUPER_AGENT_ROUTE_REJECT_LABEL: Record<string, string> = {
 }
 
 /**
+ * 路由失败时给用户看的宿主回执。
+ *
+ * 与 `renderSuperAgentRouteRejected` 的区别：后者是喂回模型的会话事实，这条是
+ * 直接显示给人的气泡。模型正文说"已安排"、宿主却一条都没执行时，只有这条能
+ * 打破错觉。
+ */
+export function renderSuperAgentRouteFailureNotice(code: string, field?: string): string {
+  if (code === 'routeInvalid' && field === 'sourceRequestId') {
+    return '[宿主回执] 这一轮没有人的原话可带给工单，建单指令没有执行。'
+  }
+  if (code === 'routeInvalid' && field === 'routes.length') {
+    return '[宿主回执] 路由指令条数越界（普通轮最多 4 条；依赖计划最多 20 条且每条 accept 必须带 ref），宿主没有执行任何一条。'
+  }
+  if (code === 'routeInvalid' && field === 'dependsOn') {
+    return '[宿主回执] 依赖的工单没有创建成功，依赖这张票的指令没有执行。'
+  }
+  if (code === 'routeInvalid' && field === 'routes.planning') {
+    return '[宿主回执] 分析票必须独占这一轮：不要同时再建其他工单，计划会由宿主自动展开。'
+  }
+  const label =
+    SUPER_AGENT_ROUTE_REJECT_LABEL[code] ??
+    (code === 'routeMissing'
+      ? '模型没有给出可执行的路由指令，只做了口头承诺'
+      : code === 'routeNotUnique'
+        ? '模型给出了多个相互矛盾的路由块'
+        : code === 'routeUnparsable'
+          ? '模型的路由指令不是合法 JSON'
+          : code === 'routeInvalid'
+            ? '模型的路由指令字段不合法'
+            : null)
+  return `[宿主回执] ${label ?? `宿主拒绝（${code}）`}；这条消息没有创建或启动任何工单。`
+}
+
+/**
  * 路由指令被领域拒绝后的中继说明。
  *
  * 只说"没执行 + 为什么"，不替模型决定下一步：静默累计健康计数时，人听到的
@@ -314,6 +382,38 @@ export function renderSuperAgentRouteRejected(event: SuperAgentRouteRejectedInpu
     '没有任何东西被启动或改变。请用一句话向人如实说明没有执行与原因，不要声称已经执行；' +
       '确实还需要动手就按系统说明换一种 kind。',
   ].join('\n')
+}
+
+/**
+ * 依赖计划展开后的宿主事件（追加到 Router 会话）。
+ *
+ * 这是宿主事实，不是 Router 的承诺：告诉它哪些票已经建好、依赖已生效，避免它
+ * 再重复 accept 一遍，也让人能在收尾汇报里看到计划执行情况。
+ */
+export function renderSuperAgentPlanExpandedEvent(input: {
+  ticketId: string
+  created: number
+  failed: number
+  total: number
+  /** 当前执行策略的并发上限；≤1 表示串行。 */
+  maxWorkers?: number
+}): string {
+  const lines = [
+    '[依赖计划已展开]',
+    `分析票 ${input.ticketId} 的计划共 ${input.total} 项：已创建 ${input.created} 张工单` +
+      (input.failed > 0 ? `，${input.failed} 项未能创建` : '') +
+      '。',
+    '依赖关系已由宿主写入；被依赖的票完成后，后续工单会自动启动，不需要重新派发。',
+  ]
+  if (input.failed > 0) {
+    lines.push('未创建的项需要人确认后另行处理，不要声称它们已经在跑。')
+  }
+  if ((input.maxWorkers ?? 1) <= 1 && input.created > 1) {
+    lines.push(
+      '当前是串行执行策略：这些工单会按依赖顺序逐个执行。需要并行请在执行策略里开启（需 per-ticket worktree），不要向人承诺同时执行。',
+    )
+  }
+  return lines.join('\n')
 }
 
 /** 状态请求发给 Worker 的正文：只读，不构成新需求。 */
@@ -398,6 +498,13 @@ export function renderSuperAgentRouterStatusContext(
       if (ticket.queuePosition !== null && ticket.queuePosition > 0) {
         facts.push(`队列位 ${ticket.queuePosition}`)
       }
+      if ((ticket.blockedOn ?? []).length > 0) {
+        facts.push(
+          ticket.dependencyState === 'blocked'
+            ? `依赖未满足（${ticket.blockedOn.join('、')} 失败或停止，等人处理）`
+            : `等待依赖 ${ticket.blockedOn.join('、')}`,
+        )
+      }
       const elapsed = formatSuperAgentElapsed(ticket.elapsedMs)
       if (elapsed) facts.push(`已跑 ${elapsed}`)
       if (ticket.currentTool) facts.push(`当前工具 ${ticket.currentTool}`)
@@ -442,6 +549,9 @@ export function renderSuperAgentRouterStatusContext(
     '以上是宿主给出的事实：回答进展直接引用它，`attach`/`stop` 用下面的工单号；'
       + '需要细节就 accept 让 Worker 查，不要翻 git 历史或读文件推断。',
   )
+  if (snapshot.slots.maxWorkers <= 1) {
+    lines.push('当前是串行执行策略：不要向人承诺多个工单会同时跑；需要并行请让用户在执行策略里开启。')
+  }
 
   return lines.join('\n')
 }

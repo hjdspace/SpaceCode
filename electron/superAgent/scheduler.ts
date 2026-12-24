@@ -26,6 +26,7 @@ import type {
 } from '@/shared/channels/superAgent'
 import { assembleWorkerFirstMessage, createFileSpillWriter, type SpillWriter } from './context'
 import type { DispatchInput, DispatchResult, SuperAgentDomain } from './domain'
+import { dependencyStateOf, dependenciesSatisfied } from './dependencies'
 import { superAgentError } from './errors'
 import { createCheckpointStore, type SuperAgentCheckpointStore } from './checkpoint'
 import { createTicketWorktreePreparer, type TicketWorktreePreparer } from './ticketWorktree'
@@ -168,7 +169,7 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
     { contextPaths: string[]; attachments: string[]; note: string | null }
   >()
 
-  function pendingAssignments() {
+  function allPendingAssignments() {
     return Object.values(domain.state.assignments)
       .filter((assignment) => {
         if (assignment.state !== 'pending') return false
@@ -176,6 +177,15 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
         return ticket !== undefined && ticket.state === 'open'
       })
       .sort((a, b) => a.createdOrdinal - b.createdOrdinal)
+  }
+
+  /** 只有依赖全部满足的 pending 票才允许占槽起跑。 */
+  function runnableAssignments() {
+    const state = domain.state
+    return allPendingAssignments().filter((assignment) => {
+      const ticket = state.tickets[assignment.ticketId]
+      return ticket !== undefined && dependenciesSatisfied(state, ticket)
+    })
   }
 
   function queue(): SuperAgentQueueSnapshot {
@@ -187,15 +197,26 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
       dirty: slot.dirty,
     }))
 
-    const queued: SuperAgentQueueEntry[] = pendingAssignments()
+    const queued: SuperAgentQueueEntry[] = allPendingAssignments()
       .filter((assignment) => !reserved.has(assignment.ticketId))
-      .map((assignment, index) => ({
-        ticketId: assignment.ticketId,
-        title: domain.state.tickets[assignment.ticketId]?.title ?? '',
-        position: index + 1,
-        state: 'queued',
-        dirty: null,
-      }))
+      .map((assignment, index) => {
+        const ticket = domain.state.tickets[assignment.ticketId]
+        const deps = ticket ? dependencyStateOf(domain.state, ticket) : null
+        const blockedOn = deps ? [...deps.waitingOn, ...deps.blockedBy] : []
+        return {
+          ticketId: assignment.ticketId,
+          title: ticket?.title ?? '',
+          position: index + 1,
+          state: 'queued' as const,
+          dirty: null,
+          ...(blockedOn.length > 0
+            ? {
+                blockedOn,
+                dependency: deps?.status === 'blocked' ? ('blocked' as const) : ('waiting' as const),
+              }
+            : {}),
+        }
+      })
 
     return { repoRoot, maxWorkers: effectiveMaxWorkers(), running, queued }
   }
@@ -206,7 +227,7 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
 
   function queuePositionOf(ticketId: string): number {
     if (reserved.has(ticketId)) return 0
-    const index = pendingAssignments()
+    const index = allPendingAssignments()
       .filter((assignment) => !reserved.has(assignment.ticketId))
       .findIndex((assignment) => assignment.ticketId === ticketId)
     return index >= 0 ? index + 1 : 0
@@ -246,7 +267,7 @@ export function createSuperAgentScheduler(options: SuperAgentSchedulerOptions) {
       for (const resolve of waiter.resolvers) resolve(true)
     }
     while (active < limit) {
-      const next = pendingAssignments().find(
+      const next = runnableAssignments().find(
         (assignment) => !reserved.has(assignment.ticketId),
       )
       if (!next) break

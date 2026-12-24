@@ -64,6 +64,8 @@ function persistingDomain(
     markInputUncertain: (input) => tracked(() => domain.markInputUncertain(input)),
     failDelivery: (input) => tracked(() => domain.failDelivery(input)),
     report: (command) => tracked(() => domain.report(command)),
+    recordTicketPlan: (input) => tracked(() => domain.recordTicketPlan(input)),
+    markTicketPlanExpanded: (input) => tracked(() => domain.markTicketPlanExpanded(input)),
     endTicket: (command) => tracked(() => domain.endTicket(command)),
     ticketAccept: (input) => tracked(() => domain.ticketAccept(input)),
     ticketStop: (input) => tracked(() => domain.ticketStop(input)),

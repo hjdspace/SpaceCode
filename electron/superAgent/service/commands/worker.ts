@@ -205,6 +205,8 @@ export function createWorkerCommands(
       // 工单结束是领域事实：卡片（→ completed）与 Attention（撤回）即时投影
       project.projector.sync()
       project.attentionProjector.sync()
+      // 依赖这张票的工单可能因此变成可调度：补跑一次泵送。
+      project.scheduler.resume()
       return {
         repoRoot,
         ticketId: result.ticket.ticketId,

@@ -10,6 +10,7 @@ import type { SuperAgentAttention, SuperAgentOutboxReplyPayload } from '../model
 import { isSuperAgentDomainError, superAgentError } from '../errors'
 import { parseSuperAgentWorkerActions, resolveSuperAgentHandbackInputId, ParsedSuperAgentWorkerActions } from '../workerActions'
 import { parseSuperAgentReportText } from '../reportParser'
+import { parseSuperAgentPlanText, type ParsedSuperAgentPlan } from '../planParser'
 import { DESKTOP_OUTBOX_CHANNEL } from '../desktopChannel'
 import { SuperAgentReplyChannelShape } from '../replyTarget'
 import { extractPrReferences, GITHUB_PR_SOURCE_ID, githubPrThreadId } from '../sources/githubPr'
@@ -18,7 +19,12 @@ import { isSuperAgentHandoffReport } from '../executor'
 import { superAgentTicketWorkerSessionId } from '../sessionId'
 import type { ProjectState, SuperAgentServiceOptions, SuperAgentWorkerDeliverer, SuperAgentWorkerReportResult } from './types'
 import { renderSuperAgentDesktopResultReply, renderSuperAgentResultReply } from './replies'
-import { renderSuperAgentRouterNotify, renderSuperAgentStatusRequest } from '../prompts'
+import {
+  renderSuperAgentPlanExpandedEvent,
+  renderSuperAgentRouterNotify,
+  renderSuperAgentStatusRequest,
+} from '../prompts'
+import type { SuperAgentPlanItem, SuperAgentTicket } from '../model'
 
 export interface WorkerRuntimeDeps {
   options: SuperAgentServiceOptions
@@ -61,7 +67,16 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
   function applyDispatch(
     repoRoot: string,
     project: ProjectState,
-    command: SuperAgentDispatchCommand & { model?: string; resumeTicketId?: string; creator?: 'router' | 'desktop' },
+    command: SuperAgentDispatchCommand & {
+      model?: string
+      resumeTicketId?: string
+      creator?: 'router' | 'desktop'
+      dependsOn?: string[]
+      planId?: string | null
+      planning?: boolean
+      strength?: 'explicit' | 'inferred'
+      basis?: 'addressed' | 'followup' | 'admission' | 'bot'
+    },
   ): SuperAgentDispatchResult {
     const outcome = project.scheduler.dispatch({
       requestId: command.requestId,
@@ -71,6 +86,11 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
       note: command.note,
       model: command.model,
       resumeTicketId: command.resumeTicketId,
+      dependsOn: command.dependsOn,
+      planId: command.planId,
+      planning: command.planning,
+      strength: command.strength,
+      basis: command.basis,
       actor: command.actor ?? 'desktop-user',
       contextPaths: command.contextPaths ?? [],
       attachments: command.attachments ?? [],
@@ -96,6 +116,146 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
       queuePosition: outcome.queuePosition,
       duplicate: outcome.duplicate,
     }
+  }
+
+  function normalizePlanToken(text: string): string {
+    return text.replace(/\s+/g, ' ').trim().toLowerCase().replace(/\/+$/, '')
+  }
+
+  /**
+   * 计划范围必须能在人的原话里找到。
+   *
+   * 这是"计划不是新授权"的代码闸门：Worker 可以拆解人已说过的一组 issue，但不能
+   * 凭空把一个新目标塞进工单。URL 用包含匹配；`#12`/`12` 用编号边界匹配。
+   */
+  function planScopeMatchesSource(scope: string, source: string): boolean {
+    const normalizedScope = normalizePlanToken(scope)
+    const normalizedSource = normalizePlanToken(source)
+    if (normalizedScope === '') return false
+    if (normalizedSource.includes(normalizedScope)) return true
+    const issue = /^#?(\d+)$/.exec(scope.trim())
+    if (issue) {
+      const number = issue[1]
+      return new RegExp(`(^|[^0-9])#?${number}([^0-9]|$)`).test(normalizedSource)
+    }
+    return false
+  }
+
+  function planSourceText(project: ProjectState, ticket: SuperAgentTicket): string {
+    return project.domain.state.triggers[ticket.origin.triggerId]?.text ?? ''
+  }
+
+  /** 建票前先校验全部范围：一条越界就整份计划不展开，避免半截派发。 */
+  function assertPlanScopesInSource(
+    project: ProjectState,
+    ticket: SuperAgentTicket,
+    items: SuperAgentPlanItem[],
+  ): void {
+    const source = planSourceText(project, ticket)
+    for (const item of items) {
+      if (!planScopeMatchesSource(item.scope, source)) {
+        throw superAgentError('planScopeInvalid', { ticketId: ticket.ticketId, ref: item.ref })
+      }
+    }
+  }
+
+  function composePlanGoal(sourceText: string, item: SuperAgentPlanItem): string {
+    return [
+      '## 人的原话',
+      sourceText,
+      '',
+      '## 本工单范围（依赖计划拆分，不是新需求）',
+      item.scope,
+      '只执行这个范围内的部分；其他条目由其他工单承担。范围没有描述到的内容不要自行扩大。',
+    ].join('\n')
+  }
+
+  /**
+   * 把分析票的计划展开成工单：按拓扑顺序建单，ref → ticketId 写进 dependsOn。
+   *
+   * 失败项不拖垮整份计划：能建的照建，失败项记健康并在宿主事件里如实报数。
+   * 同一个 planId 的 requestId 稳定，重复 Report 不会重复建单。
+   */
+  function expandTicketPlan(
+    repoRoot: string,
+    project: ProjectState,
+    ticket: SuperAgentTicket,
+    plan: ParsedSuperAgentPlan,
+    planId: string,
+  ): { created: number; failed: number; total: number } {
+    const origin = project.domain.state.triggers[ticket.origin.triggerId]
+    const sourceText = origin?.text ?? ''
+    const refToTicket = new Map<string, string>()
+    const done = new Set<string>()
+    const failed = new Set<string>()
+    const createdTicketIds: string[] = []
+
+    let progressed = true
+    while (progressed) {
+      progressed = false
+      for (const item of plan.items) {
+        if (done.has(item.ref) || failed.has(item.ref)) continue
+        const dependsOn: string[] = []
+        let blocked = false
+        for (const dep of item.dependsOn) {
+          const ticketId = refToTicket.get(dep)
+          if (ticketId) {
+            dependsOn.push(ticketId)
+            continue
+          }
+          // 上游失败：依赖项也不再建，避免建出一张永远等不到依赖的票。
+          if (failed.has(dep)) {
+            failed.add(item.ref)
+            blocked = true
+            break
+          }
+          // 上游还没建（后置声明）：等下一轮扫描。
+          blocked = true
+          break
+        }
+        if (blocked) continue
+
+        try {
+          const outcome = applyDispatch(repoRoot, project, {
+            requestId: `plan:${planId}:${item.ref}`,
+            title: item.title,
+            text: composePlanGoal(sourceText, item),
+            actor: origin?.actor ?? 'desktop-user',
+            creator: 'router',
+            // 人已经授权"处理这组 issue"，这里只是把原话拆成可执行单元。
+            strength: 'explicit',
+            basis: 'followup',
+            ...(dependsOn.length > 0 ? { dependsOn } : {}),
+            planId,
+          })
+          refToTicket.set(item.ref, outcome.ticketId)
+          createdTicketIds.push(outcome.ticketId)
+        } catch (err) {
+          failed.add(item.ref)
+          project.health.recordFailure('effect:launch', {
+            code: isSuperAgentDomainError(err) ? err.code : 'invalidDispatch',
+            ticketId: ticket.ticketId,
+          })
+        }
+        done.add(item.ref)
+        progressed = true
+      }
+    }
+
+    for (const item of plan.items) {
+      if (!done.has(item.ref)) failed.add(item.ref)
+    }
+
+    if (createdTicketIds.length > 0) {
+      project.domain.markTicketPlanExpanded({
+        ticketId: ticket.ticketId,
+        planId,
+        ticketIds: createdTicketIds,
+      })
+    }
+    project.projector.sync()
+    project.attentionProjector.sync()
+    return { created: createdTicketIds.length, failed: failed.size, total: plan.items.length }
   }
 
   /**
@@ -133,6 +293,8 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
         ticketId: command.ticketId,
       })
     })
+    // 被停的票可能正被别的票依赖：依赖状态从 waiting 变成 blocked，队列投影要刷新。
+    project.scheduler.resume()
     return {
       repoRoot,
       ticketId: result.ticket.ticketId,
@@ -413,6 +575,20 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
       // 伪造/错位：assignmentId 不属于本项目的任何执行，稳定拒绝
       throw superAgentError('assignmentNotFound', { assignmentId: parsed.assignmentId })
     }
+    const planningTicket = project.domain.state.tickets[assignment.ticketId]
+    // 分析票的计划先解析、先验范围，再落 Report：坏计划整条按协议失败处理，
+    // 不能留下"Report 已 ready、计划却没展开"的半截状态。
+    const plan =
+      planningTicket?.planning === true ? parseSuperAgentPlanText(input.text) : null
+    if (plan) {
+      if (parsed.kind !== 'ready') {
+        throw superAgentError('planInvalid', { field: 'report.kind' })
+      }
+      assertPlanScopesInSource(project, planningTicket!, plan.items)
+    } else if (planningTicket?.planning === true && parsed.kind === 'ready') {
+      // 分析票报告 ready 却没有计划：这不是完成，按协议失败处理，避免"分析了个寂寞"。
+      throw superAgentError('planInvalid', { field: 'plan' })
+    }
     const result = project.domain.report({
       ticketId: assignment.ticketId,
       assignmentId: parsed.assignmentId,
@@ -506,6 +682,26 @@ export function createWorkerRuntime(deps: WorkerRuntimeDeps) {
     }
     // #100：再逐条执行 Worker 指令（Report 优先；越权动作拒绝但不毁掉 Report）
     applyWorkerActions(project, assignment.ticketId, actions)
+
+    // P3：分析票的依赖计划落库并展开。重复 Report 由 planId/requestId 幂等兜住。
+    if (plan && planningTicket) {
+      const planId = `plan:${planningTicket.ticketId}:${parsed.reportId}`
+      const recorded = project.domain.recordTicketPlan({
+        ticketId: planningTicket.ticketId,
+        planId,
+        items: plan.items,
+      })
+      if (recorded.plan.expandedAt === null) {
+        const summary = expandTicketPlan(repoRoot, project, planningTicket, plan, planId)
+        project.routerRunner?.relay(
+          renderSuperAgentPlanExpandedEvent({
+            ticketId: planningTicket.ticketId,
+            maxWorkers: project.domain.state.executionPolicy.maxWorkers,
+            ...summary,
+          }),
+        )
+      }
+    }
     return {
       ticketId: assignment.ticketId,
       reportId: result.report.reportId,

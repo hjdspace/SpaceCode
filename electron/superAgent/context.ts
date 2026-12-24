@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { SUPER_AGENT_CONTEXT_BUDGETS } from './contextBudget'
-import { renderSuperAgentRoutingNote } from './prompts'
+import { SUPER_AGENT_PLANNING_GUIDE, renderSuperAgentRoutingNote } from './prompts'
 import type {
   SuperAgentDecision,
   SuperAgentMandate,
@@ -97,6 +97,9 @@ export function assembleWorkerFirstMessage(input: WorkerFirstMessageInput): Work
   // ── Router 的路由说明：紧跟目标，位置本身就说明了它的从属 ──
   const noteSection = renderSuperAgentRoutingNote(note)
   if (noteSection !== '') sections.push(noteSection)
+
+  // ── 分析票：先产出依赖计划，由宿主展开成多张工单 ──
+  if (ticket.planning) sections.push(SUPER_AGENT_PLANNING_GUIDE)
 
   // ── 命中的 Policy 规则：规则名 → 必须遵守的约束指令 ──
   // Mandate 只存规则名；执行时按当前 Policy 的规则表翻译成 Worker 能直接遵守的指令。

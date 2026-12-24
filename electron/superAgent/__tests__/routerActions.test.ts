@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_ROUTE_NOTE_CHARS,
   MAX_ROUTE_NOTIFY_CHARS,
+  MAX_ROUTER_PLAN_ROUTES,
   MAX_ROUTER_ROUTES,
   findSuperAgentRouteBlocks,
   parseSuperAgentRouteText,
@@ -25,6 +26,92 @@ import { isSuperAgentDomainError } from '../errors'
 function fence(payload: unknown): string {
   return ['```super-agent:route', JSON.stringify(payload), '```'].join('\n')
 }
+
+describe('parseSuperAgentRouteText dependency plan', () => {
+  it('parses ref/dependsOn and allows more than four accepts when every route has a ref', () => {
+    const routes = Array.from({ length: MAX_ROUTER_ROUTES + 2 }, (_, index) => ({
+      kind: 'accept',
+      ref: `r${index}`,
+      title: `issue ${index}`,
+      ...(index > 0 ? { dependsOn: [`r${index - 1}`] } : {}),
+    }))
+    const parsed = parseSuperAgentRouteText(fence({ version: 2, routes }))
+
+    expect(parsed.rejected).toEqual([])
+    expect(parsed.routes).toHaveLength(MAX_ROUTER_ROUTES + 2)
+    expect(parsed.routes[1]).toMatchObject({ kind: 'accept', ref: 'r1', dependsOn: ['r0'] })
+  })
+
+  it('still rejects more than four routes when they are not a ref-based plan', () => {
+    const routes = Array.from({ length: MAX_ROUTER_ROUTES + 1 }, (_, index) => ({
+      kind: 'accept',
+      title: `issue ${index}`,
+    }))
+    expect(() => parseSuperAgentRouteText(fence({ version: 2, routes }))).toThrowError(
+      expect.objectContaining({ code: 'routeInvalid', params: { field: 'routes.length' } }),
+    )
+  })
+
+  it('rejects duplicate refs and dependency cycles as whole-block errors', () => {
+    expect(() =>
+      parseSuperAgentRouteText(
+        fence({
+          version: 2,
+          routes: [
+            { kind: 'accept', ref: 'a', title: 'A' },
+            { kind: 'accept', ref: 'a', title: 'B' },
+          ],
+        }),
+      ),
+    ).toThrowError(expect.objectContaining({ code: 'routeInvalid', params: { field: 'routes[1].ref' } }))
+
+    expect(() =>
+      parseSuperAgentRouteText(
+        fence({
+          version: 2,
+          routes: [
+            { kind: 'accept', ref: 'a', title: 'A', dependsOn: ['b'] },
+            { kind: 'accept', ref: 'b', title: 'B', dependsOn: ['a'] },
+          ],
+        }),
+      ),
+    ).toThrowError(expect.objectContaining({ code: 'routeInvalid', params: { field: 'routes.dependsOn' } }))
+  })
+
+  it('keeps an analysis ticket exclusive in its turn', () => {
+    expect(
+      parseSuperAgentRouteText(
+        fence({
+          version: 2,
+          routes: [{ kind: 'accept', title: '分析依赖', planning: true }],
+        }),
+      ).routes[0],
+    ).toMatchObject({ kind: 'accept', planning: true })
+
+    expect(() =>
+      parseSuperAgentRouteText(
+        fence({
+          version: 2,
+          routes: [
+            { kind: 'accept', title: '分析依赖', planning: true },
+            { kind: 'accept', title: '顺手建一张' },
+          ],
+        }),
+      ),
+    ).toThrowError(expect.objectContaining({ code: 'routeInvalid', params: { field: 'routes.planning' } }))
+  })
+
+  it('caps a dependency plan at MAX_ROUTER_PLAN_ROUTES', () => {
+    const routes = Array.from({ length: MAX_ROUTER_PLAN_ROUTES + 1 }, (_, index) => ({
+      kind: 'accept',
+      ref: `r${index}`,
+      title: `issue ${index}`,
+    }))
+    expect(() => parseSuperAgentRouteText(fence({ version: 2, routes }))).toThrowError(
+      expect.objectContaining({ code: 'routeInvalid', params: { field: 'routes.length' } }),
+    )
+  })
+})
 
 describe('parseSuperAgentRouteText', () => {
   it('returns no routes for an ordinary reply', () => {

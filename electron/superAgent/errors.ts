@@ -40,6 +40,13 @@ export type SuperAgentErrorCode =
   | 'routeNotUnique'
   | 'routeUnparsable'
   | 'routeInvalid'
+  // refused：分析票的依赖计划协议失败（super-agent:plan）
+  | 'planNotUnique'
+  | 'planUnparsable'
+  | 'planInvalid'
+  | 'planScopeInvalid'
+  // conflict：计划已经展开过，不能重复建单
+  | 'planAlreadyExpanded'
   // refused：Eval 协议失败（严格 JSON 块校验，#99）
   | 'evalMissing'
   | 'evalNotUnique'
@@ -150,6 +157,11 @@ const ERROR_CATEGORIES: Record<SuperAgentErrorCode, SuperAgentErrorCategory> = {
   routeNotUnique: 'refused',
   routeUnparsable: 'refused',
   routeInvalid: 'refused',
+  planNotUnique: 'refused',
+  planUnparsable: 'refused',
+  planInvalid: 'refused',
+  planScopeInvalid: 'refused',
+  planAlreadyExpanded: 'conflict',
   evalMissing: 'refused',
   evalNotUnique: 'refused',
   evalUnparsable: 'refused',

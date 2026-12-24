@@ -23,6 +23,7 @@ import type {
 import path from 'node:path'
 import type { SuperAgentReport } from './model'
 import { canRetryTicket, latestAssignmentOf, type TicketStageFacts } from './stage'
+import { dependencyStateOf } from './dependencies'
 import type { SuperAgentDomain } from './domain'
 
 export interface SuperAgentReportProgressInput {
@@ -206,6 +207,9 @@ export function createSuperAgentProgressProjector(
         (attention) => attention.ticketId === ticketId,
       ),
     }
+    const deps = dependencyStateOf(domain.state, ticket)
+    // 已结束的票不再等待依赖：卡片只保留历史结果，不挂过期的依赖徽章。
+    const blockedOn = ticket.state === 'open' ? [...deps.waitingOn, ...deps.blockedBy] : []
 
     return {
       ticketId: ticket.ticketId,
@@ -214,6 +218,13 @@ export function createSuperAgentProgressProjector(
       assignmentId: assignment?.assignmentId ?? null,
       generation: assignment?.generation ?? 0,
       scopePaths: mandate ? [...mandate.scope.paths] : [],
+      ...(ticket.dependsOn.length > 0 ? { dependsOn: [...ticket.dependsOn] } : {}),
+      ...(blockedOn.length > 0
+        ? {
+            blockedOn,
+            dependencyState: deps.status === 'blocked' ? ('blocked' as const) : ('waiting' as const),
+          }
+        : {}),
       ...(artifacts.length ? { artifacts } : {}),
       createdAt: ticket.createdAt,
       updatedAt,

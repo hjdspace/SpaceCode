@@ -104,6 +104,18 @@ export function createTicketCommands(core: DomainCore) {
     return { trigger, duplicate: false }
   }
 
+  /** 依赖边校验：只能指向已存在的票，不能自依赖或重复。 */
+  function assertDependenciesValid(ticketId: string, dependsOn: string[]): void {
+    const seen = new Set<string>()
+    for (const depId of dependsOn) {
+      if (depId === ticketId || seen.has(depId)) {
+        throw superAgentError('invalidDispatch', { field: 'dependsOn' })
+      }
+      seen.add(depId)
+      if (!state.tickets[depId]) throw superAgentError('ticketNotFound', { ticketId: depId })
+    }
+  }
+
   /** 建单核心（无幂等登记）：createTicket 与 dispatch 共用，幂等由各命令自己负责。 */
   function createTicketUnchecked(
     input: CreateTicketInput,
@@ -114,6 +126,7 @@ export function createTicketCommands(core: DomainCore) {
     const creator = validateCreator(input.creator)
     const at = atNow(input.at)
     const ticketId = newId('ticket')
+    assertDependenciesValid(ticketId, input.dependsOn ?? [])
     const threadId = input.trigger.threadIds[0] ?? newId('thread')
     const thread = ensureThread(threadId, input.trigger.source)
     thread.title = input.title
@@ -157,6 +170,10 @@ export function createTicketCommands(core: DomainCore) {
       attentionId: null,
       execution: { name: 'main', directory: input.repoRoot, assignmentId: null },
       follows: [],
+      dependsOn: [...(input.dependsOn ?? [])],
+      planId: input.planId ?? null,
+      planning: input.planning === true,
+      plan: null,
       delivery: null,
       undelivered: [],
       reviewRemindedAt: null,
@@ -183,6 +200,9 @@ export function createTicketCommands(core: DomainCore) {
       policyVersion: input.policyVersion ?? 1,
       strength: input.strength ?? 'explicit',
       basis: input.basis ?? 'addressed',
+      dependsOn: input.dependsOn ?? [],
+      planId: input.planId ?? null,
+      planning: input.planning === true,
     })
     const existing = findByIdempotencyKey(key)
     if (existing) {
@@ -242,6 +262,11 @@ export function createTicketCommands(core: DomainCore) {
       contextPaths: input.contextPaths ?? [],
       attachments: input.attachments ?? [],
       policyVersion: input.policyVersion ?? 1,
+      dependsOn: input.dependsOn ?? [],
+      planId: input.planId ?? null,
+      planning: input.planning === true,
+      strength: input.strength ?? 'explicit',
+      basis: input.basis ?? 'addressed',
     })
     const existing = findByIdempotencyKey(key)
     if (existing) {
@@ -292,6 +317,11 @@ export function createTicketCommands(core: DomainCore) {
           at,
         },
         policyVersion: input.policyVersion,
+        strength: input.strength,
+        basis: input.basis,
+        dependsOn: input.dependsOn,
+        planId: input.planId,
+        planning: input.planning,
         creator: input.creator,
       },
       key,

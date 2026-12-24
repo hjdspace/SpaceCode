@@ -21,6 +21,7 @@ import {
   createSuperAgentRouterRunner,
   type SuperAgentRouterAttachInput,
   type SuperAgentRouterDispatchInput,
+  type SuperAgentRouterHostNotice,
   type SuperAgentRouterNotifyInput,
   type SuperAgentRouterRetryInput,
   type SuperAgentRouterRouteRejection,
@@ -52,6 +53,7 @@ function makeRunner(statusContext?: () => string, epoch = EPOCH) {
   const statuses: boolean[] = []
   const failures: string[] = []
   const rejections: SuperAgentRouterRouteRejection[] = []
+  const notices: SuperAgentRouterHostNotice[] = []
 
   const runner = createSuperAgentRouterRunner({
     repoRoot: REPO,
@@ -81,11 +83,12 @@ function makeRunner(statusContext?: () => string, epoch = EPOCH) {
       onStatusChanged: (running) => statuses.push(running),
       onFailure: (code) => failures.push(code),
       onRouteRejected: (info) => rejections.push(info),
+      onHostNotice: (notice) => notices.push(notice),
       ...(statusContext ? { statusContext } : {}),
     },
   })
   return {
-    runner, fake, dispatched, attached, retried, requestedStatuses, notified, stopped, statuses, failures, rejections,
+    runner, fake, dispatched, attached, retried, requestedStatuses, notified, stopped, statuses, failures, rejections, notices,
   }
 }
 
@@ -379,6 +382,64 @@ describe('createSuperAgentRouterRunner route protocol', () => {
     expect(dispatched[1]?.text).toBe('再建一次')
   })
 
+  it('dispatches a dependency plan in topological order and maps refs to ticket ids', async () => {
+    const { runner, fake, dispatched } = makeRunner()
+    await runner.message({ text: '处理这些 issue' })
+    fake.emit(SESSION, 'result', {
+      result: routeFence([
+        { kind: 'accept', ref: 'b', title: 'B', dependsOn: ['a'] },
+        { kind: 'accept', ref: 'a', title: 'A' },
+      ]),
+    })
+
+    // 后置依赖先等 A 建单，再带真实 ticketId 派发
+    expect(dispatched.map((item) => item.title)).toEqual(['A', 'B'])
+    expect(dispatched[0]?.dependsOn).toBeUndefined()
+    expect(dispatched[1]?.dependsOn).toEqual(['ticket-1'])
+    expect(dispatched[0]?.planId).toBe(`plan:${SESSION}:${EPOCH}:1`)
+    expect(dispatched[1]?.planId).toBe(`plan:${SESSION}:${EPOCH}:1`)
+  })
+
+  it('rejects dependents when their dependency route was rejected', async () => {
+    const fake = createFakeBridge()
+    const dispatched: SuperAgentRouterDispatchInput[] = []
+    const rejections: SuperAgentRouterRouteRejection[] = []
+    const runner = createSuperAgentRouterRunner({
+      repoRoot: REPO,
+      sessionId: SESSION,
+      runnerEpoch: EPOCH,
+      bridge: fake.bridge,
+      hooks: {
+        dispatch: (input) => {
+          if (input.title === 'A') {
+            throw Object.assign(new Error('rejected'), { code: 'invalidDispatch' })
+          }
+          dispatched.push(input)
+          return { ticketId: 'ticket-b' }
+        },
+        attach: () => {},
+        retry: () => {},
+        requestStatus: () => {},
+        notify: () => {},
+        stop: () => {},
+        onStatusChanged: () => {},
+        onFailure: () => {},
+        onRouteRejected: (info) => rejections.push(info),
+      },
+    })
+
+    await runner.message({ text: '处理这些 issue' })
+    fake.emit(SESSION, 'result', {
+      result: routeFence([
+        { kind: 'accept', ref: 'a', title: 'A' },
+        { kind: 'accept', ref: 'b', title: 'B', dependsOn: ['a'] },
+      ]),
+    })
+
+    expect(dispatched).toHaveLength(0)
+    expect(rejections.map((item) => item.index)).toEqual([0, 1])
+  })
+
   it('does not dispatch for an ordinary chat reply', async () => {
     const { runner, fake, dispatched, failures } = makeRunner()
     await runner.message({ text: '你好' })
@@ -416,16 +477,32 @@ describe('createSuperAgentRouterRunner route protocol', () => {
     expect(runner.isRunning()).toBe(false)
   })
 
-  it('repairs a missing route at most once per human turn', async () => {
-    const { runner, fake, dispatched, failures } = makeRunner()
+  it('repairs a missing route at most once per human turn and leaves a visible notice', async () => {
+    const { runner, fake, dispatched, failures, notices } = makeRunner()
     await runner.message({ text: '重启覆盖率会话' })
     fake.emit(SESSION, 'result', { result: '我来重启。' })
     fake.emit(SESSION, 'result', { result: '还是没有路由块。' })
 
+    // 原轮 + 一次补正；补正仍缺块就收敛为失败，并留下宿主回执
     expect(fake.sent).toHaveLength(2)
     expect(dispatched).toHaveLength(0)
     expect(failures).toEqual(['routeMissing'])
+    expect(notices).toEqual([expect.objectContaining({ code: 'routeMissing' })])
     expect(runner.isRunning()).toBe(false)
+  })
+
+  it('surfaces a root-level route parse failure as a host notice', async () => {
+    const { runner, fake, dispatched, failures, notices } = makeRunner()
+    await runner.message({ text: '建单' })
+    fake.emit(SESSION, 'result', { result: '好的，已安排（但没有路由块）。' })
+    // 补正结果里出现两个块 → routeNotUnique
+    fake.emit(SESSION, 'result', {
+      result: `${routeFence([{ kind: 'accept', title: 'a' }])}\n\n${routeFence([{ kind: 'accept', title: 'b' }])}`,
+    })
+
+    expect(dispatched).toHaveLength(0)
+    expect(failures).toContain('routeNotUnique')
+    expect(notices).toEqual([expect.objectContaining({ code: 'routeNotUnique' })])
   })
 
   it('refuses two conflicting blocks instead of picking one', async () => {
