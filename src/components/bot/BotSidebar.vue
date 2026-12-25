@@ -1342,6 +1342,8 @@ function closeTeammateTabs(teammateId: string): void {
 
 .search-bar {
   flex: 1;
+  // 搜索框是 flex item，不给 min-width:0 会卡在 input 的固有宽度上，把右侧「更多选项」挤出侧栏
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;

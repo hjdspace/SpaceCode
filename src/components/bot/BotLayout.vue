@@ -409,7 +409,7 @@ const infoPanelDocked = computed(() =>
   !showCreateAgent.value && appStore.infoPanelVisible && !appStore.infoPanelFullscreen)
 
 // ── 左侧侧边栏拖拽 ──
-const sidebarWidth = ref(280)
+const sidebarWidth = ref(320)
 
 function startSidebarResize(e: MouseEvent) {
   e.preventDefault()

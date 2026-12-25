@@ -127,7 +127,6 @@
               :size="30"
               :label="t('team.routerName')"
             />
-            <User v-else :size="16" />
           </template>
           <template #assistant-message="{ message }">
             <div v-if="cardsForMessage(message).length" class="ticket-cards" data-testid="super-agent-tickets">
@@ -230,7 +229,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { HeartPulse, Settings, Sparkles, User } from 'lucide-vue-next'
+import { HeartPulse, Settings, Sparkles } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
 import { useSettingsStore } from '@/stores/settings'
 import { useChatSessionStore } from '@/stores/chatSession'
@@ -1045,6 +1044,11 @@ p {
 .super-agent-view :deep(.messages-container.im) {
   max-width: 1120px;
   width: 100%;
+}
+
+/* Router 是唯一对话者，用户消息不需要身份头像：连占位列一起去掉，气泡直接贴右边沿 */
+.super-agent-view :deep(.message-item.im.user .message-avatar) {
+  display: none;
 }
 
 .super-agent-composer {
