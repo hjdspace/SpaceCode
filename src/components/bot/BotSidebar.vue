@@ -108,7 +108,7 @@
           @click="selectRouter"
         >
           <span class="row-avatar">
-            <TeammateAvatar seed="router" :size="40" :label="t('sidebar.botView.sidebar.router')" />
+            <TeammateAvatar seed="router" :size="32" :label="t('sidebar.botView.sidebar.router')" />
             <span class="status-dot" :class="`status-${routerState}`" aria-hidden="true"></span>
           </span>
           <span class="row-main">
@@ -1582,11 +1582,11 @@ function closeTeammateTabs(teammateId: string): void {
 // ── Router / 工单行：openbot agent-row 规格 ──
 .sidebar-row {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
-  min-height: 56px;
-  padding: 8px 10px;
+  min-height: 48px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
@@ -1618,10 +1618,10 @@ function closeTeammateTabs(teammateId: string): void {
   position: absolute;
   right: -2px;
   bottom: -2px;
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  border: 2.5px solid var(--bg-elevated);
+  border: 2px solid var(--bg-elevated);
 
   &.status-idle {
     background: var(--text-disabled);
@@ -1648,6 +1648,7 @@ function closeTeammateTabs(teammateId: string): void {
 .row-name {
   font-size: var(--text-base-plus);
   font-weight: 500;
+  line-height: 1.3;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -1655,7 +1656,8 @@ function closeTeammateTabs(teammateId: string): void {
 }
 
 .row-preview {
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.3;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;

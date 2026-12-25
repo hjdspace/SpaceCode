@@ -16,7 +16,7 @@
         :url="teammate.avatarUrl"
         :shape="teammate.avatarShape"
         :face="teammate.avatarFace"
-        :size="40"
+        :size="32"
         :label="teammate.name"
       />
       <span class="status-dot" :class="`status-${sidebarState.kind}`" aria-hidden="true"></span>
@@ -60,11 +60,11 @@ const rowSecondary = computed(() => {
 <style scoped lang="scss">
 .sidebar-row {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
-  min-height: 56px;
-  padding: 8px 10px;
+  min-height: 48px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
@@ -100,10 +100,10 @@ const rowSecondary = computed(() => {
   position: absolute;
   right: -2px;
   bottom: -2px;
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  border: 2.5px solid var(--bg-elevated);
+  border: 2px solid var(--bg-elevated);
 
   &.status-idle { background: var(--text-disabled); }
   &.status-working { background: var(--success); animation: status-pulse 1.6s ease-in-out infinite; }
@@ -126,6 +126,7 @@ const rowSecondary = computed(() => {
 .row-name {
   font-size: var(--text-base-plus);
   font-weight: 500;
+  line-height: 1.3;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -133,7 +134,8 @@ const rowSecondary = computed(() => {
 }
 
 .row-role {
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.3;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;

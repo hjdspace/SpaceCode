@@ -11,12 +11,12 @@
     <ChannelAvatar
       v-if="members"
       :members="members"
-      :size="46"
+      :size="36"
       :max-avatars="3"
       layout="cluster"
     />
     <span v-else class="archived-icon" aria-hidden="true">
-      <Hash :size="22" />
+      <Hash :size="18" />
     </span>
     <span class="row-main">
       <span class="row-name" dir="auto">{{ name }}</span>
@@ -59,11 +59,11 @@ const preview = computed(() => {
 <style scoped lang="scss">
 .sidebar-row {
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr) auto;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
-  min-height: 56px;
-  padding: 8px 10px;
+  min-height: 48px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
@@ -94,8 +94,8 @@ const preview = computed(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
-  height: 46px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-md);
   background: var(--surface-glass);
   color: var(--text-muted);
@@ -111,6 +111,7 @@ const preview = computed(() => {
 .row-name {
   font-size: var(--text-base-plus);
   font-weight: 500;
+  line-height: 1.3;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -118,7 +119,8 @@ const preview = computed(() => {
 }
 
 .row-preview {
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.3;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
