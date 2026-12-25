@@ -1124,10 +1124,10 @@ describe('SuperAgentView review outlets & reminders（T10 #80）', () => {
     wrapper.unmount()
   })
 
-  it('产物清单挂在完成回复（reply:result）下方且默认折叠；完成回复缺失时回落到派工卡片', async () => {
+  it('产物清单挂在报告之后的第一条助手回复下方且默认折叠；之后没有回复就落到最底', async () => {
     const history = reactive<Message[]>([
       { id: 'a1', role: 'assistant', content: '已展开计划', timestamp: Date.parse('2026-01-01T00:00:01Z') },
-      { id: 'reply:result:report-1', role: 'assistant', content: '**已完成 · 待验收**\n\n修复登录', timestamp: Date.parse('2026-01-01T00:00:10Z') },
+      { id: 'a2', role: 'assistant', content: '#230 已完成', timestamp: Date.parse('2026-01-01T00:00:10Z') },
     ])
     const board = reactive(reviewBoard())
     board.tickets.splice(1)
@@ -1136,24 +1136,29 @@ describe('SuperAgentView review outlets & reminders（T10 #80）', () => {
       createdAt: '2026-01-01T00:00:00Z',
       state: 'completed',
       artifacts: ['D:/repo/src/a.ts'],
-      latestReportId: 'report-1',
+      latestReportAt: '2026-01-01T00:00:05Z',
     }
     probe.ticketBoard = board
     probe.getDisplayMessages.mockImplementation(() => history)
     const wrapper = mountView()
     await flushPromises()
 
-    const completed = wrapper.get('[data-minimap-id="reply:result:report-1"]')
-    const summary = completed.get('[data-testid="super-agent-artifacts"]')
+    const completion = wrapper.get('[data-minimap-id="a2"]')
+    const summary = completion.get('[data-testid="super-agent-artifacts"]')
     // 默认折叠：文件条目不占空间
     expect(summary.get('[data-testid="super-agent-artifacts-toggle"]').attributes('aria-expanded')).toBe('false')
     expect(summary.find('[data-testid="super-agent-artifact"]').exists()).toBe(false)
     expect(wrapper.get('[data-minimap-id="a1"]').find('[data-testid="super-agent-artifacts"]').exists()).toBe(false)
 
-    // 重启后引擎 JSONL 不含宿主推送的气泡：清单回落到派工卡片，不静默消失
+    // Router 没接上：报告之后没有回复 → 落到底部最后一条，留在人滚到的位置
     history.splice(1)
     await nextTick()
     expect(wrapper.get('[data-minimap-id="a1"]').find('[data-testid="super-agent-artifacts"]').exists()).toBe(true)
+
+    // 完全没有助手回复：卡片与清单一起落到末尾，不静默消失
+    history.splice(0)
+    await nextTick()
+    expect(wrapper.find('[data-testid="super-agent-artifacts"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

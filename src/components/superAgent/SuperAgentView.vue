@@ -108,7 +108,7 @@
          工单单位（卡片 + 该单的 Worker 提问 + 待验收超时提醒）锚定在创建时间最近的
          那条助手回复下方（派工播报会在建单后一两秒落盘，所以不是「之前最近」）；
          早于整段对话的旧单钳到最早那条回复，只有助手回复全部缺失时才整体落在末尾。
-         产物清单跟着该单的完成回复（reply:result）走，它才是产物到达人的时刻。 -->
+         产物清单跟着「报告之后的第一条助手回复」（完成播报）走，它才是产物到达人的时刻。 -->
     <template v-if="routerSessionId">
       <div class="super-agent-messages">
         <MessageList
@@ -138,7 +138,7 @@
                 :progress="superAgentStore.ticketProgress[card.ticketId] ?? null"
                 :attentions="attentionsByTicket.get(card.ticketId) ?? []"
                 :review-reminder="reviewReminderByTicket.get(card.ticketId) ?? null"
-                :show-artifacts="!hasResultMessage(card)"
+                :show-artifacts="!hasArtifactAnchor(card)"
                 @open="handleTicketOpen"
                 @accept="handleTicketAccept"
                 @stop="handleTicketStop"
@@ -168,7 +168,7 @@
                 :progress="superAgentStore.ticketProgress[card.ticketId] ?? null"
                 :attentions="attentionsByTicket.get(card.ticketId) ?? []"
                 :review-reminder="reviewReminderByTicket.get(card.ticketId) ?? null"
-                :show-artifacts="!hasResultMessage(card)"
+                :show-artifacts="!hasArtifactAnchor(card)"
                 @open="handleTicketOpen"
                 @accept="handleTicketAccept"
                 @stop="handleTicketStop"
@@ -415,30 +415,44 @@ function cardsForMessage(message: Message): SuperAgentTicketCard[] {
 }
 
 /**
- * 产物清单挂在工单的完成回复下面（桌面通道推的那条 `reply:result:<reportId>`）。
+ * 产物清单锚定到「报告之后的第一条助手回复」，而不是派工卡片。
  *
- * 产物是随 Report 一起到达人的，留在派工卡片里会离它的完成消息越来越远（串行跑
- * 几张票以后，二十几个文件全挤在第一轮回复下方）。转录里找不到那条回复时（重启后
- * 引擎 JSONL 不含宿主推送的气泡），清单回落到派工卡片里兜底，不静默消失。
+ * 产物随 Report 到达人：桌面上是那条「已完成 · 待验收」回执，重开应用后转录里
+ * 只剩 Router 的收尾汇报 —— 两者都是同一条 Report 之后的第一条助手回复，一条
+ * 规则就覆盖了两种形态（按气泡 id 匹配只能命中前者，重启后清单又回到派工那轮，
+ * 人滚到最底下反而看不到）。
+ *
+ * 之后没有回复（Router 没接上、或报告早于整段对话）就落到最后一条助手回复：
+ * 产物宁可贴在最底，也不埋在上面某一轮里。
  */
-const artifactMessageIdByTicket = computed(() => {
-  const rendered = new Set(messages.value.map(message => message.id))
-  const map = new Map<string, string>()
+const artifactAnchors = computed(() => {
+  const assistants = messages.value.filter(message => message.role === 'assistant' && Number.isFinite(message.timestamp))
+  const anchors = new Map<string, Message>()
   for (const card of ticketCards.value) {
-    if (!card.artifacts?.length || !card.latestReportId) continue
-    const messageId = `reply:result:${card.latestReportId}`
-    if (rendered.has(messageId)) map.set(card.ticketId, messageId)
+    if (!card.artifacts?.length) continue
+    const reportedAt = Date.parse(card.latestReportAt ?? '')
+    let anchor: Message | undefined
+    if (Number.isFinite(reportedAt)) {
+      for (const message of assistants) {
+        // 列表不保证严格时序（历史合并可能追加），按时间戳取最早的一条
+        if (message.timestamp >= reportedAt && (!anchor || message.timestamp < anchor.timestamp)) {
+          anchor = message
+        }
+      }
+    }
+    const target = anchor ?? assistants[assistants.length - 1]
+    if (target) anchors.set(card.ticketId, toRaw(target))
   }
-  return map
+  return anchors
 })
 
 function artifactTicketsForMessage(message: Message): SuperAgentTicketCard[] {
   return ticketCards.value.filter(card =>
-    card.artifacts?.length && artifactMessageIdByTicket.value.get(card.ticketId) === message.id)
+    card.artifacts?.length && artifactAnchors.value.get(card.ticketId) === toRaw(message))
 }
 
-function hasResultMessage(card: SuperAgentTicketCard): boolean {
-  return artifactMessageIdByTicket.value.has(card.ticketId)
+function hasArtifactAnchor(card: SuperAgentTicketCard): boolean {
+  return artifactAnchors.value.has(card.ticketId)
 }
 
 const unanchoredCards = computed(() =>

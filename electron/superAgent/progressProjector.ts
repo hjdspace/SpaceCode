@@ -226,7 +226,7 @@ export function createSuperAgentProgressProjector(
           }
         : {}),
       ...(artifacts.length ? { artifacts } : {}),
-      ...(report ? { latestReportId: report.reportId } : {}),
+      ...(report ? { latestReportAt: report.at } : {}),
       createdAt: ticket.createdAt,
       updatedAt,
       ended: ticket.ended

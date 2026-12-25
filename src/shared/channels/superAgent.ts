@@ -193,12 +193,13 @@ export interface SuperAgentTicketCard {
   /** Worker 报告中的产物与文档，按执行目录解析后的绝对路径。 */
   artifacts?: string[]
   /**
-   * 最新一次 Report 的 id（旧快照缺省）。
+   * 最新一次 Report 的时间（ISO，旧快照缺省）。
    *
-   * 桌面通道的完成气泡就是 `reply:result:<reportId>`：渲染端据此把该工单的
-   * 产物清单挂到「已完成」那条回复下面，而不是继续堆在派工卡片里。
+   * 渲染端据此把产物清单挂到「报告之后的第一条助手回复」下面 —— 桌面的完成
+   * 回执与重开后转录里 Router 的收尾汇报都满足这一条，产物就不会埋在派工的
+   * 那一轮里。
    */
-  latestReportId?: string
+  latestReportAt?: string
   createdAt: string
   updatedAt: string
   ended: { outcome: string; by: string; reason: string; at: string } | null
