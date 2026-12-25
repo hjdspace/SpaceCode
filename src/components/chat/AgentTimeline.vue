@@ -1344,7 +1344,7 @@ function formatOutput(output: string): string {
     padding: 8px 12px;
     border: 1px solid transparent;
     border-radius: 18px;
-    background: var(--bg-secondary);
+    background: var(--bubble-neutral-bg);
     font-size: var(--text-md);
     line-height: 1.625;
     letter-spacing: -0.15px;

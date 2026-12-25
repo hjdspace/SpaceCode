@@ -69,6 +69,10 @@
   --terminal-bg: #ffffff;
   --terminal-tabbar-bg: #f2f3f7;
 
+  /* 中性气泡底（IM 助手气泡）：浅色往面板下取一档，深色必须往面板上取一档，
+     沿用 --bg-secondary 在深色里只比 --shell-panel 亮 1~2 个色阶，气泡会整个消失 */
+  --bubble-neutral-bg: var(--bg-secondary);
+
   /* Extended Surface System */
   --surface-soft: #f3f4f8;
   --surface-card: #ecedf2;
@@ -190,6 +194,8 @@
 
   --terminal-bg: #faf9f5;
   --terminal-tabbar-bg: #f1ece4;
+
+  --bubble-neutral-bg: var(--bg-secondary);
 
   /* Extended Surface System - DESIGN.md Compliant Layers */
   --surface-soft: #f5f0e8;
@@ -321,6 +327,9 @@
   --terminal-bg: #181715;
   --terminal-tabbar-bg: #1c1b1a;
 
+  /* 深色里气泡要亮于面板才看得见 */
+  --bubble-neutral-bg: var(--bg-elevated);
+
   /* Extended Surface System - Dark Mode Layers */
   --surface-soft: #1a1918;
   --surface-card: #1c1b1a;
@@ -451,6 +460,8 @@
 
   --terminal-bg: #0d0d0d;
   --terminal-tabbar-bg: #141414;
+
+  --bubble-neutral-bg: var(--bg-elevated);
 
   /* Extended Surface System - Dark Mode */
   --surface-soft: #121212;
