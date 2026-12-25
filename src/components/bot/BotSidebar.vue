@@ -174,8 +174,7 @@
                 :hue="entry.teammate.avatarHue"
                 :color="entry.teammate.avatarColor"
                 :url="entry.teammate.avatarUrl"
-                :shape="entry.teammate.avatarShape"
-                :face="entry.teammate.avatarFace"
+                :animal="entry.teammate.avatarAnimal"
                 :size="38"
                 :label="entry.name"
               />
@@ -391,8 +390,7 @@
           :hue="deleteTeammate.avatarHue"
           :color="deleteTeammate.avatarColor"
           :url="deleteTeammate.avatarUrl"
-          :shape="deleteTeammate.avatarShape"
-          :face="deleteTeammate.avatarFace"
+          :animal="deleteTeammate.avatarAnimal"
           :size="44"
           :label="deleteTeammate.name"
         />
@@ -1165,8 +1163,7 @@ async function duplicateAgent(teammate: TeammateSummary): Promise<void> {
       avatarHue: teammate.avatarHue,
       avatarColor: teammate.avatarColor,
       avatarUrl: teammate.avatarUrl,
-      avatarShape: teammate.avatarShape,
-      avatarFace: teammate.avatarFace,
+      avatarAnimal: teammate.avatarAnimal,
       directoryBindings: [...teammate.directoryBindings],
       skills: [...teammate.skills],
       mcpServers: [...teammate.mcpServers],

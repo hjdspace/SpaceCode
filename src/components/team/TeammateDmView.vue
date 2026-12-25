@@ -36,8 +36,7 @@
             :hue="teammate.avatarHue"
             :color="teammate.avatarColor"
             :url="teammate.avatarUrl"
-            :shape="teammate.avatarShape"
-            :face="teammate.avatarFace"
+            :animal="teammate.avatarAnimal"
             :size="30"
             :label="teammate.name"
           />

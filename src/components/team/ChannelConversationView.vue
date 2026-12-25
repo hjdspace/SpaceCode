@@ -38,8 +38,7 @@
             :hue="teammateForMessage(message)!.avatarHue"
             :color="teammateForMessage(message)!.avatarColor"
             :url="teammateForMessage(message)!.avatarUrl"
-            :shape="teammateForMessage(message)!.avatarShape"
-            :face="teammateForMessage(message)!.avatarFace"
+            :animal="teammateForMessage(message)!.avatarAnimal"
             :size="30"
             :label="teammateForMessage(message)!.name"
           />
@@ -63,8 +62,7 @@
                 :hue="teammate.avatarHue"
                 :color="teammate.avatarColor"
                 :url="teammate.avatarUrl"
-                :shape="teammate.avatarShape"
-                :face="teammate.avatarFace"
+                :animal="teammate.avatarAnimal"
                 :size="24"
                 :label="teammate.name"
               />

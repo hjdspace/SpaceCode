@@ -20,8 +20,7 @@
           :seed="avatar.seed || teammate.avatarSeed"
           :hue="avatar.hue"
           :color="avatar.color"
-          :shape="avatar.shape"
-          :face="avatar.face"
+          :animal="avatar.animal"
           :url="avatar.url || null"
           :size="62"
           :label="form.name"
@@ -81,19 +80,11 @@
         </div>
         <div class="avatar-selects">
           <label class="field compact">
-            <span class="field-label">{{ t('team.avatarShape') }}</span>
+            <span class="field-label">{{ t('team.avatarAnimal') }}</span>
             <TeamSelectField
-              :model-value="avatar.shape ?? ''"
-              :options="shapeOptions"
-              @update:model-value="setAvatarShape"
-            />
-          </label>
-          <label class="field compact">
-            <span class="field-label">{{ t('team.avatarFace') }}</span>
-            <TeamSelectField
-              :model-value="avatar.face ?? ''"
-              :options="faceOptions"
-              @update:model-value="setAvatarFace"
+              :model-value="avatar.animal ?? ''"
+              :options="animalOptions"
+              @update:model-value="setAvatarAnimal"
             />
           </label>
         </div>
@@ -485,14 +476,12 @@ import type { PermissionMode } from '@/shared/channels/claudeCode'
 import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
 import { MAX_BACKUP_MODELS, type ModelRef } from '@/shared/modelFailover'
 import {
-  TEAMMATE_AVATAR_FACES,
+  TEAMMATE_AVATAR_ANIMALS,
   TEAMMATE_AVATAR_HUES,
   TEAMMATE_AVATAR_HUE_COLORS,
-  TEAMMATE_AVATAR_SHAPES,
   isTeammateAvatarSeed,
-  type TeammateAvatarFace,
+  type TeammateAvatarAnimal,
   type TeammateAvatarHue,
-  type TeammateAvatarShape,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
 import TeammateMemoryDialog from './TeammateMemoryDialog.vue'
@@ -530,9 +519,8 @@ const avatar = reactive<{
   url: string
   hue: TeammateAvatarHue | null
   color: string | null
-  shape: TeammateAvatarShape | null
-  face: TeammateAvatarFace | null
-}>({ seed: '', url: '', hue: null, color: null, shape: null, face: null })
+  animal: TeammateAvatarAnimal | null
+}>({ seed: '', url: '', hue: null, color: null, animal: null })
 
 const avatarOpen = ref(false)
 const directoryDialogOpen = ref(false)
@@ -574,8 +562,7 @@ function syncFrom(teammateValue: TeammateSummary): void {
   avatar.url = teammateValue.avatarUrl ?? ''
   avatar.hue = teammateValue.avatarHue
   avatar.color = teammateValue.avatarColor
-  avatar.shape = teammateValue.avatarShape
-  avatar.face = teammateValue.avatarFace
+  avatar.animal = teammateValue.avatarAnimal
 }
 
 /** 目录行的单行摘要：0 项给空态文案，1 项直接给路径，多项给数量。 */
@@ -731,19 +718,11 @@ const permissionOptions = computed<TeamSelectOption[]>(() =>
   })),
 )
 
-const shapeOptions = computed<TeamSelectOption[]>(() => [
+const animalOptions = computed<TeamSelectOption[]>(() => [
   { label: t('team.avatarAuto'), value: '' },
-  ...TEAMMATE_AVATAR_SHAPES.map((shape) => ({
-    label: t(`team.avatarShapeNames.${shape}`),
-    value: shape,
-  })),
-])
-
-const faceOptions = computed<TeamSelectOption[]>(() => [
-  { label: t('team.avatarAuto'), value: '' },
-  ...TEAMMATE_AVATAR_FACES.map((face) => ({
-    label: t(`team.avatarFaceNames.${face}`),
-    value: face,
+  ...TEAMMATE_AVATAR_ANIMALS.map((animal) => ({
+    label: t(`team.avatarAnimalNames.${animal}`),
+    value: animal,
   })),
 ])
 
@@ -984,8 +963,7 @@ function saveAvatar(): void {
   void savePatch({
     avatarHue: avatar.hue,
     avatarColor: avatar.color,
-    avatarShape: avatar.shape,
-    avatarFace: avatar.face,
+    avatarAnimal: avatar.animal,
   })
 }
 
@@ -1021,13 +999,8 @@ function setAvatarHue(hue: TeammateAvatarHue | null): void {
   saveAvatar()
 }
 
-function setAvatarShape(value: string): void {
-  avatar.shape = value === '' ? null : (value as TeammateAvatarShape)
-  saveAvatar()
-}
-
-function setAvatarFace(value: string): void {
-  avatar.face = value === '' ? null : (value as TeammateAvatarFace)
+function setAvatarAnimal(value: string): void {
+  avatar.animal = value === '' ? null : (value as TeammateAvatarAnimal)
   saveAvatar()
 }
 </script>

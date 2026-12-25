@@ -13,8 +13,7 @@
           :hue="assignee.avatarHue"
           :color="assignee.avatarColor"
           :url="assignee.avatarUrl"
-          :shape="assignee.avatarShape"
-          :face="assignee.avatarFace"
+          :animal="assignee.avatarAnimal"
           :size="20"
           :label="assignee.name"
         />

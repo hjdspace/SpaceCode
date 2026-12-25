@@ -72,8 +72,7 @@
             :hue="member.avatarHue"
             :color="member.avatarColor"
             :url="member.avatarUrl"
-            :shape="member.avatarShape"
-            :face="member.avatarFace"
+            :animal="member.avatarAnimal"
             :size="28"
             :label="member.name"
           />

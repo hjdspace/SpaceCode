@@ -32,14 +32,12 @@ import { EFFORT_LEVELS, type EffortLevel } from './effort'
 import type { PermissionMode } from './channels/claudeCode'
 import type { ModelRef } from './modelFailover'
 import {
+  isTeammateAvatarAnimal,
   isTeammateAvatarColor,
-  isTeammateAvatarFace,
   isTeammateAvatarHue,
   isTeammateAvatarSeed,
-  isTeammateAvatarShape,
-  type TeammateAvatarFace,
+  type TeammateAvatarAnimal,
   type TeammateAvatarHue,
-  type TeammateAvatarShape,
 } from './teammateAvatar'
 
 // ── 常量 ─────────────────────────────────────────────────────────────
@@ -106,8 +104,7 @@ export interface TransferAgentEntry {
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
   avatarUrl: string | null
-  avatarShape: TeammateAvatarShape | null
-  avatarFace: TeammateAvatarFace | null
+  avatarAnimal: TeammateAvatarAnimal | null
   /** 未迁移的工作目录数（路径不跨机器携带，导入时逐 agent 提示重绑）。 */
   directoryCount: number
   skills: TransferSkillEntry[]
@@ -167,8 +164,7 @@ export interface AgentTemplateFile {
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
   avatarUrl: string | null
-  avatarShape: TeammateAvatarShape | null
-  avatarFace: TeammateAvatarFace | null
+  avatarAnimal: TeammateAvatarAnimal | null
   skills: TransferSkillEntry[]
   /**
    * 推荐起手消息（格式 v1 契约字段；SpaceCode 0.9.x 导出端尚无录入入口，
@@ -362,10 +358,8 @@ function decodeAgent(value: unknown): TransferAgentEntry | null {
   if (value.avatarHue != null && avatarHue === null) return null
   const avatarColor = value.avatarColor == null ? null : isTeammateAvatarColor(value.avatarColor) ? value.avatarColor : null
   if (value.avatarColor != null && avatarColor === null) return null
-  const avatarShape = value.avatarShape == null ? null : isTeammateAvatarShape(value.avatarShape) ? value.avatarShape : null
-  if (value.avatarShape != null && avatarShape === null) return null
-  const avatarFace = value.avatarFace == null ? null : isTeammateAvatarFace(value.avatarFace) ? value.avatarFace : null
-  if (value.avatarFace != null && avatarFace === null) return null
+  const avatarAnimal = value.avatarAnimal == null ? null : isTeammateAvatarAnimal(value.avatarAnimal) ? value.avatarAnimal : null
+  if (value.avatarAnimal != null && avatarAnimal === null) return null
   const avatarUrl = optionalBoundedString(value.avatarUrl, TEAMMATE_AVATAR_URL_MAX_LENGTH)
 
   const directoryCount =
@@ -407,8 +401,7 @@ function decodeAgent(value: unknown): TransferAgentEntry | null {
     avatarHue,
     avatarColor,
     avatarUrl,
-    avatarShape,
-    avatarFace,
+    avatarAnimal,
     directoryCount,
     skills,
     mcpServers,
@@ -696,10 +689,8 @@ export function decodeAgentTemplate(raw: string): AgentTemplateFile {
   if (value.avatarHue != null && avatarHue === null) throw new TransferFormatError('invalidTemplateFile')
   const avatarColor = value.avatarColor == null ? null : isTeammateAvatarColor(value.avatarColor) ? value.avatarColor : null
   if (value.avatarColor != null && avatarColor === null) throw new TransferFormatError('invalidTemplateFile')
-  const avatarShape = value.avatarShape == null ? null : isTeammateAvatarShape(value.avatarShape) ? value.avatarShape : null
-  if (value.avatarShape != null && avatarShape === null) throw new TransferFormatError('invalidTemplateFile')
-  const avatarFace = value.avatarFace == null ? null : isTeammateAvatarFace(value.avatarFace) ? value.avatarFace : null
-  if (value.avatarFace != null && avatarFace === null) throw new TransferFormatError('invalidTemplateFile')
+  const avatarAnimal = value.avatarAnimal == null ? null : isTeammateAvatarAnimal(value.avatarAnimal) ? value.avatarAnimal : null
+  if (value.avatarAnimal != null && avatarAnimal === null) throw new TransferFormatError('invalidTemplateFile')
   const avatarUrl = optionalBoundedString(value.avatarUrl, TEAMMATE_AVATAR_URL_MAX_LENGTH)
   const skills = decodeSkills(value.skills)
   if (skills === null) throw new TransferFormatError('invalidTemplateFile')
@@ -719,8 +710,7 @@ export function decodeAgentTemplate(raw: string): AgentTemplateFile {
     avatarHue,
     avatarColor,
     avatarUrl,
-    avatarShape,
-    avatarFace,
+    avatarAnimal,
     skills,
     openers,
   }

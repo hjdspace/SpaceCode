@@ -101,8 +101,7 @@ function fixtureTeammate(): TeammateSummary {
     avatarHue: null,
     avatarColor: null,
     avatarUrl: null,
-    avatarShape: null,
-    avatarFace: null,
+    avatarAnimal: null,
     directoryBindings: ['/repo/docs'],
     // legacy-gone：已选但当前清单里没有的历史值，必须原样保留
     skills: ['officecli', 'legacy-gone'],

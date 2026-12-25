@@ -7,8 +7,7 @@
           :seed="previewSeed"
           :hue="form.avatarHue"
           :color="form.avatarColor"
-          :shape="form.avatarShape"
-          :face="form.avatarFace"
+          :animal="form.avatarAnimal"
           :size="40"
           animated
           :label="form.name || t('sidebar.botView.createAgent.avatar')"
@@ -33,8 +32,7 @@
             :seed="previewSeed"
             :hue="form.avatarHue"
             :color="form.avatarColor"
-            :shape="form.avatarShape"
-            :face="form.avatarFace"
+            :animal="form.avatarAnimal"
             :size="80"
             animated
             :label="form.name || t('sidebar.botView.createAgent.avatar')"
@@ -71,16 +69,28 @@
           <legend class="sr-only">{{ t('sidebar.botView.createAgent.avatar') }}</legend>
           <div class="avatar-choice-row">
             <button
-              v-for="(seed, index) in avatarSeeds"
-              :key="seed"
               type="button"
               class="avatar-choice"
-              :class="{ active: form.avatarSeed === seed }"
-              :aria-label="t('sidebar.botView.createAgent.avatarOption', { number: index + 1 })"
-              :aria-pressed="form.avatarSeed === seed"
-              @click="selectAvatar(seed)"
+              :class="{ active: form.avatarAnimal === null }"
+              :aria-label="t('team.avatarAuto')"
+              :title="t('team.avatarAuto')"
+              :aria-pressed="form.avatarAnimal === null"
+              @click="selectAnimal(null)"
             >
-              <TeammateAvatar :seed="seed" :hue="form.avatarHue" :color="form.avatarColor" :size="36" animated />
+              <Sparkles :size="14" />
+            </button>
+            <button
+              v-for="animal in TEAMMATE_AVATAR_ANIMALS"
+              :key="animal"
+              type="button"
+              class="avatar-choice"
+              :class="{ active: form.avatarAnimal === animal }"
+              :aria-label="t(`team.avatarAnimalNames.${animal}`)"
+              :title="t(`team.avatarAnimalNames.${animal}`)"
+              :aria-pressed="form.avatarAnimal === animal"
+              @click="selectAnimal(animal)"
+            >
+              <TeammateAvatar :seed="previewSeed" :hue="form.avatarHue" :color="form.avatarColor" :animal="animal" :size="30" />
             </button>
           </div>
         </fieldset>
@@ -185,8 +195,10 @@ import {
 import { TEAMMATE_PERMISSION_PROFILES } from '@/shared/channels/team'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import {
+  TEAMMATE_AVATAR_ANIMALS,
   TEAMMATE_AVATAR_HUES,
   TEAMMATE_AVATAR_HUE_COLORS,
+  type TeammateAvatarAnimal,
   type TeammateAvatarHue,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
@@ -211,8 +223,7 @@ interface AgentFormState {
   avatarSeed: string
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
-  avatarShape: null
-  avatarFace: null
+  avatarAnimal: TeammateAvatarAnimal | null
   model: string
   skills: string[]
   mcpServers: string[]
@@ -226,8 +237,7 @@ const form = reactive<AgentFormState>({
   avatarSeed: 'new-agent:violet',
   avatarHue: null,
   avatarColor: null,
-  avatarShape: null,
-  avatarFace: null,
+  avatarAnimal: null,
   model: '',
   skills: [],
   mcpServers: [],
@@ -239,7 +249,6 @@ const isZh = computed(() => String(locale.value).toLowerCase().startsWith('zh'))
 const previewSeed = computed(() => form.avatarSeed || form.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-') || 'new-agent')
 
 const canSave = computed(() => form.name.trim().length > 0)
-const avatarSeeds = ['new-agent:violet', 'new-agent:coral', 'new-agent:sky', 'new-agent:rose', 'new-agent:indigo', 'new-agent:mint', 'new-agent:amber', 'new-agent:blue', 'new-agent:pink', 'new-agent:teal']
 const modelOptions = computed<ModelOption[]>(() => {
   const options = getConfiguredProviderModels()
   if (options.length > 0) return options
@@ -327,18 +336,15 @@ function pickHue(hue: TeammateAvatarHue) {
   form.avatarColor = null
 }
 
-function selectAvatar(seed: string) {
-  form.avatarSeed = seed
-  form.avatarShape = null
-  form.avatarFace = null
+function selectAnimal(animal: TeammateAvatarAnimal | null) {
+  form.avatarAnimal = animal
 }
 
 function useTemplate(agent: AgentDef) {
   form.name = isZh.value ? (agent.nameZh || agent.name) : agent.name
   form.instructions = agentPromptBody(agent.content)
   form.avatarSeed = templateSeed(agent)
-  form.avatarShape = null
-  form.avatarFace = null
+  form.avatarAnimal = null
   // 原「设置 → 个人助手团队」页的模板导入会一并带过来的字段
   form.model = agent.model || form.model
   form.skills = [...(agent.skills ?? [])]
@@ -379,8 +385,7 @@ function buildDraft(): TeammateDraft {
     avatarSeed: form.avatarSeed.trim() || form.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-'),
     avatarHue: form.avatarHue,
     avatarColor: form.avatarColor,
-    avatarShape: form.avatarShape,
-    avatarFace: form.avatarFace,
+    avatarAnimal: form.avatarAnimal,
     skills: form.skills,
     mcpServers: form.mcpServers,
     permissionProfile: form.permissionProfile,

@@ -122,24 +122,21 @@ describe('teammate create', () => {
     expect(reopened.state().teammates).toEqual([teammate])
   })
 
-  it('persists explicitly picked avatar shape/face and clears them back to null', () => {
+  it('persists an explicitly picked avatar animal and clears it back to null', () => {
     const dir = makeTempDir()
     const service = makeService({ db: openDatabase(dir) })
     const created = createTeammate(service, {
       ...BASE_DRAFT,
-      avatarShape: 'meduse',
-      avatarFace: 'timide',
+      avatarAnimal: 'fox',
     })
-    expect(created.avatarShape).toBe('meduse')
-    expect(created.avatarFace).toBe('timide')
+    expect(created.avatarAnimal).toBe('fox')
 
     const cleared = service.execute({
       type: 'team.teammate.update',
       teammateId: created.id,
-      patch: { avatarShape: null, avatarFace: null },
+      patch: { avatarAnimal: null },
     }) as TeammateSummary
-    expect(cleared.avatarShape).toBeNull()
-    expect(cleared.avatarFace).toBeNull()
+    expect(cleared.avatarAnimal).toBeNull()
   })
 
   it('round-trips ordered backup models and defaults to an empty list', () => {
@@ -238,8 +235,7 @@ describe('teammate create', () => {
       [{ ...BASE_DRAFT, avatarHue: 12 }, 'invalidAvatar'],
       [{ ...BASE_DRAFT, avatarColor: 'blue' }, 'invalidAvatar'],
       [{ ...BASE_DRAFT, avatarSeed: 'Upper Case' }, 'invalidAvatar'],
-      [{ ...BASE_DRAFT, avatarShape: 'etoile' }, 'invalidAvatar'],
-      [{ ...BASE_DRAFT, avatarFace: 'frisse' }, 'invalidAvatar'],
+      [{ ...BASE_DRAFT, avatarAnimal: 'unicorn' }, 'invalidAvatar'],
       [{ ...BASE_DRAFT, skills: 'officecli' }, 'invalidTeammateInput'],
       [{ ...BASE_DRAFT, mcpServers: [42] }, 'invalidTeammateInput'],
       [{ ...BASE_DRAFT, permissionProfile: 'trusted' }, 'invalidTeammateInput'],

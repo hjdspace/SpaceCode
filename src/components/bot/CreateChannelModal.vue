@@ -75,8 +75,7 @@
                   :hue="tm.avatarHue"
                   :color="tm.avatarColor"
                   :url="tm.avatarUrl"
-                  :shape="tm.avatarShape"
-                  :face="tm.avatarFace"
+                  :animal="tm.avatarAnimal"
                   :size="32"
                   :label="tm.name"
                 />

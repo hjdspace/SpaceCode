@@ -862,6 +862,17 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
 CREATE INDEX IF NOT EXISTS idx_workflow_run_nodes_run ON workflow_run_nodes(run_id, position);
 `
 
+/** v26: 队友头像换成动物；null 表示按 seed 派生。 */
+const MIGRATION_V26 = `
+ALTER TABLE teammates ADD COLUMN avatar_animal TEXT;
+`
+
+/** v27: 旧的几何形状/表情头像字段随 bloub 下线，一并删除。 */
+const MIGRATION_V27 = `
+ALTER TABLE teammates DROP COLUMN avatar_shape;
+ALTER TABLE teammates DROP COLUMN avatar_face;
+`
+
 export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 1,
@@ -969,6 +980,14 @@ export const TEAM_MIGRATIONS: TeamMigration[] = [
   {
     version: 25,
     up: (db) => db.exec(MIGRATION_V25),
+  },
+  {
+    version: 26,
+    up: (db) => db.exec(MIGRATION_V26),
+  },
+  {
+    version: 27,
+    up: (db) => db.exec(MIGRATION_V27),
   },
 ]
 

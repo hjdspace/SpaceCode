@@ -193,11 +193,7 @@ import CreateFolderModal from './CreateFolderModal.vue'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
 import ChannelAvatar from '../team/ChannelAvatar.vue'
 import type { ChannelMemberSummary, TeammateSummary } from '@/shared/channels/team'
-import type {
-  TeammateAvatarFace,
-  TeammateAvatarHue,
-  TeammateAvatarShape,
-} from '@/shared/teammateAvatar'
+import type { TeammateAvatarAnimal, TeammateAvatarHue } from '@/shared/teammateAvatar'
 
 const InfoPanel = defineAsyncComponent({
   loader: () => import('../layout/InfoPanel.vue'),
@@ -217,14 +213,13 @@ interface TabAvatarProps {
   hue: TeammateAvatarHue | null
   color: string | null
   url: string | null
-  shape: TeammateAvatarShape | null
-  face: TeammateAvatarFace | null
+  animal: TeammateAvatarAnimal | null
 }
 
 /** 队友 tab 用头像替掉通用图标：单助手对话的身份由 tab 承担，聊天区不再重复。 */
 function resolveTabAvatar(tabId: string): TabAvatarProps | null {
   if (tabId === 'teammate-router') {
-    return { seed: 'router', hue: null, color: null, url: null, shape: null, face: null }
+    return { seed: 'router', hue: null, color: null, url: null, animal: null }
   }
   let teammateId: string | null = null
   if (tabId.startsWith(TEAMMATE_TOPIC_TAB_PREFIX)) {
@@ -240,8 +235,7 @@ function resolveTabAvatar(tabId: string): TabAvatarProps | null {
     hue: teammate.avatarHue,
     color: teammate.avatarColor,
     url: teammate.avatarUrl,
-    shape: teammate.avatarShape,
-    face: teammate.avatarFace,
+    animal: teammate.avatarAnimal,
   }
 }
 

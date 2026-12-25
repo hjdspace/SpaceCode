@@ -30,8 +30,7 @@ function makeAgent(overrides: Record<string, unknown> = {}): Record<string, unkn
     avatarHue: null,
     avatarColor: null,
     avatarUrl: null,
-    avatarShape: null,
-    avatarFace: null,
+    avatarAnimal: null,
     directoryCount: 1,
     skills: [{ name: 'officecli' }],
     mcpServers: [],
@@ -245,8 +244,7 @@ describe('decodeTransferManifest', () => {
         makeAgent({
           avatarHue: 150,
           avatarColor: '#3ecf8e',
-          avatarShape: 'cercle',
-          avatarFace: 'curieux',
+          avatarAnimal: 'fox',
           avatarUrl: 'https://example.com/a.png',
           permissionProfile: 'bypassPermissions',
           automationEnabled: true,
@@ -260,8 +258,7 @@ describe('decodeTransferManifest', () => {
     const agent = decoded.agents[0]
     expect(agent.avatarHue).toBe(150)
     expect(agent.avatarColor).toBe('#3ecf8e')
-    expect(agent.avatarShape).toBe('cercle')
-    expect(agent.avatarFace).toBe('curieux')
+    expect(agent.avatarAnimal).toBe('fox')
     expect(agent.avatarUrl).toBe('https://example.com/a.png')
     expect(agent.permissionProfile).toBe('bypassPermissions')
     expect(agent.automationEnabled).toBe(true)
@@ -285,8 +282,7 @@ describe('decodeAgentTemplate', () => {
       avatarHue: null,
       avatarColor: null,
       avatarUrl: null,
-      avatarShape: null,
-      avatarFace: null,
+      avatarAnimal: null,
       skills: [{ name: 'my-skill', markdown: '# my-skill\nbody' }],
       openers: ['帮我整理今天的信号'],
       ...overrides,

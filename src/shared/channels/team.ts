@@ -14,7 +14,7 @@
 import { defineNamespace, type DeriveEventApi, type DeriveRendererApi } from '@/shared/channelMap'
 import type { EffortLevel } from '@/shared/effort'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
-import type { TeammateAvatarFace, TeammateAvatarHue, TeammateAvatarShape } from '@/shared/teammateAvatar'
+import type { TeammateAvatarAnimal, TeammateAvatarHue } from '@/shared/teammateAvatar'
 import type { TeamErrorPayload } from '@electron/team/errors'
 import type { AutomationAgentState, AutomationAgentStates } from '@/shared/automation'
 import type { ModelRef } from '@/shared/modelFailover'
@@ -151,9 +151,8 @@ export interface TeammateSummary {
   avatarHue: TeammateAvatarHue | null
   avatarColor: string | null
   avatarUrl: string | null
-  /** 显式挑选的形状/表情；null 表示由 seed 派生（与旧数据兼容）。 */
-  avatarShape: TeammateAvatarShape | null
-  avatarFace: TeammateAvatarFace | null
+  /** 显式挑选的动物；null 表示由 seed 派生（与旧数据兼容）。 */
+  avatarAnimal: TeammateAvatarAnimal | null
   directoryBindings: string[]
   skills: string[]
   mcpServers: string[]
@@ -178,8 +177,7 @@ export interface TeammateDraft {
   avatarHue?: TeammateAvatarHue | null
   avatarColor?: string | null
   avatarUrl?: string | null
-  avatarShape?: TeammateAvatarShape | null
-  avatarFace?: TeammateAvatarFace | null
+  avatarAnimal?: TeammateAvatarAnimal | null
   directoryBindings?: string[]
   skills?: string[]
   mcpServers?: string[]
