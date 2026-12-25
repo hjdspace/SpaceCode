@@ -23,11 +23,20 @@ const card: SuperAgentTicketCard = {
   updatedAt: '2026-11-01T00:01:00Z', ended: null, reviewRemindedAt: null,
   canRetry: false, canStop: true,
 }
-function render(artifacts?: string[]) {
+function mountEntry(artifacts?: string[]) {
   return mount(TicketTimelineEntry, {
     props: { card: { ...card, ...(artifacts ? { artifacts } : {}) } },
     global: { stubs: { WorkerTaskCard: true, AttentionBubble: true } },
   })
+}
+
+/** 产物清单默认折叠：先点开标题行，文件条目才会渲染。 */
+async function render(artifacts?: string[]) {
+  const wrapper = mountEntry(artifacts)
+  if (wrapper.find('[data-testid="super-agent-artifacts-toggle"]').exists()) {
+    await wrapper.get('[data-testid="super-agent-artifacts-toggle"]').trigger('click')
+  }
+  return wrapper
 }
 
 beforeEach(() => {
@@ -38,8 +47,17 @@ beforeEach(() => {
 })
 
 describe('TicketTimelineEntry reported artifacts', () => {
+  it('keeps the file list collapsed until the heading is clicked', async () => {
+    const wrapper = mountEntry(['D:/repo/a.ts', 'D:/repo/b.ts'])
+    expect(wrapper.get('[data-testid="super-agent-artifacts-toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="super-agent-artifact"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="super-agent-artifacts-toggle"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="super-agent-artifact"]')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
   it('opens Markdown in the right panel using the worker absolute path, without opening the worker', async () => {
-    const wrapper = render(['D:/worktrees/worker/docs/优化方案.md'])
+    const wrapper = await render(['D:/worktrees/worker/docs/优化方案.md'])
     const file = wrapper.get('[data-testid="super-agent-artifact"]')
     expect(file.element.tagName).toBe('BUTTON')
     expect(file.text()).toContain('优化方案.md')
@@ -51,7 +69,7 @@ describe('TicketTimelineEntry reported artifacts', () => {
   })
 
   it('uses the in-app office and HTML viewers', async () => {
-    const wrapper = render(['D:/repo/report.pdf', 'D:/repo/demo.html'])
+    const wrapper = await render(['D:/repo/report.pdf', 'D:/repo/demo.html'])
     await wrapper.findAll('[data-testid="super-agent-artifact"]')[0].trigger('click')
     await wrapper.findAll('[data-testid="super-agent-artifact"]')[1].trigger('click')
     await flushPromises()
@@ -63,7 +81,7 @@ describe('TicketTimelineEntry reported artifacts', () => {
 
   it('shows a visible error when the reported document no longer exists', async () => {
     probe.readFile.mockResolvedValue(null)
-    const wrapper = render(['D:/repo/missing.md'])
+    const wrapper = await render(['D:/repo/missing.md'])
     await wrapper.get('[data-testid="super-agent-artifact"]').trigger('click')
     await flushPromises()
     expect(probe.openFile).not.toHaveBeenCalled()
@@ -73,7 +91,7 @@ describe('TicketTimelineEntry reported artifacts', () => {
 
   it('reports a failed HTML preview request instead of leaving an unhandled rejection', async () => {
     probe.openFileInWebview.mockRejectedValueOnce(new Error('preview unavailable'))
-    const wrapper = render(['D:/repo/demo.html'])
+    const wrapper = await render(['D:/repo/demo.html'])
     await wrapper.get('[data-testid="super-agent-artifact"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('superAgent.artifacts.unavailable')
@@ -81,7 +99,7 @@ describe('TicketTimelineEntry reported artifacts', () => {
   })
 
   it('renders delivered images in the built-in image viewer instead of the text editor', async () => {
-    const wrapper = render(['D:/repo/shot.png'])
+    const wrapper = await render(['D:/repo/shot.png'])
     await wrapper.get('[data-testid="super-agent-artifact"]').trigger('click')
     await flushPromises()
     expect(probe.openImageFile).toHaveBeenCalledWith('D:/repo/shot.png')
@@ -92,7 +110,7 @@ describe('TicketTimelineEntry reported artifacts', () => {
   })
 
   it('refuses to render a non-previewable binary as text', async () => {
-    const wrapper = render(['D:/repo/bundle.zip'])
+    const wrapper = await render(['D:/repo/bundle.zip'])
     await wrapper.get('[data-testid="super-agent-artifact"]').trigger('click')
     await flushPromises()
     expect(probe.readFile).not.toHaveBeenCalled()
@@ -101,8 +119,8 @@ describe('TicketTimelineEntry reported artifacts', () => {
     wrapper.unmount()
   })
 
-  it('does not reserve space when the report contains no files', () => {
-    const wrapper = render()
+  it('does not reserve space when the report contains no files', async () => {
+    const wrapper = await render()
     expect(wrapper.find('[data-testid="super-agent-artifacts"]').exists()).toBe(false)
     wrapper.unmount()
   })

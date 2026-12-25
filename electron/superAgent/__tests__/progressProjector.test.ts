@@ -167,6 +167,19 @@ describe('Worker 产物投影', () => {
     expect(h.projector.sync()).toBeNull()
   })
 
+  it('carries the latest report id so the renderer can hang artifacts on the completion bubble', () => {
+    const h = harness()
+    const { ticketId, assignmentId } = dispatchTicket(h)
+    h.domain.launchAssignment({ assignmentId })
+    expect(h.projector.cards()[0].latestReportId).toBeUndefined()
+    h.domain.report({
+      ticketId, assignmentId, reportId: 'report-230-1', kind: 'ready', summary: '完成',
+      artifacts: ['src/a.ts'],
+    })
+    h.projector.sync()
+    expect(h.projector.cards()[0].latestReportId).toBe('report-230-1')
+  })
+
   it('finds document references in reports that did not declare artifacts, without scanning the working tree', () => {
     const h = harness()
     const { ticketId, assignmentId } = dispatchTicket(h)

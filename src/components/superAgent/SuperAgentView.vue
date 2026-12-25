@@ -105,9 +105,10 @@
 
     <!-- Router 已绑定：复用主聊天时间线 + Composer。Router 是唯一对话者，
          loading/中止都按 routerSessionId 寻址 —— 不会触碰任何 Worker。
-         工单单位（卡片 + 该单的 Worker 提问 + 待验收超时提醒）按创建时间锚定在
-         派工那条助手回复下方；早于整段对话的旧单钳到最早那条回复，只有助手回复
-         全部缺失时才整体落在末尾。 -->
+         工单单位（卡片 + 该单的 Worker 提问 + 待验收超时提醒）锚定在创建时间最近的
+         那条助手回复下方（派工播报会在建单后一两秒落盘，所以不是「之前最近」）；
+         早于整段对话的旧单钳到最早那条回复，只有助手回复全部缺失时才整体落在末尾。
+         产物清单跟着该单的完成回复（reply:result）走，它才是产物到达人的时刻。 -->
     <template v-if="routerSessionId">
       <div class="super-agent-messages">
         <MessageList
@@ -137,11 +138,19 @@
                 :progress="superAgentStore.ticketProgress[card.ticketId] ?? null"
                 :attentions="attentionsByTicket.get(card.ticketId) ?? []"
                 :review-reminder="reviewReminderByTicket.get(card.ticketId) ?? null"
+                :show-artifacts="!hasResultMessage(card)"
                 @open="handleTicketOpen"
                 @accept="handleTicketAccept"
                 @stop="handleTicketStop"
                 @retry="handleTicketRetry"
                 @message="handleTicketMessage"
+              />
+            </div>
+            <div v-if="artifactTicketsForMessage(message).length" class="ticket-artifacts">
+              <TicketArtifactSummary
+                v-for="card in artifactTicketsForMessage(message)"
+                :key="`artifacts-${card.ticketId}`"
+                :artifacts="card.artifacts!"
               />
             </div>
           </template>
@@ -159,6 +168,7 @@
                 :progress="superAgentStore.ticketProgress[card.ticketId] ?? null"
                 :attentions="attentionsByTicket.get(card.ticketId) ?? []"
                 :review-reminder="reviewReminderByTicket.get(card.ticketId) ?? null"
+                :show-artifacts="!hasResultMessage(card)"
                 @open="handleTicketOpen"
                 @accept="handleTicketAccept"
                 @stop="handleTicketStop"
@@ -242,6 +252,7 @@ import SuperAgentHealth from './SuperAgentHealth.vue'
 import AuthorizationPolicyPanel from './AuthorizationPolicyPanel.vue'
 import AttentionBubble from './AttentionBubble.vue'
 import TicketTimelineEntry from './TicketTimelineEntry.vue'
+import TicketArtifactSummary from './TicketArtifactSummary.vue'
 import RouterWorkBadge from './RouterWorkBadge.vue'
 import { buildOutgoingMessage } from '@/lib/composer-outgoing'
 import {
@@ -375,23 +386,59 @@ const ticketAnchors = computed(() => {
   const anchors = new Map<string, Message>()
   for (const card of ticketCards.value) {
     const createdAt = Date.parse(card.createdAt)
-    let closest: Message | undefined
-    for (const message of assistants) {
-      if (message.timestamp <= createdAt && (!closest || message.timestamp >= closest.timestamp)) {
-        closest = message
+    // 取时间距离最近的回复，而不是「之前最近」：派工总发生在 Router 播报那条回复
+    // 落盘的前一两秒（建单 → 回一轮 → 转录才落地），只往回找会把卡片钉在上一轮
+    // 回复下面，看起来就像新任务挂错了位置。距离相同取更早的一条，保持旧口径。
+    let anchor: Message | undefined
+    if (Number.isFinite(createdAt)) {
+      for (const message of assistants) {
+        if (!anchor) {
+          anchor = message
+          continue
+        }
+        const delta = Math.abs(message.timestamp - createdAt)
+        const best = Math.abs(anchor.timestamp - createdAt)
+        if (delta < best || (delta === best && message.timestamp < anchor.timestamp)) anchor = message
       }
     }
     // 早于整段对话的工单（由主聊天/IM 派发，Router 转录里没有它那一轮）钳到最早的
     // 助手回复：卡片顺序跟着 createdAt 走才读得通。挂到末尾等于宣称最新这条回复
     // 刚产出了一张旧单 —— 上一轮那张「已停止」的卡片就是这样把人骗到的。
-    const anchor = closest ?? assistants[0]
-    if (anchor) anchors.set(card.ticketId, toRaw(anchor))
+    const target = anchor ?? assistants[0]
+    if (target) anchors.set(card.ticketId, toRaw(target))
   }
   return anchors
 })
 
 function cardsForMessage(message: Message): SuperAgentTicketCard[] {
   return ticketCards.value.filter(card => ticketAnchors.value.get(card.ticketId) === toRaw(message))
+}
+
+/**
+ * 产物清单挂在工单的完成回复下面（桌面通道推的那条 `reply:result:<reportId>`）。
+ *
+ * 产物是随 Report 一起到达人的，留在派工卡片里会离它的完成消息越来越远（串行跑
+ * 几张票以后，二十几个文件全挤在第一轮回复下方）。转录里找不到那条回复时（重启后
+ * 引擎 JSONL 不含宿主推送的气泡），清单回落到派工卡片里兜底，不静默消失。
+ */
+const artifactMessageIdByTicket = computed(() => {
+  const rendered = new Set(messages.value.map(message => message.id))
+  const map = new Map<string, string>()
+  for (const card of ticketCards.value) {
+    if (!card.artifacts?.length || !card.latestReportId) continue
+    const messageId = `reply:result:${card.latestReportId}`
+    if (rendered.has(messageId)) map.set(card.ticketId, messageId)
+  }
+  return map
+})
+
+function artifactTicketsForMessage(message: Message): SuperAgentTicketCard[] {
+  return ticketCards.value.filter(card =>
+    card.artifacts?.length && artifactMessageIdByTicket.value.get(card.ticketId) === message.id)
+}
+
+function hasResultMessage(card: SuperAgentTicketCard): boolean {
+  return artifactMessageIdByTicket.value.has(card.ticketId)
 }
 
 const unanchoredCards = computed(() =>
@@ -913,6 +960,14 @@ async function handleToolSkip(messageId: string, toolId: string) {
 
 // ── 工单单位（卡片 + 提问 + 超时提醒）：挂在所属助手回复下方，缺历史的在末尾兜底，随时间线滚动 ──
 .ticket-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+}
+
+// 产物清单挂在完成回复下方：与工单卡片同一列，贴着那条气泡
+.ticket-artifacts {
   display: flex;
   flex-direction: column;
   gap: 4px;

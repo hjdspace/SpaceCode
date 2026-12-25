@@ -1053,7 +1053,7 @@ describe('SuperAgentView review outlets & reminders（T10 #80）', () => {
     }
   })
 
-  it('卡片归属最近的之前 assistant 消息，更新及新闲聊不移位、不重复；早于对话的旧单钳到最早回复，历史全缺时才 append', async () => {
+  it('卡片归属时间上最近的 assistant 消息（距离相同取更早），更新及新闲聊不移位、不重复；早于对话的旧单钳到最早回复，历史全缺时才 append', async () => {
     const history = reactive<Message[]>([
       { id: 'u1', role: 'user', content: '修复登录', timestamp: Date.parse('2026-01-01T00:00:00Z') },
       { id: 'a1', role: 'assistant', content: '正在派工', timestamp: Date.parse('2026-01-01T00:00:01Z') },
@@ -1063,7 +1063,7 @@ describe('SuperAgentView review outlets & reminders（T10 #80）', () => {
     ])
     const board = reactive(reviewBoard())
     board.tickets[0].createdAt = '2026-01-01T00:00:02Z'
-    // 时间相同也算之前/当前回复；第一张卡在组内后续 assistant 消息之前创建。
+    // 时间相同也算当前回复；第一张卡在组内后续 assistant 消息之前创建（两者距离相同，取更早）。
     board.tickets[1].createdAt = '2026-01-01T00:00:11Z'
     board.tickets.push({ ...board.tickets[0], ticketId: 'historic', title: '历史工单', createdAt: '2025-12-31T00:00:00Z' })
     probe.ticketBoard = board
@@ -1103,6 +1103,57 @@ describe('SuperAgentView review outlets & reminders（T10 #80）', () => {
     expect(wrapper.findAll('[data-testid="worker-task-card"]')).toHaveLength(3)
     await wrapper.findAll('[data-testid="worker-task-card"]')[2].trigger('click')
     expect(probe.openWorkerTab).toHaveBeenCalledWith('historic', '历史工单')
+    wrapper.unmount()
+  })
+
+  it('派工播报在建单后一两秒才落盘：卡片挂在播报那条回复下，而不是上一轮回复', async () => {
+    const board = reactive(reviewBoard())
+    board.tickets.splice(1)
+    // 真实时序：建单 → Router 回一轮 → 转录才落地，建单时刻早于播报回复
+    board.tickets[0].createdAt = '2026-01-01T00:00:13.500Z'
+    probe.ticketBoard = board
+    probe.getDisplayMessages.mockReturnValue([
+      { id: 'a1', role: 'assistant', content: '上一轮回复', timestamp: Date.parse('2026-01-01T00:00:00Z') },
+      { id: 'a2', role: 'assistant', content: '计划已展开，两张工单已建好', timestamp: Date.parse('2026-01-01T00:00:15Z') },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-minimap-id="a2"]').find('[data-testid="worker-task-card"]').exists()).toBe(true)
+    expect(wrapper.get('[data-minimap-id="a1"]').find('[data-testid="worker-task-card"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('产物清单挂在完成回复（reply:result）下方且默认折叠；完成回复缺失时回落到派工卡片', async () => {
+    const history = reactive<Message[]>([
+      { id: 'a1', role: 'assistant', content: '已展开计划', timestamp: Date.parse('2026-01-01T00:00:01Z') },
+      { id: 'reply:result:report-1', role: 'assistant', content: '**已完成 · 待验收**\n\n修复登录', timestamp: Date.parse('2026-01-01T00:00:10Z') },
+    ])
+    const board = reactive(reviewBoard())
+    board.tickets.splice(1)
+    board.tickets[0] = {
+      ...board.tickets[0],
+      createdAt: '2026-01-01T00:00:00Z',
+      state: 'completed',
+      artifacts: ['D:/repo/src/a.ts'],
+      latestReportId: 'report-1',
+    }
+    probe.ticketBoard = board
+    probe.getDisplayMessages.mockImplementation(() => history)
+    const wrapper = mountView()
+    await flushPromises()
+
+    const completed = wrapper.get('[data-minimap-id="reply:result:report-1"]')
+    const summary = completed.get('[data-testid="super-agent-artifacts"]')
+    // 默认折叠：文件条目不占空间
+    expect(summary.get('[data-testid="super-agent-artifacts-toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(summary.find('[data-testid="super-agent-artifact"]').exists()).toBe(false)
+    expect(wrapper.get('[data-minimap-id="a1"]').find('[data-testid="super-agent-artifacts"]').exists()).toBe(false)
+
+    // 重启后引擎 JSONL 不含宿主推送的气泡：清单回落到派工卡片，不静默消失
+    history.splice(1)
+    await nextTick()
+    expect(wrapper.get('[data-minimap-id="a1"]').find('[data-testid="super-agent-artifacts"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

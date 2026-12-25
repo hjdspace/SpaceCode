@@ -5,7 +5,8 @@
  *
  * accept 建单时的 origin 人消息由 Scheduler 在 launch 时落成 Input（#75 既有行为），
  * acknowledgement 指向它；ready/dropped Report 产生 result；提问产生 attention；
- * Worker 用 answers 认领后产生 answer。
+ * Worker 用 answers 认领后产生 answer。acknowledgement 只落领域事实、不推气泡：
+ * 桌面上 Router 自己已经回应，计划展开的 N 张工单还会各推一条同样的话。
  *
  * result 的正文按通道分口径：桌面只留「状态 + 标题 + 一行结论」的兜底，精炼汇报
  * 由 Router 的中继轮给出（见 renderSuperAgentRouterEvent）；飞书/GitHub 没有
@@ -58,7 +59,7 @@ function replyOf(service: Service, replyType: string) {
 }
 
 describe('super agent controlled replies over the desktop outbox', () => {
-  it('acknowledges accept with one sentence and points at the origin human message', async () => {
+  it('records the accept acknowledgement as a domain fact without a desktop bubble', async () => {
     const { service, fake } = makeService()
     await acceptTicket(service, fake, 'req-ack', '修登录页', '修复登录页')
 
@@ -66,16 +67,9 @@ describe('super agent controlled replies over the desktop outbox', () => {
     expect(ack).toBeDefined()
     expect(ack!.payload.kind === 'reply' ? ack!.payload.inReplyTo : null).toBeTruthy()
     expect(ack!.channel).toBe('desktop')
-
-    const bubble = fake.pushed.find((push) => push.messageId === ack!.messageId)
-    expect(bubble).toMatchObject({
-      sessionId: superAgentRouterEngineSessionId(REPO),
-      sessionType: 'superAgent',
-      startTurn: false,
-      // 宿主替 Agent 说给人听的话：落成 user 会变成用户气泡
-      role: 'assistant',
-    })
-    expect(bubble?.content).toContain('修登录页')
+    // 建单发生在 Router 那一轮里，人已经看到 Router 的回复；回执再推一条只会
+    // 重复同一句话（计划展开时每张工单各推一条），正文还带着宿主注入段。
+    expect(fake.pushed.find((push) => push.messageId === ack!.messageId)).toBeUndefined()
 
     await flush()
     expect(service.outboxQueue(REPO).find((message) => message.messageId === ack!.messageId)).toMatchObject({

@@ -3,6 +3,7 @@
  * #101：desktop Outbox 通道适配器的契约测试。
  *
  *  - reply 投递到 Router 会话（IM 气泡），返回稳定回执；
+ *  - acknowledgement 不推气泡（Router 已经当面回应，回执只为授权链），但仍回 sent；
  *  - 同一 messageId 幂等（崩溃「已发送、回执未写回」窗口的重投不会产生第二个气泡）；
  *  - 非 reply 载荷是内部 Effect，不走人可见通道；
  *  - 推送瞬时失败 → waiting 交给 runner 退避重试。
@@ -16,7 +17,7 @@ import type { SuperAgentOutboxMessage } from '../model'
 
 function replyMessage(overrides: Partial<SuperAgentOutboxMessage> = {}): SuperAgentOutboxMessage {
   return {
-    messageId: 'reply:ack:input-1',
+    messageId: 'reply:result:report-1',
     ticketId: 'ticket-1',
     channel: DESKTOP_OUTBOX_CHANNEL,
     kind: 'reply',
@@ -25,11 +26,11 @@ function replyMessage(overrides: Partial<SuperAgentOutboxMessage> = {}): SuperAg
     createdAt: '2026-11-06T00:00:00.000Z',
     payload: {
       kind: 'reply',
-      replyType: 'acknowledgement',
-      text: '收到：修登录页。已交给 Worker 处理。',
-      inReplyTo: 'input-1',
+      replyType: 'result',
+      text: '**已完成 · 待验收**\n\n修复登录页\n\n已补测试',
+      inReplyTo: null,
       attentionId: null,
-      reportId: null,
+      reportId: 'report-1',
     },
     attempts: 0,
     nextAttemptAt: null,
@@ -52,6 +53,27 @@ describe('super agent desktop outbox channel', () => {
     expect(outcome).toEqual({ outcome: 'sent', receipt: `desktop:${message.messageId}` })
     expect(pushed).toHaveLength(1)
     expect(pushed[0]?.messageId).toBe(message.messageId)
+  })
+
+  it('settles acknowledgement without a bubble: it is an authorization fact, not chat', async () => {
+    const pushed: SuperAgentOutboxMessage[] = []
+    const channel = createSuperAgentDesktopOutboxChannel({ push: (message) => pushed.push(message) })
+    const message = replyMessage({
+      messageId: 'reply:ack:input-1',
+      payload: {
+        kind: 'reply',
+        replyType: 'acknowledgement',
+        text: '收到：修登录页。已交给 Worker 处理。',
+        inReplyTo: 'input-1',
+        attentionId: null,
+        reportId: null,
+      },
+    })
+
+    const outcome = await channel(message)
+
+    expect(outcome).toEqual({ outcome: 'sent', receipt: `desktop:${message.messageId}` })
+    expect(pushed).toHaveLength(0)
   })
 
   it('is idempotent by messageId instead of pushing a second bubble', async () => {
