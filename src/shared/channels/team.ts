@@ -52,7 +52,8 @@ export const TEAMMATE_DIRECTORY_MAX_LENGTH = 1024
 export const TEAMMATE_LIST_MAX_ITEMS = 64
 export const TEAMMATE_LIST_ITEM_MAX_LENGTH = 128
 export const TEAMMATE_ID_MAX_LENGTH = 128
-export const TEAMMATE_AVATAR_URL_MAX_LENGTH = 2048
+// 自定义头像存的是主进程压好的 128px data URL（JPEG 约 10 KB；透明 PNG 最坏约 87 KB）
+export const TEAMMATE_AVATAR_URL_MAX_LENGTH = 131_072
 
 /** 队友权限档位沿用会话级 PermissionMode，避免两套口径。 */
 export const TEAMMATE_PERMISSION_PROFILES: readonly PermissionMode[] = [

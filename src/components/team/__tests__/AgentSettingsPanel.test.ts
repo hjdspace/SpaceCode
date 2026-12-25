@@ -23,6 +23,10 @@ const H = vi.hoisted(() => ({
     return null
   }),
   selectFolder: vi.fn(async () => ({ canceled: true, filePaths: [] as string[] })),
+  selectAvatarImage: vi.fn(async (): Promise<{ canceled: boolean; dataUrl: string | null }> => ({
+    canceled: true,
+    dataUrl: null,
+  })),
   getSkills: vi.fn(async (_cwd?: string): Promise<SkillListPayload> => null),
   getBundledSkills: vi.fn(async (): Promise<SkillListPayload> => null),
   fetchServers: vi.fn(async () => undefined),
@@ -80,6 +84,7 @@ vi.mock('@/lib/builtinMcp', () => ({
 vi.mock('@/services/electronAPI', () => ({
   api: {
     selectFolder: H.selectFolder,
+    selectAvatarImage: H.selectAvatarImage,
     skills: { getSkills: H.getSkills, getBundledSkills: H.getBundledSkills },
     team: { command: H.teamCommand },
   },
@@ -134,6 +139,8 @@ beforeEach(() => {
   H.setAutomation.mockClear()
   H.selectFolder.mockClear()
   H.selectFolder.mockResolvedValue({ canceled: true, filePaths: [] })
+  H.selectAvatarImage.mockClear()
+  H.selectAvatarImage.mockResolvedValue({ canceled: true, dataUrl: null })
   H.getSkills.mockReset()
   H.getSkills.mockResolvedValue(null)
   H.getBundledSkills.mockReset()
@@ -269,6 +276,54 @@ describe('AgentSettingsPanel', () => {
     expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', {
       directoryBindings: ['/repo/assets'],
     })
+  })
+
+  it('头像编辑只保留图片上传与动物选择，不再暴露种子/URL/色板', async () => {
+    const wrapper = mountPanel()
+    await wrapper.find('.avatar-edit').trigger('click')
+
+    expect(wrapper.find('[data-testid="agent-avatar-upload"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('team.avatarSeed')
+    expect(wrapper.text()).not.toContain('team.avatarUrl')
+    expect(wrapper.findAll('.swatch')).toHaveLength(0)
+    // 两个文本输入框已下线：头像区只剩动物下拉
+    expect(wrapper.find('.avatar-editor input[type="text"]').exists()).toBe(false)
+  })
+
+  it('上传头像：把主进程压好的 data URL 写进 avatarUrl', async () => {
+    const dataUrl = 'data:image/jpeg;base64,abc'
+    H.selectAvatarImage.mockResolvedValue({ canceled: false, dataUrl })
+    const wrapper = mountPanel()
+    await wrapper.find('.avatar-edit').trigger('click')
+    await wrapper.find('[data-testid="agent-avatar-upload"]').trigger('click')
+
+    await vi.waitFor(() => {
+      expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', { avatarUrl: dataUrl })
+    })
+  })
+
+  it('上传返回空 dataUrl 时报错且不落库；取消不改动', async () => {
+    H.selectAvatarImage.mockResolvedValue({ canceled: false, dataUrl: null })
+    const wrapper = mountPanel()
+    await wrapper.find('.avatar-edit').trigger('click')
+    await wrapper.find('[data-testid="agent-avatar-upload"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('team.errors.invalidAvatarImage')
+    })
+    expect(H.updateTeammate).not.toHaveBeenCalled()
+
+    H.selectAvatarImage.mockResolvedValue({ canceled: true, dataUrl: null })
+    await wrapper.find('[data-testid="agent-avatar-upload"]').trigger('click')
+    expect(H.updateTeammate).not.toHaveBeenCalled()
+  })
+
+  it('已有自定义图片时可移除，落库为 null', async () => {
+    H.teammate = { ...fixtureTeammate(), avatarUrl: 'data:image/jpeg;base64,abc' }
+    const wrapper = mountPanel()
+    await wrapper.find('.avatar-edit').trigger('click')
+    await wrapper.find('[data-testid="agent-avatar-remove"]').trigger('click')
+
+    expect(H.updateTeammate).toHaveBeenCalledWith('tm-1', { avatarUrl: null })
   })
 
   it('本地脚本：渲染说明并在切换时走 setAutomation', async () => {

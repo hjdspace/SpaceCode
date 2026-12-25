@@ -11,6 +11,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 const H = vi.hoisted(() => ({
   locale: 'zh-CN',
   commands: [] as Array<Record<string, unknown>>,
+  selectAvatarImage: vi.fn(async (): Promise<{ canceled: boolean; dataUrl: string | null }> => ({
+    canceled: true,
+    dataUrl: null,
+  })),
 }))
 
 vi.mock('vue-i18n', () => ({
@@ -44,6 +48,7 @@ vi.mock('@/services/electronAPI', () => ({
       })),
       getInstalled: vi.fn(async () => ({ agents: [] })),
     },
+    selectAvatarImage: H.selectAvatarImage,
     team: {
       command: vi.fn(async (command: Record<string, unknown>) => {
         H.commands.push(command)
@@ -113,5 +118,69 @@ describe('CreateAgentModal 内置模板中英文', () => {
       mcpServers: ['github'],
       permissionProfile: 'acceptEdits',
     })
+  })
+})
+
+/**
+ * 头像编辑与设置面板同一口径：没有颜色色板、没有种子输入，
+ * 图片走主进程上传入口并优先于动物头像。
+ */
+describe('CreateAgentModal 头像编辑', () => {
+  async function mountReady() {
+    const wrapper = mount(CreateAgentModal, {
+      global: { stubs: { TeammateAvatar: true } },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  async function submitWithName(wrapper: Awaited<ReturnType<typeof mountReady>>) {
+    await wrapper.get('[data-testid="create-agent-name"]').setValue('Scout')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+  }
+
+  it('不再渲染颜色色板与种子/URL 输入，未选头像时显示占位', async () => {
+    H.commands = []
+    const wrapper = await mountReady()
+
+    expect(wrapper.findAll('.swatch')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('sidebar.botView.createAgent.color')
+    expect(wrapper.find('.avatar-placeholder').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="create-agent-avatar-upload"]').exists()).toBe(true)
+  })
+
+  it('上传图片后创建命令带 avatarUrl，移除后回到占位', async () => {
+    const dataUrl = 'data:image/jpeg;base64,abc'
+    H.selectAvatarImage.mockResolvedValue({ canceled: false, dataUrl })
+    H.commands = []
+    const wrapper = await mountReady()
+
+    await wrapper.get('[data-testid="create-agent-avatar-upload"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.avatar-placeholder').exists()).toBe(false)
+
+    await submitWithName(wrapper)
+    expect((H.commands[0] as { teammate: Record<string, unknown> }).teammate)
+      .toMatchObject({ avatarUrl: dataUrl })
+
+    H.commands = []
+    await wrapper.get('[data-testid="create-agent-avatar-remove"]').trigger('click')
+    expect(wrapper.find('.avatar-placeholder').exists()).toBe(true)
+    await submitWithName(wrapper)
+    expect((H.commands[0] as { teammate: Record<string, unknown> }).teammate)
+      .toMatchObject({ avatarUrl: null })
+  })
+
+  it('选动物后创建命令带 avatarAnimal，且不再带 avatarSeed', async () => {
+    H.commands = []
+    const wrapper = await mountReady()
+    // 动物格子里第一个是「自动」，第二个起是动物
+    await wrapper.findAll('.avatar-choice')[1]!.trigger('click')
+
+    await submitWithName(wrapper)
+    const teammate = (H.commands[0] as { teammate: Record<string, unknown> }).teammate
+    expect(teammate.avatarAnimal).toBe('rat')
+    expect(teammate).not.toHaveProperty('avatarSeed')
   })
 })

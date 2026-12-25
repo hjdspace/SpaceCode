@@ -75,7 +75,6 @@ export default {
       title: '新建助手',
       avatar: '头像',
       avatarOption: '选择头像 {number}',
-      color: '颜色',
       shape: '形状',
       face: '表情',
       name: '名称',

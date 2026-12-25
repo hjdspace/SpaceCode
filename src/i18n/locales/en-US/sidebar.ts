@@ -75,7 +75,6 @@ export default {
       title: 'New Assistant',
       avatar: 'Avatar',
       avatarOption: 'Choose avatar {number}',
-      color: 'Color',
       shape: 'Shape',
       face: 'Face',
       name: 'Name',

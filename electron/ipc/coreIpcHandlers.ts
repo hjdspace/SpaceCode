@@ -6,7 +6,7 @@
  * This module consolidates all the "miscellaneous" IPC handlers that
  * were previously inline in main.ts.
  */
-import { ipcMain, app, shell, dialog, net, clipboard } from 'electron'
+import { ipcMain, app, shell, dialog, nativeImage, net, clipboard } from 'electron'
 import { join, resolve, dirname } from 'path'
 import {
   readFileSync, readdirSync, statSync, existsSync, writeFileSync,
@@ -438,6 +438,46 @@ export function registerCoreIPCHandlers(terminalManager: TerminalManager): void 
       title: 'Select Files'
     })
     return result
+  })
+
+  /**
+   * 助手头像：选图后由主进程裁成正方形、缩到 128px 并转成 JPEG data URL。
+   * 原图动辄几 MB，直接入库和随队友投影广播都不合适；缩图后只有几 KB。
+   */
+  ipcMain.handle('dialog:selectAvatarImage', async () => {
+    const win = getMainWindow()
+    if (!win) return { canceled: true, dataUrl: null }
+    const result = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg'] }],
+      title: 'Select Avatar Image',
+    })
+    const filePath = result.filePaths[0]
+    if (result.canceled || !filePath) return { canceled: true, dataUrl: null }
+    const image = nativeImage.createFromPath(filePath)
+    if (image.isEmpty()) return { canceled: false, dataUrl: null }
+    const { width, height } = image.getSize()
+    const edge = Math.min(width, height)
+    const square = image.crop({
+      x: Math.floor((width - edge) / 2),
+      y: Math.floor((height - edge) / 2),
+      width: edge,
+      height: edge,
+    })
+    const resized = square.resize({ width: 128, height: 128, quality: 'best' })
+    // JPEG 没有透明通道：透明 PNG 转 JPEG 会出黑底，这类图保留 PNG
+    const bitmap = resized.toBitmap()
+    let hasAlpha = false
+    for (let index = 3; index < bitmap.length; index += 4) {
+      if (bitmap[index] < 250) {
+        hasAlpha = true
+        break
+      }
+    }
+    const dataUrl = hasAlpha
+      ? resized.toDataURL()
+      : `data:image/jpeg;base64,${resized.toJPEG(90).toString('base64')}`
+    return { canceled: false, dataUrl }
   })
 
   // ── Terminal ───────────────────────────────────────────────────

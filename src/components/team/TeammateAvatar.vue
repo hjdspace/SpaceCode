@@ -27,7 +27,8 @@ import AnimalAvatar from './AnimalAvatar.vue'
 
 const props = withDefaults(
   defineProps<{
-    seed: string
+    /** 仅在没有显式 animal 时用于派生；调用方自己兜底时可省略。 */
+    seed?: string
     hue?: TeammateAvatarHue | null
     color?: string | null
     url?: string | null
@@ -36,7 +37,7 @@ const props = withDefaults(
     size?: number
     label?: string
   }>(),
-  { hue: null, color: null, url: null, animal: null, animated: false, size: 40, label: '' },
+  { seed: '', hue: null, color: null, url: null, animal: null, animated: false, size: 40, label: '' },
 )
 
 const profile = computed(() =>

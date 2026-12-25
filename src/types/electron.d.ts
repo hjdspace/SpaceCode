@@ -564,6 +564,8 @@ export interface ElectronAPI {
 
   selectFolder: () => Promise<{ canceled: boolean; filePaths: string[] }>
   selectFiles: () => Promise<{ canceled: boolean; filePaths: string[] }>
+  /** 助手头像：选中图片后回一个已裁方缩图的 data URL，用户取消时为 null。 */
+  selectAvatarImage: () => Promise<{ canceled: boolean; dataUrl: string | null }>
 
   /** 迁移/模板文件对话框（#172）：主进程的 save/open 对话框与文件定位。 */
   transfer: {

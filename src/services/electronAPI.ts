@@ -687,6 +687,14 @@ export const api = {
     return Promise.resolve({ canceled: true, filePaths: [] })
   },
 
+  // 助手头像：主进程负责弹窗、裁方与缩图，只回一个可直接 <img> 的 data URL
+  selectAvatarImage: (): Promise<{ canceled: boolean; dataUrl: string | null }> => {
+    if (electronAPI?.selectAvatarImage) {
+      return electronAPI.selectAvatarImage()
+    }
+    return Promise.resolve({ canceled: true, dataUrl: null })
+  },
+
   // Transfer/template file dialogs（#172）：主进程的 save/open 对话框；非桌面返回 null
   transferFile: {
     saveFile: (defaultFileName?: string): Promise<{ path: string } | null> => {

@@ -39,6 +39,8 @@ export function createFsApi(ipcRenderer: PreloadIpc) {
       ipcRenderer.invoke('dialog:selectFolder'),
     selectFiles: (): Promise<{ canceled: boolean; filePaths: string[] }> =>
       ipcRenderer.invoke('dialog:selectFiles'),
+    selectAvatarImage: (): Promise<{ canceled: boolean; dataUrl: string | null }> =>
+      ipcRenderer.invoke('dialog:selectAvatarImage'),
 
     // Transfer/template file dialogs（#172）：主进程弹 save/open 对话框
     transfer: {

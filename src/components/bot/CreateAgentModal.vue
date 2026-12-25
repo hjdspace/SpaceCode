@@ -4,14 +4,16 @@
     <header class="agent-setup-header">
       <div class="header-identity">
         <TeammateAvatar
-          :seed="previewSeed"
-          :hue="form.avatarHue"
-          :color="form.avatarColor"
+          v-if="form.avatarUrl || form.avatarAnimal"
+          :url="form.avatarUrl || null"
           :animal="form.avatarAnimal"
           :size="40"
           animated
           :label="form.name || t('sidebar.botView.createAgent.avatar')"
         />
+        <span v-else class="avatar-placeholder small" aria-hidden="true">
+          <Sparkles :size="11" />
+        </span>
         <div class="header-text">
           <h1>{{ t('sidebar.botView.createAgent.title') }}</h1>
           <span class="header-subtitle">{{ form.name || t('sidebar.botView.createAgent.namePlaceholder') }}</span>
@@ -26,44 +28,45 @@
     <!-- 主体：居中表单与底部模板 -->
     <div class="agent-setup-content">
       <form class="agent-editor" @submit.prevent="save">
-        <!-- 头像预览 -->
+        <!-- 头像预览与图片上传 -->
         <div class="avatar-preview-section">
           <TeammateAvatar
-            :seed="previewSeed"
-            :hue="form.avatarHue"
-            :color="form.avatarColor"
+            v-if="form.avatarUrl || form.avatarAnimal"
+            :url="form.avatarUrl || null"
             :animal="form.avatarAnimal"
             :size="80"
             animated
             :label="form.name || t('sidebar.botView.createAgent.avatar')"
           />
+          <span v-else class="avatar-placeholder" aria-hidden="true">
+            <Sparkles :size="28" />
+          </span>
         </div>
 
-        <!-- 色相选择 -->
-        <fieldset class="avatar-fieldset" :disabled="saving">
-          <legend class="fieldset-legend">{{ t('sidebar.botView.createAgent.color') }}</legend>
-          <div class="swatches">
-            <button
-              type="button"
-              class="swatch auto-swatch"
-              :class="{ active: form.avatarHue === null && !form.avatarColor }"
-              :title="t('team.avatarAuto')"
-              @click="resetAvatarColor"
-            >
-              <Sparkles :size="14" />
-            </button>
-            <button
-              v-for="hue in TEAMMATE_AVATAR_HUES"
-              :key="hue"
-              type="button"
-              class="swatch"
-              :class="{ active: form.avatarHue === hue && !form.avatarColor }"
-              :style="{ background: TEAMMATE_AVATAR_HUE_COLORS[hue] }"
-              :title="t(`team.avatarHueNames.${hue}`)"
-              @click="pickHue(hue)"
-            />
-          </div>
-        </fieldset>
+        <div class="avatar-image-actions">
+          <button
+            type="button"
+            class="avatar-image-button"
+            :disabled="saving || avatarImageBusy"
+            data-testid="create-agent-avatar-upload"
+            @click="pickAvatarImage"
+          >
+            <ImagePlus :size="14" aria-hidden="true" />
+            <span>{{ form.avatarUrl ? t('team.avatarChangeImage') : t('team.avatarUploadImage') }}</span>
+          </button>
+          <button
+            v-if="form.avatarUrl"
+            type="button"
+            class="avatar-image-button"
+            :disabled="saving"
+            data-testid="create-agent-avatar-remove"
+            @click="clearAvatarImage"
+          >
+            <Trash2 :size="14" aria-hidden="true" />
+            <span>{{ t('team.avatarRemoveImage') }}</span>
+          </button>
+        </div>
+        <p v-if="form.avatarUrl" class="avatar-image-hint">{{ t('team.avatarImageHint') }}</p>
 
         <fieldset class="avatar-fieldset avatar-choices" :disabled="saving">
           <legend class="sr-only">{{ t('sidebar.botView.createAgent.avatar') }}</legend>
@@ -90,7 +93,7 @@
               :aria-pressed="form.avatarAnimal === animal"
               @click="selectAnimal(animal)"
             >
-              <TeammateAvatar :seed="previewSeed" :hue="form.avatarHue" :color="form.avatarColor" :animal="animal" :size="30" />
+              <TeammateAvatar :animal="animal" :size="30" />
             </button>
           </div>
         </fieldset>
@@ -179,7 +182,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X, Plus, Loader2, Sparkles } from 'lucide-vue-next'
+import { X, Plus, Loader2, Sparkles, ImagePlus, Trash2 } from 'lucide-vue-next'
 import { api } from '@/services/electronAPI'
 import { agentPromptBody } from '@/utils/agentPrompt'
 import { useSettingsStore } from '@/stores/settings'
@@ -196,10 +199,7 @@ import { TEAMMATE_PERMISSION_PROFILES } from '@/shared/channels/team'
 import type { PermissionMode } from '@/shared/channels/claudeCode'
 import {
   TEAMMATE_AVATAR_ANIMALS,
-  TEAMMATE_AVATAR_HUES,
-  TEAMMATE_AVATAR_HUE_COLORS,
   type TeammateAvatarAnimal,
-  type TeammateAvatarHue,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from '../team/TeammateAvatar.vue'
 import TeamSelectField from '../team/TeamSelectField.vue'
@@ -220,9 +220,7 @@ interface AgentFormState {
   name: string
   title: string
   instructions: string
-  avatarSeed: string
-  avatarHue: TeammateAvatarHue | null
-  avatarColor: string | null
+  avatarUrl: string
   avatarAnimal: TeammateAvatarAnimal | null
   model: string
   skills: string[]
@@ -234,9 +232,7 @@ const form = reactive<AgentFormState>({
   name: '',
   title: '',
   instructions: '',
-  avatarSeed: 'new-agent:violet',
-  avatarHue: null,
-  avatarColor: null,
+  avatarUrl: '',
   avatarAnimal: null,
   model: '',
   skills: [],
@@ -245,8 +241,6 @@ const form = reactive<AgentFormState>({
 })
 
 const isZh = computed(() => String(locale.value).toLowerCase().startsWith('zh'))
-
-const previewSeed = computed(() => form.avatarSeed || form.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-') || 'new-agent')
 
 const canSave = computed(() => form.name.trim().length > 0)
 const modelOptions = computed<ModelOption[]>(() => {
@@ -326,14 +320,28 @@ function firstLine(text: string | undefined): string {
   return text.split('\n')[0].trim()
 }
 
-function resetAvatarColor() {
-  form.avatarHue = null
-  form.avatarColor = null
+const avatarImageBusy = ref(false)
+
+/** 与设置面板同一入口：主进程弹窗选图并压成 128px data URL，图片优先于动物头像。 */
+async function pickAvatarImage(): Promise<void> {
+  if (saving.value || avatarImageBusy.value) return
+  avatarImageBusy.value = true
+  errorText.value = ''
+  try {
+    const result = await api.selectAvatarImage()
+    if (result.canceled) return
+    if (!result.dataUrl) {
+      errorText.value = t('team.errors.invalidAvatarImage')
+      return
+    }
+    form.avatarUrl = result.dataUrl
+  } finally {
+    avatarImageBusy.value = false
+  }
 }
 
-function pickHue(hue: TeammateAvatarHue) {
-  form.avatarHue = hue
-  form.avatarColor = null
+function clearAvatarImage(): void {
+  form.avatarUrl = ''
 }
 
 function selectAnimal(animal: TeammateAvatarAnimal | null) {
@@ -343,8 +351,6 @@ function selectAnimal(animal: TeammateAvatarAnimal | null) {
 function useTemplate(agent: AgentDef) {
   form.name = isZh.value ? (agent.nameZh || agent.name) : agent.name
   form.instructions = agentPromptBody(agent.content)
-  form.avatarSeed = templateSeed(agent)
-  form.avatarAnimal = null
   // 原「设置 → 个人助手团队」页的模板导入会一并带过来的字段
   form.model = agent.model || form.model
   form.skills = [...(agent.skills ?? [])]
@@ -382,9 +388,7 @@ function buildDraft(): TeammateDraft {
     instructions: form.instructions.trim() || undefined,
     model: form.model || settingsStore.getSonnetModel?.() || '',
     provider: settingsStore.provider,
-    avatarSeed: form.avatarSeed.trim() || form.name.toLowerCase().replace(/[^a-z0-9:-]/g, '-'),
-    avatarHue: form.avatarHue,
-    avatarColor: form.avatarColor,
+    avatarUrl: form.avatarUrl || null,
     avatarAnimal: form.avatarAnimal,
     skills: form.skills,
     mcpServers: form.mcpServers,
@@ -513,6 +517,64 @@ async function save() {
   padding: 8px 0 2px;
 }
 
+// 未选动物、未传图时的占位：与「自动」按钮同一个 Sparkles 语义
+.avatar-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: var(--surface-glass);
+  color: var(--text-muted);
+  box-shadow: inset 0 0 0 2px var(--surface-border);
+
+  &.small {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.avatar-image-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.avatar-image-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--surface-glass);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+
+  &:hover:not(:disabled) {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+}
+
+.avatar-image-hint {
+  margin: -6px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
 // ── 头像选择区 fieldset ──
 .avatar-fieldset {
   border: none;
@@ -521,47 +583,6 @@ async function save() {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.fieldset-legend {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  padding: 0;
-}
-
-.swatches {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-
-.swatch {
-  width: 24px;
-  height: 24px;
-  border: 2px solid transparent;
-  border-radius: 50%;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  &.auto-swatch {
-    background: var(--surface-glass);
-    color: var(--text-muted);
-  }
-
-  &.active {
-    border-color: var(--text-primary);
-    transform: scale(1.15);
-  }
-
-  &:hover {
-    transform: scale(1.1);
-  }
 }
 
 .avatar-choice-row {

@@ -17,9 +17,7 @@
     <div v-else class="settings-content">
       <div class="avatar-block">
         <TeammateAvatar
-          :seed="avatar.seed || teammate.avatarSeed"
-          :hue="avatar.hue"
-          :color="avatar.color"
+          :seed="teammate.avatarSeed"
           :animal="avatar.animal"
           :url="avatar.url || null"
           :size="62"
@@ -37,57 +35,37 @@
       </div>
 
       <div v-if="avatarOpen" class="avatar-editor">
-        <div class="avatar-selects">
-          <label class="field compact">
-            <span class="field-label">{{ t('team.avatarSeed') }}</span>
-            <input
-              v-model="avatar.seed"
-              class="field-input"
-              spellcheck="false"
-              @blur="saveAvatarSeed"
-            />
-          </label>
-          <label class="field compact">
-            <span class="field-label">{{ t('team.avatarUrl') }}</span>
-            <input
-              v-model="avatar.url"
-              class="field-input"
-              spellcheck="false"
-              @blur="saveAvatarUrl"
-            />
-          </label>
-        </div>
-        <div class="swatches">
+        <div class="avatar-image-actions">
           <button
             type="button"
-            class="swatch auto"
-            :class="{ active: avatar.hue === null && !avatar.color }"
-            :title="t('team.avatarAuto')"
-            @click="setAvatarHue(null)"
+            class="avatar-image-button"
+            :disabled="avatarImageBusy"
+            data-testid="agent-avatar-upload"
+            @click="pickAvatarImage"
           >
-            <Sparkles :size="13" />
+            <ImagePlus :size="13" aria-hidden="true" />
+            <span>{{ avatar.url ? t('team.avatarChangeImage') : t('team.avatarUploadImage') }}</span>
           </button>
           <button
-            v-for="hue in TEAMMATE_AVATAR_HUES"
-            :key="hue"
+            v-if="avatar.url"
             type="button"
-            class="swatch"
-            :class="{ active: avatar.hue === hue && !avatar.color }"
-            :style="{ background: TEAMMATE_AVATAR_HUE_COLORS[hue] }"
-            :title="t(`team.avatarHueNames.${hue}`)"
-            @click="setAvatarHue(hue)"
+            class="avatar-image-button"
+            data-testid="agent-avatar-remove"
+            @click="clearAvatarImage"
+          >
+            <Trash2 :size="13" aria-hidden="true" />
+            <span>{{ t('team.avatarRemoveImage') }}</span>
+          </button>
+        </div>
+        <p v-if="avatar.url" class="avatar-image-hint">{{ t('team.avatarImageHint') }}</p>
+        <label class="field compact">
+          <span class="field-label">{{ t('team.avatarAnimal') }}</span>
+          <TeamSelectField
+            :model-value="avatar.animal ?? ''"
+            :options="animalOptions"
+            @update:model-value="setAvatarAnimal"
           />
-        </div>
-        <div class="avatar-selects">
-          <label class="field compact">
-            <span class="field-label">{{ t('team.avatarAnimal') }}</span>
-            <TeamSelectField
-              :model-value="avatar.animal ?? ''"
-              :options="animalOptions"
-              @update:model-value="setAvatarAnimal"
-            />
-          </label>
-        </div>
+        </label>
       </div>
 
       <label class="field">
@@ -452,13 +430,14 @@ import {
   Folder,
   FolderPlus,
   Gauge,
+  ImagePlus,
   Layers,
   Pencil,
   Puzzle,
   Server,
   ShieldCheck,
-  Sparkles,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-vue-next'
 import { useAppStore } from '@/stores/app'
@@ -477,11 +456,7 @@ import { EFFORT_LEVELS, type EffortLevel } from '@/shared/effort'
 import { MAX_BACKUP_MODELS, type ModelRef } from '@/shared/modelFailover'
 import {
   TEAMMATE_AVATAR_ANIMALS,
-  TEAMMATE_AVATAR_HUES,
-  TEAMMATE_AVATAR_HUE_COLORS,
-  isTeammateAvatarSeed,
   type TeammateAvatarAnimal,
-  type TeammateAvatarHue,
 } from '@/shared/teammateAvatar'
 import TeammateAvatar from './TeammateAvatar.vue'
 import TeammateMemoryDialog from './TeammateMemoryDialog.vue'
@@ -515,12 +490,9 @@ const form = reactive({
 })
 
 const avatar = reactive<{
-  seed: string
   url: string
-  hue: TeammateAvatarHue | null
-  color: string | null
   animal: TeammateAvatarAnimal | null
-}>({ seed: '', url: '', hue: null, color: null, animal: null })
+}>({ url: '', animal: null })
 
 const avatarOpen = ref(false)
 const directoryDialogOpen = ref(false)
@@ -558,10 +530,7 @@ function syncFrom(teammateValue: TeammateSummary): void {
   form.directoryBindings = [...teammateValue.directoryBindings]
   form.skills = [...teammateValue.skills]
   form.mcpServers = [...teammateValue.mcpServers]
-  avatar.seed = teammateValue.avatarSeed
   avatar.url = teammateValue.avatarUrl ?? ''
-  avatar.hue = teammateValue.avatarHue
-  avatar.color = teammateValue.avatarColor
   avatar.animal = teammateValue.avatarAnimal
 }
 
@@ -959,49 +928,35 @@ function removeDirectory(path: string): void {
   void savePatch({ directoryBindings: form.directoryBindings })
 }
 
-function saveAvatar(): void {
-  void savePatch({
-    avatarHue: avatar.hue,
-    avatarColor: avatar.color,
-    avatarAnimal: avatar.animal,
-  })
-}
+const avatarImageBusy = ref(false)
 
-/** 头像种子：空串表示恢复默认种子（主进程按 teammateId 生成）。 */
-function saveAvatarSeed(): void {
-  const tm = current()
-  if (!tm) return
-  const seed = avatar.seed.trim()
-  if (seed === tm.avatarSeed) return
-  // 与服务端同一约束（小写字母、数字、冒号、连字符），避免提交后只看到错误码
-  if (seed !== '' && !isTeammateAvatarSeed(seed)) {
-    avatar.seed = tm.avatarSeed
-    errorText.value = t('team.errors.invalidAvatar')
-    return
+/** 头像图片由主进程弹窗选择并压成小尺寸 data URL；空值回退到生成的头像。 */
+async function pickAvatarImage(): Promise<void> {
+  if (avatarImageBusy.value) return
+  avatarImageBusy.value = true
+  errorText.value = ''
+  try {
+    const result = await api.selectAvatarImage()
+    if (result.canceled) return
+    if (!result.dataUrl) {
+      errorText.value = t('team.errors.invalidAvatarImage')
+      return
+    }
+    avatar.url = result.dataUrl
+    void savePatch({ avatarUrl: result.dataUrl })
+  } finally {
+    avatarImageBusy.value = false
   }
-  avatar.seed = seed
-  void savePatch({ avatarSeed: seed })
 }
 
-/** 头像图片 URL：空串落库为 null，回退到生成的头像。 */
-function saveAvatarUrl(): void {
-  const tm = current()
-  if (!tm) return
-  const url = avatar.url.trim()
-  if (url === (tm.avatarUrl ?? '')) return
-  avatar.url = url
-  void savePatch({ avatarUrl: url || null })
-}
-
-function setAvatarHue(hue: TeammateAvatarHue | null): void {
-  avatar.hue = hue
-  avatar.color = null
-  saveAvatar()
+function clearAvatarImage(): void {
+  avatar.url = ''
+  void savePatch({ avatarUrl: null })
 }
 
 function setAvatarAnimal(value: string): void {
   avatar.animal = value === '' ? null : (value as TeammateAvatarAnimal)
-  saveAvatar()
+  void savePatch({ avatarAnimal: avatar.animal })
 }
 </script>
 
@@ -1105,37 +1060,41 @@ function setAvatarAnimal(value: string): void {
   background: var(--bg-secondary);
 }
 
-.swatches {
+.avatar-image-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.swatch {
+.avatar-image-button {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 2px solid transparent;
-  border-radius: 50%;
-  background: var(--surface-glass);
-  color: var(--text-muted);
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm-plus);
   cursor: pointer;
 
-  &.active {
-    border-color: var(--accent-primary);
+  &:hover:not(:disabled) {
+    background: var(--surface-glass-hover);
+    color: var(--text-primary);
   }
 
-  &.auto {
-    background: var(--surface-glass-hover);
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 }
 
-.avatar-selects {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+.avatar-image-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 
 .field {

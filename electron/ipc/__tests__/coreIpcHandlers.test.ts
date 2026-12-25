@@ -39,6 +39,18 @@ const probe = vi.hoisted(() => {
       showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ['/picked'] })),
       netFetch: vi.fn(async () => ({ ok: true, status: 200, text: async () => 'body' })),
       clipboardWriteText: vi.fn((text: string) => text),
+      nativeImageCreateFromPath: vi.fn(() => ({
+        isEmpty: () => false,
+        getSize: () => ({ width: 300, height: 200 }),
+        crop: vi.fn(() => ({
+          resize: vi.fn(() => ({
+            // 全 255：不透明，走 JPEG 分支
+            toBitmap: vi.fn(() => Buffer.alloc(16, 255)),
+            toJPEG: vi.fn(() => Buffer.from('jpeg-bytes')),
+            toDataURL: vi.fn(() => 'data:image/png;base64,png-bytes'),
+          })),
+        })),
+      })),
     },
     fs: {
       readFileSync: vi.fn<(...args: any[]) => any>(() => 'file-content'),
@@ -105,6 +117,7 @@ vi.mock('electron', () => ({
     trashItem: probe.electron.shellTrashItem,
   },
   dialog: { showOpenDialog: probe.electron.showOpenDialog },
+  nativeImage: { createFromPath: probe.electron.nativeImageCreateFromPath },
   net: { fetch: probe.electron.netFetch },
   clipboard: { writeText: probe.electron.clipboardWriteText },
 }))
@@ -202,6 +215,7 @@ beforeEach(() => {
   probe.electron.shellOpenPath.mockClear().mockResolvedValue(undefined)
   probe.electron.shellTrashItem.mockClear().mockResolvedValue(undefined)
   probe.electron.showOpenDialog.mockClear().mockResolvedValue({ canceled: false, filePaths: ['/picked'] })
+  probe.electron.nativeImageCreateFromPath.mockClear()
   probe.electron.netFetch.mockClear().mockImplementation(async () => ({ ok: true, status: 200, text: async () => 'body' }))
   probe.execSync.mockClear().mockImplementation(() => {
     throw new Error('command not found')
@@ -586,6 +600,53 @@ describe('dialogs', () => {
     expect(probe.electron.showOpenDialog).toHaveBeenLastCalledWith(probe.mainWindow, expect.objectContaining({
       properties: ['openFile', 'multiSelections'],
     }))
+  })
+
+  it('selectAvatarImage：单张图片、裁方缩到 128 后回 JPEG data URL', async () => {
+    probe.mainWindow = {}
+    await expect(H('dialog:selectAvatarImage')(ev())).resolves.toEqual({
+      canceled: false,
+      dataUrl: `data:image/jpeg;base64,${Buffer.from('jpeg-bytes').toString('base64')}`,
+    })
+    expect(probe.electron.showOpenDialog).toHaveBeenLastCalledWith(probe.mainWindow, expect.objectContaining({
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg'] }],
+    }))
+    expect(probe.electron.nativeImageCreateFromPath).toHaveBeenCalledWith('/picked')
+  })
+
+  it('selectAvatarImage：透明图保留 PNG，避免转 JPEG 出黑底', async () => {
+    probe.mainWindow = {}
+    probe.electron.nativeImageCreateFromPath.mockReturnValueOnce({
+      isEmpty: () => false,
+      getSize: () => ({ width: 64, height: 64 }),
+      crop: () => ({
+        resize: () => ({
+          // 第 4 个字节是 alpha=0：判定为透明
+          toBitmap: () => Buffer.from([0, 0, 0, 0, 255, 255, 255, 255]),
+          toDataURL: () => 'data:image/png;base64,png-bytes',
+          toJPEG: () => {
+            throw new Error('透明图不应走 JPEG 分支')
+          },
+        }),
+      }),
+    } as any)
+    await expect(H('dialog:selectAvatarImage')(ev())).resolves.toEqual({
+      canceled: false,
+      dataUrl: 'data:image/png;base64,png-bytes',
+    })
+  })
+
+  it('selectAvatarImage：取消或解不出图时回 null，不生成 data URL', async () => {
+    probe.mainWindow = {}
+    probe.electron.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+    await expect(H('dialog:selectAvatarImage')(ev())).resolves.toEqual({ canceled: true, dataUrl: null })
+
+    probe.electron.nativeImageCreateFromPath.mockReturnValueOnce({ isEmpty: () => true } as any)
+    await expect(H('dialog:selectAvatarImage')(ev())).resolves.toEqual({ canceled: false, dataUrl: null })
+
+    probe.mainWindow = null
+    await expect(H('dialog:selectAvatarImage')(ev())).resolves.toEqual({ canceled: true, dataUrl: null })
   })
 })
 
