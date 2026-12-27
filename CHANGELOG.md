@@ -1,3 +1,23 @@
+## [0.9.11](https://github.com/hjdspace/SpaceCode/compare/v0.9.10...v0.9.11) (2026-12-27)
+
+### Features
+
+- **super-agent:** 依赖计划展开与按依赖调度
+- **team:** 队友头像改为 AI 生图毛毡动物并下线 bloub
+
+### Bug Fixes
+
+- **bot:** 侧栏默认加宽并修复搜索行溢出，Router 聊天去掉用户头像
+- **chat:** 深色模式下 IM 助手气泡与面板同色不可见
+- **super-agent:** Worker 首条气泡只展示任务消息
+- **super-agent:** 同执行重复报告不再判失败，Worker 气泡改显 Router 任务
+- **super-agent:** 工单卡锚定播报回复，产物清单挂完成气泡并默认折叠
+- **super-agent:** 产物清单改按报告时间锚定完成回复
+
+### Refactor
+
+- **bot:** 统一助手头像编辑，去掉种子输入与无效色板
+
 ## [0.9.10](https://github.com/hjdspace/SpaceCode/compare/v0.9.9...v0.9.10) (2026-12-23)
 
 ### Features
