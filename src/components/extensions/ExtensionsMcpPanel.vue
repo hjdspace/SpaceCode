@@ -45,25 +45,32 @@
                 <div class="card-title-row">
                   <span class="card-name">{{ item.name }}</span>
                   <span v-if="item.isPreset" class="local-tag">{{ t('extensions.mcp.presetTag') }}</span>
-                  <span v-if="!item.enabled" class="badge muted">{{ t('extensions.mcp.disabled') }}</span>
                 </div>
                 <p class="card-desc">{{ item.summary || t('extensions.mcp.noCommandOrUrl') }}</p>
               </div>
-              <button
-                class="card-add-btn"
-                :class="{ added: item.enabled }"
-                :disabled="mcpStore.loading"
-                @click.stop="toggleInstalled(item)"
-              >
+              <div class="mcp-toggle" @click.stop>
+                <span class="mcp-toggle-state" :class="{ off: !item.enabled }">
+                  {{ item.enabled ? t('extensions.mcp.enabled') : t('extensions.mcp.disabled') }}
+                </span>
                 <Loader2
                   v-if="item.isPreset && mcpStore.localizingPresets[item.name]"
                   :size="12"
                   class="spin"
                 />
-                <Check v-else-if="item.enabled" :size="12" />
-                <Plus v-else :size="12" />
-                {{ item.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
-              </button>
+                <label
+                  class="switch"
+                  :class="{ disabled: mcpStore.loading }"
+                  :title="item.enabled ? t('extensions.mcp.disableHint') : t('extensions.mcp.enableHint')"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="item.enabled"
+                    :disabled="mcpStore.loading"
+                    @change="toggleInstalled(item)"
+                  />
+                  <span class="switch-track" />
+                </label>
+              </div>
             </div>
           </div>
         </section>
@@ -91,20 +98,27 @@
                   <span class="card-name">{{ item.name }}</span>
                   <span class="local-tag">{{ t(`extensions.mcp.claudeScope.${item.scope}`) }}</span>
                   <span v-if="item.shadowedByManaged" class="local-tag">{{ t('extensions.mcp.shadowedByManaged') }}</span>
-                  <span v-if="!item.enabled" class="badge muted">{{ t('extensions.mcp.disabled') }}</span>
                 </div>
                 <p class="card-desc">{{ claudeSummary(item) || t('extensions.mcp.noCommandOrUrl') }}</p>
               </div>
-              <button
-                class="card-add-btn"
-                :class="{ added: item.enabled }"
-                :disabled="mcpStore.loading"
-                @click.stop="toggleClaude(item)"
-              >
-                <Check v-if="item.enabled" :size="12" />
-                <Plus v-else :size="12" />
-                {{ item.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
-              </button>
+              <div class="mcp-toggle" @click.stop>
+                <span class="mcp-toggle-state" :class="{ off: !item.enabled }">
+                  {{ item.enabled ? t('extensions.mcp.enabled') : t('extensions.mcp.disabled') }}
+                </span>
+                <label
+                  class="switch"
+                  :class="{ disabled: mcpStore.loading }"
+                  :title="item.enabled ? t('extensions.mcp.disableHint') : t('extensions.mcp.enableHint')"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="item.enabled"
+                    :disabled="mcpStore.loading"
+                    @change="toggleClaude(item)"
+                  />
+                  <span class="switch-track" />
+                </label>
+              </div>
             </div>
           </div>
         </section>
@@ -126,22 +140,28 @@
                 <div class="card-title-row">
                   <span class="card-name">{{ server.name }}</span>
                   <span class="local-tag">{{ server.transport }}</span>
-                  <span v-if="!server.enabled" class="badge muted">{{ t('extensions.mcp.disabled') }}</span>
                 </div>
                 <p class="card-desc">{{ server.target || t('extensions.mcp.noCommandOrUrl') }}</p>
                 <p v-if="server.invalid" class="card-warn">
                   {{ t(`mcpSettings.piForeignInvalid.${server.invalid}`) }}
                 </p>
               </div>
-              <button
-                class="card-add-btn"
-                :class="{ added: server.enabled }"
-                @click.stop="togglePiForeign(server.name, !server.enabled)"
-              >
-                <Check v-if="server.enabled" :size="12" />
-                <Plus v-else :size="12" />
-                {{ server.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
-              </button>
+              <div class="mcp-toggle" @click.stop>
+                <span class="mcp-toggle-state" :class="{ off: !server.enabled }">
+                  {{ server.enabled ? t('extensions.mcp.enabled') : t('extensions.mcp.disabled') }}
+                </span>
+                <label
+                  class="switch"
+                  :title="server.enabled ? t('extensions.mcp.disableHint') : t('extensions.mcp.enableHint')"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="server.enabled"
+                    @change="togglePiForeign(server.name, !server.enabled)"
+                  />
+                  <span class="switch-track" />
+                </label>
+              </div>
             </div>
           </div>
         </section>
@@ -325,18 +345,16 @@
                 <Pencil :size="14" />
                 {{ t('extensions.mcp.edit') }}
               </button>
-              <button class="card-add-btn" @click="toggleDetail">
-                <Check v-if="detailInstalledItem.enabled" :size="12" />
-                <Plus v-else :size="12" />
-                {{ detailInstalledItem.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
+              <button class="ghost-btn" @click="toggleDetail">
+                <Power :size="14" />
+                {{ detailInstalledItem.enabled ? t('extensions.mcp.disableAction') : t('extensions.mcp.enableAction') }}
               </button>
             </footer>
             <footer v-else-if="detailClaudeItem" class="detail-footer">
               <span class="detail-footer-hint">{{ t('extensions.mcp.claudeToggleHint') }}</span>
-              <button class="card-add-btn" @click="toggleDetailClaude">
-                <Check v-if="detailClaudeItem.enabled" :size="12" />
-                <Plus v-else :size="12" />
-                {{ detailClaudeItem.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
+              <button class="ghost-btn" @click="toggleDetailClaude">
+                <Power :size="14" />
+                {{ detailClaudeItem.enabled ? t('extensions.mcp.disableAction') : t('extensions.mcp.enableAction') }}
               </button>
             </footer>
           </div>
@@ -355,10 +373,10 @@ import {
   Loader2,
   Plug,
   BadgeCheck,
-  Check,
   X,
   RefreshCw,
   Pencil,
+  Power,
   Wrench,
 } from 'lucide-vue-next'
 import { useMcpStore, type MCPServer, type McpToolInfo } from '@/stores/mcp'
@@ -631,9 +649,11 @@ async function toggleClaude(item: ClaudeMcpServerInfo) {
   try {
     const result = await mcpStore.toggleClaudeServer(item.name, !item.enabled)
     if (!result.ok) {
+      await mcpStore.fetchClaudeState(appStore.projectRoot)
       await showAlert(t(`extensions.mcp.claudeToggleFailed.${result.reason ?? 'write-failed'}`))
     }
   } catch (err) {
+    await mcpStore.fetchClaudeState(appStore.projectRoot)
     await showAlert(err instanceof Error ? err.message : String(err))
   }
 }
@@ -642,9 +662,11 @@ async function togglePiForeign(name: string, enabled: boolean) {
   try {
     const result = await mcpStore.togglePiForeignServer(name, enabled)
     if (!result.ok) {
+      await mcpStore.fetchPiState()
       await showAlert(t(`mcpSettings.piToggleFailed.${result.reason ?? 'write-failed'}`))
     }
   } catch (err) {
+    await mcpStore.fetchPiState()
     await showAlert(err instanceof Error ? err.message : String(err))
   }
 }
@@ -769,10 +791,21 @@ watch(() => appStore.projectRoot, () => {
   margin-right: auto;
 }
 
-.card-add-btn.added {
-  border-color: transparent;
-  background: transparent;
-  color: var(--success);
+.mcp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mcp-toggle-state {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+
+  &.off {
+    color: var(--text-muted);
+  }
 }
 
 .detail-meta {
