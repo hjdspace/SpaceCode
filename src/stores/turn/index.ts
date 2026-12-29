@@ -1806,6 +1806,12 @@ export function useTurnStore(injectedApi?: unknown) {
           setEngineRetryState(event.sessionId, normalizedAttempt, normalizedMaxRetries, normalizedRetryInMs, errorText)
           return
         }
+        if (data?.subtype === 'task_started' || data?.subtype === 'task_progress') {
+          if (typeof data.task_id === 'string' && data.task_id) {
+            sessionStore.markSubagentRunningByTaskId(data.task_id, event.sessionId)
+          }
+          return
+        }
         if (data?.subtype === 'task_notification') {
           // status 字段与压缩状态帧共用（string | null）；任务通知只认字符串
           sessionStore.handleTaskNotification(

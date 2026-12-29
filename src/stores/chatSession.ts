@@ -1883,6 +1883,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
 
   const {
     recordTeammateMessage, recordSubagentMessage, handleTaskNotification,
+    markSubagentRunningByTaskId,
     viewTeammateTranscript, backToLeaderView,
   } = createTeammateSlice({ sessions, currentSession, saveToStorage })
 
@@ -1985,6 +1986,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     recordTeammateMessage,
     recordSubagentMessage,
     handleTaskNotification,
+    markSubagentRunningByTaskId,
     selectSession,
     activateSession,
     deactivateSession,

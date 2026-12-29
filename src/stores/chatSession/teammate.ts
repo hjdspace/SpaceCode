@@ -10,6 +10,7 @@ import {
   ensureTeamContext,
   ensureSubagentTranscripts,
   recordAgentToolCall,
+  markSubagentRunningForTask,
   isFileBackedTeammate,
   rekickAgentTranscriptPoll,
   resolveTeammateId,
@@ -391,6 +392,18 @@ export function createTeammateSlice(deps: TeammateSliceDeps) {
     }
   }
 
+  function markSubagentRunningByTaskId(taskId: string, targetSessionId: string): boolean {
+    const session = sessions.value.find(s => s.id === targetSessionId)
+    if (!session || !taskId) return false
+    const changed = markSubagentRunningForTask(session, taskId)
+    if (changed) {
+      session.updatedAt = Date.now()
+      session.lastActivityAt = Date.now()
+      saveToStorage()
+    }
+    return changed
+  }
+
   function viewTeammateTranscript(taskId: string) {
     const session = currentSession.value
     if (!session?.teamContext?.teammates[taskId]) return
@@ -411,6 +424,7 @@ export function createTeammateSlice(deps: TeammateSliceDeps) {
     recordTeammateMessage,
     recordSubagentMessage,
     handleTaskNotification,
+    markSubagentRunningByTaskId,
     viewTeammateTranscript,
     backToLeaderView,
   }

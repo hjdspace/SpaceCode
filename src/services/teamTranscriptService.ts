@@ -412,7 +412,7 @@ export function rekickAgentTranscriptPoll(session: Session, sessionId: string, t
 }
 
 export function recordAgentToolCall(session: Session, toolCall: ToolCall, status: TeammateStatus = 'running'): void {
-  if (toolCall.name !== 'Agent') return
+  if (toolCall.name !== 'Agent' && toolCall.name !== 'Task') return
   // ★ 不再创建 teamContext：普通 Agent tool 子智能体不属于 agent team 机制。
   // 仅初始化转录存储，供 AgentToolCard 读取。
   ensureSubagentTranscripts(session)
@@ -498,6 +498,101 @@ export function recordAgentToolCall(session: Session, toolCall: ToolCall, status
   )
 }
 
+function subagentToolCallMatches(session: Session, tc: ToolCall, target: string): boolean {
+  if (tc.name !== 'Agent' && tc.name !== 'Task') return false
+  const normalizedTarget = normalizeTeammateId(target)
+  if (!normalizedTarget || normalizedTarget === 'teammate') return false
+  const outputAgentId = typeof tc.output === 'string' ? parseAgentToolOutput(tc.output).agentId : undefined
+  if (outputAgentId && normalizeTeammateId(outputAgentId) === normalizedTarget) return true
+  if (teammateIdForParentToolUse(session.id, tc.id) === normalizedTarget) return true
+  if (normalizeTeammateId(tc.id) === normalizedTarget) return true
+  const name = tc.input?.name
+  return typeof name === 'string' && normalizeTeammateId(name) === normalizedTarget
+}
+
+function findSubagentToolCall(session: Session, target: string): { msg: Message; index: number; teammateId: string } | null {
+  if (!target) return null
+  for (const msg of session.messages) {
+    const toolCalls = msg.toolCalls
+    if (!toolCalls) continue
+    for (let index = 0; index < toolCalls.length; index++) {
+      const tc = toolCalls[index]
+      if (!subagentToolCallMatches(session, tc, target)) continue
+      const teammateId = teammateIdForParentToolUse(session.id, tc.id) || normalizeTeammateId(target)
+      return { msg, index, teammateId }
+    }
+  }
+  return null
+}
+
+/**
+ * 把已收口的 Agent/Task 工具调用翻回 running，并重新挂上转录轮询。
+ * SendMessage 续跑同一个 agentId 时引擎不会发 task_started，只能由前端据回执/进度帧复活。
+ */
+function reviveSubagentToolCall(session: Session, msg: Message, index: number, teammateId: string): boolean {
+  const toolCalls = msg.toolCalls
+  if (!toolCalls) return false
+  const tc = toolCalls[index]
+  if (!tc) return false
+  if (tc.status === 'running' || tc.status === 'pending') {
+    rekickAgentTranscriptPoll(session, session.id, teammateId)
+    return false
+  }
+  const revived: ToolCall = { ...tc, status: 'running' }
+  delete revived.endTime
+  const updatedToolCalls = [...toolCalls]
+  updatedToolCalls[index] = revived
+  msg.toolCalls = updatedToolCalls
+  recordAgentToolCall(session, revived, 'running')
+  return true
+}
+
+function sendMessageTarget(toolCall: ToolCall, resultOutput: string): string | null {
+  const input = toolCall.input || {}
+  const inputTo = typeof input.to === 'string' ? input.to.trim() : ''
+  let parsed: Record<string, unknown> | null = null
+  try {
+    const candidate = JSON.parse(resultOutput)
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+      parsed = candidate as Record<string, unknown>
+    }
+  } catch {
+    // 纯文本结果（旧版引擎）
+  }
+  if (parsed) {
+    if (parsed.success === false) return null
+    if (typeof parsed.resumedAgentId === 'string' && parsed.resumedAgentId.trim()) {
+      return parsed.resumedAgentId.trim()
+    }
+  }
+  const message = parsed && typeof parsed.message === 'string' ? parsed.message : resultOutput
+  if (/Resuming agent\b/i.test(message) || /resumed it in the background|resumed from transcript|Message queued for delivery/i.test(message)) {
+    return inputTo && inputTo !== '*' ? inputTo : null
+  }
+  return null
+}
+
+/**
+ * SendMessage 成功回执到达后，若目标是已有的 Agent/Task 子代理，把它的卡片状态翻回进行中。
+ * 引擎 resume 会复用 agentId，但 task_notification 的 tool_use_id 是 SendMessage 的 id，
+ * 原 Agent 工具调用不会收到任何"重新开始"信号。
+ */
+export function handleSubagentSendMessageResult(session: Session, sendToolCall: ToolCall, resultOutput: string): boolean {
+  if (sendToolCall.name !== 'SendMessage' || !resultOutput) return false
+  const target = sendMessageTarget(sendToolCall, resultOutput)
+  if (!target) return false
+  const match = findSubagentToolCall(session, target)
+  if (!match) return false
+  return reviveSubagentToolCall(session, match.msg, match.index, match.teammateId)
+}
+
+/** 收到 task_progress / task_started 时按 task_id（agentId）把对应子代理卡片翻回进行中。 */
+export function markSubagentRunningForTask(session: Session, taskId: string): boolean {
+  const match = findSubagentToolCall(session, taskId)
+  if (!match) return false
+  return reviveSubagentToolCall(session, match.msg, match.index, match.teammateId)
+}
+
 /** JSONL 转录记录中终态判定消费到的字段（engine 原样写入，其余字段不关心） */
 interface TranscriptJsonlRecord {
   type?: string
@@ -535,6 +630,20 @@ function isUnsettledToolStatus(status: ToolCall['status']): boolean {
   return status === 'running' || status === 'pending'
 }
 
+/** 任务提示型 user 记录（纯文本 / 含 text 块且无 tool_result），用于识别新一轮运行的开头。 */
+function isPromptUserRecord(raw: TranscriptJsonlRecord): boolean {
+  if (raw?.type !== 'user') return false
+  const content = (raw.message as unknown as { content?: unknown } | undefined)?.content
+  if (typeof content === 'string') return content.trim().length > 0
+  if (!Array.isArray(content)) return false
+  const hasToolResult = content.some(block => (block as { type?: string })?.type === 'tool_result')
+  const hasText = content.some(block => {
+    const b = block as { type?: string; text?: unknown }
+    return b?.type === 'text' && typeof b.text === 'string' && b.text.trim().length > 0
+  })
+  return hasText && !hasToolResult
+}
+
 function inferTranscriptTerminalStatus(
   text: string,
   messages: Message[],
@@ -543,6 +652,8 @@ function inferTranscriptTerminalStatus(
   const records = parseJsonlRecords(text)
   for (let i = records.length - 1; i >= 0; i--) {
     const raw = records[i]
+    // 末尾又出现任务提示 = SendMessage 续跑的新一轮，上一轮遗留的 end_turn 不算终态
+    if (isPromptUserRecord(raw)) return null
     if (raw?.type === 'result') {
       return raw.is_error ? 'failed' : 'completed'
     }
@@ -610,8 +721,8 @@ function applyTranscriptTerminalStatus(
   }
 }
 
-// 防止同一 (session, teammate, file) 同时启动多条轮询链。
-const activeAgentFilePolls = new Set<string>()
+// 防止同一 (session, teammate, file) 同时启动多条轮询链；值用于把复活后的 running 状态同步给在跑的旧链。
+const activeAgentFilePolls = new Map<string, (status: TeammateStatus) => void>()
 
 /**
  * 从子代理输出文件（JSONL 转录）补全并持续跟随 teammate 的转录。
@@ -639,8 +750,11 @@ interface AgentTranscriptSource {
 async function hydrateAgentTranscriptFromFile(session: Session, teammateId: string, source: AgentTranscriptSource, name: string, status: TeammateStatus) {
   const { filePath = '', agentId, toolUseId } = source
   const pollKey = `${session.id}:${teammateId}:${filePath || agentId || toolUseId || ''}`
-  if (activeAgentFilePolls.has(pollKey)) return
-  activeAgentFilePolls.add(pollKey)
+  const updateActivePollStatus = activeAgentFilePolls.get(pollKey)
+  if (updateActivePollStatus) {
+    updateActivePollStatus(status)
+    return
+  }
 
   // 解析真实 transcript JSONL 路径，绕过 .output 符号链接。
   // Windows 上符号链接创建失败时 .output 是空普通文件，真实转录在
@@ -666,6 +780,7 @@ async function hydrateAgentTranscriptFromFile(session: Session, teammateId: stri
   // 容忍 ~45s 无变化再停止，避免轮询在子代理仍活跃时过早结束导致"看不到实时输出"。
   const MAX_STABLE_TICKS = 30
   let currentStatus = status
+  activeAgentFilePolls.set(pollKey, (next) => { currentStatus = next })
 
   const applyParsed = (text: string, allowStableCompletion = false) => {
     if (!session?.teammateTranscripts) return

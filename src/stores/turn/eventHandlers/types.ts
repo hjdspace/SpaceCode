@@ -179,6 +179,8 @@ export interface EngineSystemPayload {
   retry_delay_ms?: number
   /** subtype === 'status'：引擎状态帧（'compacting' 表示压缩中，压缩结束后清空/置空） */
   status?: string | null
+  /** subtype === 'task_started' / 'task_progress' / 'task_notification'：子代理任务 id（agentId） */
+  task_id?: string
   /** subtype === 'status'：与 status 同帧广播的权限模式。没有运行中的压缩时它只是模式变更通知 */
   permissionMode?: string
   /** subtype === 'compact_boundary'（claude-code）：压缩完成边界，带触发方式与压缩前后 token */

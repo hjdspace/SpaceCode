@@ -56,7 +56,33 @@ export interface JsonlRecord {
   state?: string
   event?: string
   subtype?: string
+  origin?: { kind?: string }
   [key: string]: unknown
+}
+
+const COORDINATOR_PROMPT_PREFIX = 'The coordinator sent a message while you were working:\n'
+const COORDINATOR_PROMPT_SUFFIX = '\n\nAddress this before completing your current task.'
+const SYSTEM_REMINDER_OPEN = '<system-reminder>'
+const SYSTEM_REMINDER_CLOSE = '</system-reminder>'
+
+/** 去掉整条消息最外层的一对 <system-reminder> 标签（不删除内部正文）。 */
+function stripOuterSystemReminder(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed.startsWith(SYSTEM_REMINDER_OPEN) && trimmed.endsWith(SYSTEM_REMINDER_CLOSE)) {
+    return trimmed.slice(SYSTEM_REMINDER_OPEN.length, trimmed.length - SYSTEM_REMINDER_CLOSE.length).trim()
+  }
+  return trimmed
+}
+
+/**
+ * 解开引擎对「运行中收到的协作消息」加的包装（见 engine/src/utils/messages.ts wrapCommandText）。
+ * SendMessage 续跑/插队时，用户真正发的内容夹在前后缀之间，面板气泡只该显示这段原文。
+ */
+function unwrapCoordinatorPrompt(text: string): string | null {
+  const candidate = stripOuterSystemReminder(text)
+  if (!candidate.startsWith(COORDINATOR_PROMPT_PREFIX)) return null
+  if (!candidate.endsWith(COORDINATOR_PROMPT_SUFFIX)) return null
+  return candidate.slice(COORDINATOR_PROMPT_PREFIX.length, candidate.length - COORDINATOR_PROMPT_SUFFIX.length)
 }
 
 /** JSONL 记录里的 UI 附件信封（旧版 raw.attachments / 图片） */
@@ -206,6 +232,20 @@ export function buildMessagesFromHistory(
       .join('')
   }
 
+  // 子代理被 SendMessage 续跑/插队时，引擎把追问写成 isMeta 的 user 记录（origin=coordinator），
+  // 正文还带 coordinator 包装。主会话要隐藏 isMeta，但子代理面板必须还原成一条用户消息气泡。
+  const coordinatorPromptTextFor = (record: JsonlRecord): string | null => {
+    if (!subagentMode || record.type !== 'user') return null
+    const text = userRecordText(record)
+    const unwrapped = unwrapCoordinatorPrompt(text)
+    if (unwrapped !== null) return unwrapped
+    if (record.isMeta === true && record.origin?.kind === 'coordinator') {
+      const fallback = stripOuterSystemReminder(text)
+      return fallback || null
+    }
+    return null
+  }
+
   const localCommandScaffolding = new Set<JsonlRecord>()
   const rawRecordList = rawMessages as JsonlRecord[]
   for (let i = 0; i < rawRecordList.length; i++) {
@@ -243,7 +283,8 @@ export function buildMessagesFromHistory(
     // 这些消息对模型可见、但不应在转录里渲染。典型例子：调用技能时引擎会插入一条 isMeta 的 user 消息
     // （内容为 "Base directory for this skill: …" + 技能正文）。实时流不会显示它，
     // 但历史重建若不过滤，就会把技能正文渲染成一条用户消息（见 bug：技能内容被当成用户发送的消息）。
-    if (raw.isMeta === true || raw.isVisibleInTranscriptOnly === true) {
+    const coordinatorPrompt = coordinatorPromptTextFor(raw)
+    if ((raw.isMeta === true || raw.isVisibleInTranscriptOnly === true) && coordinatorPrompt === null) {
       continue
     }
 
@@ -306,7 +347,7 @@ export function buildMessagesFromHistory(
 
       // 引擎正文里带着 UI 附件信封（@"路径" + Attachments/Images 说明块），
       // 历史重建只有这份正文，展示前先剥掉，否则气泡里直接是临时文件路径。
-      const parsedPrompt = parseEngineUserPrompt(textParts.join(''))
+      const parsedPrompt = parseEngineUserPrompt(coordinatorPrompt ?? textParts.join(''))
       if (parsedPrompt.internal) continue
       const userText = parsedPrompt.text
       const promptAttachments = buildPromptFileAttachments(parsedPrompt.fileRefs)
@@ -344,7 +385,7 @@ export function buildMessagesFromHistory(
       // 但 buildMessagesFromHistory 下方以 '<' 开头的过滤会将此消息误判为合成消息而跳过，
       // 导致重开 GUI 后用户消息气泡消失。此处提取命令名和参数，恢复为可读文本。
       const strippedText = stripSystemReminders(userText)
-      if (strippedText.startsWith('<')) {
+      if (coordinatorPrompt === null && strippedText.startsWith('<')) {
         // <task-notification> 携带后台任务的终态，供末尾回填 TaskOutput 卡片。
         // 引擎在 coordinator/worker 模式下的字段名是 <task-id>，SDK 事件侧是 task_id。
         const taskNote = strippedText.match(/<task[-_]notification>([\s\S]*?)<\/task[-_]notification>/i)?.[1]

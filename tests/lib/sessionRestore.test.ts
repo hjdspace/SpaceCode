@@ -1156,6 +1156,70 @@ describe('parseSubagentTranscript', () => {
     expect(messages[0].content).toBe('task B')
     expect(messages[1].content).toBe('resp B2')
   })
+
+  it('restores SendMessage prompts written as isMeta coordinator records', () => {
+    const transcript = [
+      '{"type":"user","uuid":"p1","message":{"content":"task A"}}',
+      '{"type":"assistant","message":{"content":"done"}}',
+      JSON.stringify({
+        type: 'user',
+        uuid: 'c1',
+        isMeta: true,
+        origin: { kind: 'coordinator' },
+        message: {
+          role: 'user',
+          content: 'The coordinator sent a message while you were working:\nTask 9 review found 1 Critical finding.\n\nAddress this before completing your current task.',
+        },
+      }),
+      '{"type":"assistant","message":{"content":"fixed"}}',
+    ].join('\n')
+
+    const messages = parseSubagentTranscript(transcript)
+
+    expect(messages.map(m => [m.role, m.content])).toEqual([
+      ['user', 'task A'],
+      ['assistant', 'done'],
+      ['user', 'Task 9 review found 1 Critical finding.'],
+      ['assistant', 'fixed'],
+    ])
+  })
+
+  it('still hides other isMeta records in subagent transcripts', () => {
+    const transcript = [
+      '{"type":"user","uuid":"p1","message":{"content":"task A"}}',
+      '{"type":"user","uuid":"meta1","isMeta":true,"message":{"content":"Base directory for this skill: ..."}}',
+      '{"type":"assistant","message":{"content":"done"}}',
+    ].join('\n')
+
+    const messages = parseSubagentTranscript(transcript)
+
+    expect(messages.map(m => m.content)).toEqual(['task A', 'done'])
+  })
+
+  it('unwraps coordinator prompts that are also wrapped in system-reminder tags', () => {
+    const transcript = [
+      '{"type":"user","uuid":"p1","message":{"content":"task A"}}',
+      JSON.stringify({
+        type: 'user',
+        uuid: 'c2',
+        isMeta: true,
+        origin: { kind: 'coordinator' },
+        message: {
+          role: 'user',
+          content: '<system-reminder>\nThe coordinator sent a message while you were working:\nPlease fix the failing test.\n\nAddress this before completing your current task.\n</system-reminder>',
+        },
+      }),
+      '{"type":"assistant","message":{"content":"fixed"}}',
+    ].join('\n')
+
+    const messages = parseSubagentTranscript(transcript)
+
+    expect(messages.map(m => [m.role, m.content])).toEqual([
+      ['user', 'task A'],
+      ['user', 'Please fix the failing test.'],
+      ['assistant', 'fixed'],
+    ])
+  })
 })
 
 /**

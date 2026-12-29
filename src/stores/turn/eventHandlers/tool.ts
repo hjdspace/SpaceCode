@@ -6,6 +6,7 @@ import { FILE_TOOLS, COMMAND_TOOLS, VERIFICATION_PATTERNS, MAX_INMEMORY_TOOL_OUT
 import { createUuid } from '@/utils/uuid'
 import {
   recordAgentToolCall,
+  handleSubagentSendMessageResult,
   isAgentLaunchResult,
 } from '@/services/teamTranscriptService'
 import type { EngineToolResultPayload, EngineToolUsePayload, EventHandlerContext } from './types'
@@ -115,6 +116,9 @@ export function createToolHandlers(ctx: EventHandlerContext) {
           }
           msg.toolCalls = updatedToolCalls
           recordAgentToolCall(s, updatedToolCalls[toolCallIndex], isAsyncLaunch ? 'running' : (resultIsError ? 'failed' : 'completed'))
+          if (!resultIsError && toolName === 'SendMessage') {
+            handleSubagentSendMessageResult(s, updatedToolCalls[toolCallIndex], resultOutput)
+          }
 
           let traceType: string = 'tool_result'
           let evidence: Array<{ kind: string; result?: string; detail: string }> | undefined

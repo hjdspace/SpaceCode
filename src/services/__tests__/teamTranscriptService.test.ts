@@ -37,6 +37,8 @@ import {
   ensureTeamContext,
   ensureSubagentTranscripts,
   recordAgentToolCall,
+  handleSubagentSendMessageResult,
+  markSubagentRunningForTask,
   isFileBackedTeammate,
   rekickAgentTranscriptPoll,
 } from '../teamTranscriptService'
@@ -795,6 +797,115 @@ describe('teamTranscriptService', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(apiMock.readFile.mock.calls.length).toBe(calls)
       await vi.advanceTimersByTimeAsync(60_000)
+    })
+
+    it('SendMessage 续跑追加新提示后，旧轮次的 end_turn 不再把任务判为终态', async () => {
+      const output = JSON.stringify({ text: 'agentId: a12 output_file: /link/t12.output' })
+      const firstRun = JSON.stringify({ type: 'assistant', message: { stop_reason: 'end_turn' } }) + '\n'
+      parseTranscriptMock.mockReturnValue([msg({ content: 'done' })])
+      const session = makeSession({
+        messages: [msg({ role: 'assistant', toolCalls: [agentToolCall({ id: 't12', name: 'Agent', output, status: 'completed', endTime: 1 })] })],
+      })
+      recordAgentToolCall(session, agentToolCall({ id: 't12', name: 'Agent', output, status: 'completed' }), 'completed')
+      apiMock.readFile.mockResolvedValue(firstRun)
+      await vi.advanceTimersByTimeAsync(1600)
+      expect(session.messages[0].toolCalls![0].status).toBe('completed')
+
+      expect(markSubagentRunningForTask(session, 'a12')).toBe(true)
+      const resumed = firstRun + JSON.stringify({
+        type: 'user',
+        isMeta: true,
+        message: { content: 'The coordinator sent a message while you were working:\nfix it\n\nAddress this before completing your current task.' },
+      }) + '\n'
+      apiMock.readFile.mockResolvedValue(resumed)
+      await vi.advanceTimersByTimeAsync(1600)
+
+      expect(session.messages[0].toolCalls![0].status).toBe('running')
+      expect(session.teammateTranscripts!['a12'][0].metadata?.status).toBe('running')
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+  })
+
+  describe('SendMessage 续跑复活子代理', () => {
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => {
+      resetSessionMappings('sess-1')
+      vi.useRealTimers()
+    })
+
+    function seedFinishedAgent(session: Session): void {
+      const agentCall = agentToolCall({
+        id: 'call_agent',
+        output: 'Agent report\nagentId: a7cfc9fad24c5f79e (use SendMessage with to: \'a7cfc9fad24c5f79e\')',
+        status: 'completed',
+        endTime: 123,
+      })
+      const sendCall: ToolCall = {
+        id: 'call_send',
+        name: 'SendMessage',
+        input: { to: 'a7cfc9fad24c5f79e', summary: 'fix findings', message: 'fix it' },
+        status: 'completed',
+      }
+      session.messages = [
+        msg({ id: 'm-agent', toolCalls: [agentCall] }),
+        msg({ id: 'm-send', toolCalls: [sendCall] }),
+      ]
+    }
+
+    it('SendMessage 成功回执按 resumedAgentId 把已完成卡片翻回 running 并保留 agentId 输出', () => {
+      const session = makeSession()
+      seedFinishedAgent(session)
+      const sendCall = session.messages[1].toolCalls![0]
+
+      const changed = handleSubagentSendMessageResult(
+        session,
+        sendCall,
+        JSON.stringify({ success: true, message: 'Resuming agent a7cfc9f', resumedAgentId: 'a7cfc9fad24c5f79e' }),
+      )
+
+      expect(changed).toBe(true)
+      const tc = session.messages[0].toolCalls![0]
+      expect(tc.status).toBe('running')
+      expect(tc.endTime).toBeUndefined()
+      expect(tc.output).toContain('agentId: a7cfc9fad24c5f79e')
+    })
+
+    it('失败回执或非子代理目标不翻状态', () => {
+      const session = makeSession()
+      seedFinishedAgent(session)
+      const sendCall = session.messages[1].toolCalls![0]
+
+      expect(handleSubagentSendMessageResult(session, sendCall, JSON.stringify({ success: false }))).toBe(false)
+      expect(handleSubagentSendMessageResult(
+        session,
+        { ...sendCall, input: { to: 'alice', summary: 'x', message: 'hi' } },
+        JSON.stringify({ success: true, message: "Message sent to alice's inbox" }),
+      )).toBe(false)
+      expect(session.messages[0].toolCalls![0].status).toBe('completed')
+    })
+
+    it('task_progress 按 task_id 复活已完成子代理，已 running 时幂等返回 false', () => {
+      const session = makeSession()
+      seedFinishedAgent(session)
+
+      expect(markSubagentRunningForTask(session, 'a7cfc9fad24c5f79e')).toBe(true)
+      expect(session.messages[0].toolCalls![0].status).toBe('running')
+      expect(markSubagentRunningForTask(session, 'a7cfc9fad24c5f79e')).toBe(false)
+    })
+
+    it('Task 工具名的卡片复活后同样挂上转录轮询', () => {
+      const session = makeSession()
+      const agentCall = agentToolCall({
+        id: 'call_task',
+        name: 'Task',
+        output: 'agentId: a7cfc9fad24c5f79e',
+        status: 'completed',
+        endTime: 123,
+      })
+      session.messages = [msg({ id: 'm-agent', toolCalls: [agentCall] })]
+
+      expect(markSubagentRunningForTask(session, 'a7cfc9fad24c5f79e')).toBe(true)
+      expect(isFileBackedTeammate(session.id, 'a7cfc9fad24c5f79e')).toBe(true)
     })
   })
 })
