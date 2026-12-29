@@ -79,6 +79,13 @@ vi.mock('../mcpConfigResolver', () => ({
   usesPackageManagerLauncher: resolver.usesPackageManagerLauncher,
 }))
 
+const claudeMcp = vi.hoisted(() => ({
+  readEnabledPluginMcpEntries: vi.fn((): any[] => []),
+  readClaudeMcpState: vi.fn((): any => ({ path: '', projectKey: '', servers: [], disabled: [] })),
+}))
+
+vi.mock('../claudeMcpState', () => claudeMcp)
+
 import { warn, error as logError } from '../../infra/logger'
 import {
   MCP_CONFIG_PATH,
@@ -99,6 +106,13 @@ beforeEach(() => {
   resolver.builtinNameFromServerKey.mockReset().mockReturnValue(null)
   resolver.resolveBuiltinMcp.mockReset()
   resolver.usesPackageManagerLauncher.mockReset().mockReturnValue(false)
+  claudeMcp.readEnabledPluginMcpEntries.mockReset().mockReturnValue([])
+  claudeMcp.readClaudeMcpState.mockReset().mockReturnValue({
+    path: '',
+    projectKey: '',
+    servers: [],
+    disabled: [],
+  })
 })
 
 describe('MCP_CONFIG_PATH', () => {
@@ -242,6 +256,53 @@ describe('buildEnabledMcpConfig — filtering', () => {
     const config = buildEnabledMcpConfig()!
     expect(Object.keys(config.mcpServers)).toEqual(['sc-computer-use'])
     expect(config.mcpServers['computer-use']).toBeUndefined()
+  })
+})
+
+describe('buildEnabledMcpConfig — plugin MCP injection', () => {
+  it('injects enabled plugin servers and respects disabledMcpServers', () => {
+    claudeMcp.readEnabledPluginMcpEntries.mockReturnValue([
+      {
+        name: 'plugin:playwright:playwright',
+        config: { type: 'stdio', command: 'cmd', args: ['/c', 'npx', '@playwright/mcp@latest'] },
+      },
+      {
+        name: 'plugin:other:off',
+        config: { type: 'stdio', command: 'npx', args: ['other'] },
+      },
+    ])
+    claudeMcp.readClaudeMcpState.mockReturnValue({
+      path: '',
+      projectKey: '/repo',
+      servers: [],
+      disabled: ['plugin:other:off'],
+    })
+
+    const config = buildEnabledMcpConfig('/repo')!
+    expect(config.mcpServers['plugin:playwright:playwright']).toEqual({
+      type: 'stdio',
+      command: 'cmd',
+      args: ['/c', 'npx', '@playwright/mcp@latest'],
+    })
+    expect(config.mcpServers['plugin:other:off']).toBeUndefined()
+    expect(claudeMcp.readClaudeMcpState).toHaveBeenCalledWith('/repo')
+  })
+
+  it('includes plugin servers even when there are no managed servers', () => {
+    claudeMcp.readEnabledPluginMcpEntries.mockReturnValue([
+      { name: 'plugin:p:srv', config: { command: 'cmd', args: ['/c', 'npx', 'x'] } },
+    ])
+
+    expect(Object.keys(buildEnabledMcpConfig()!.mcpServers)).toEqual(['plugin:p:srv'])
+  })
+
+  it('leaves non-wrapped plugin configs to the engine instead of overriding them', () => {
+    claudeMcp.readEnabledPluginMcpEntries.mockReturnValue([
+      { name: 'plugin:p:raw', config: { command: 'npx', args: ['@playwright/mcp@latest'] } },
+      { name: 'plugin:p:node', config: { command: 'node', args: ['x.js'] } },
+    ])
+
+    expect(buildEnabledMcpConfig()).toBeNull()
   })
 })
 

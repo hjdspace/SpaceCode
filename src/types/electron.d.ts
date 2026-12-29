@@ -270,7 +270,7 @@ export interface PiMcpState {
 /** ~/.claude.json 里一条由 Claude Code 自己发现的 MCP server */
 export interface ClaudeMcpServerInfo {
   name: string
-  scope: 'user' | 'local'
+  scope: 'user' | 'local' | 'plugin'
   enabled: boolean
   /** 与 SpaceCode 托管配置同名且托管侧启用时，实际生效的是托管那条 */
   shadowedByManaged: boolean

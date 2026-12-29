@@ -75,6 +75,7 @@ export default {
     claudeScope: {
       user: '用户',
       local: '本地',
+      plugin: '插件',
     },
     shadowedByManaged: '被同名托管配置覆盖',
     claudeToggleHint: '作用于当前项目，与 Claude CLI 的开关状态共享',

@@ -75,6 +75,7 @@ export default {
     claudeScope: {
       user: 'User',
       local: 'Local',
+      plugin: 'Plugin',
     },
     shadowedByManaged: 'Shadowed by managed config',
     claudeToggleHint: 'Applies to the current project; shared with the Claude CLI toggle',

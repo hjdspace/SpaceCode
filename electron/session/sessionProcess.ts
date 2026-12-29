@@ -1728,7 +1728,7 @@ export class SessionProcess extends EventEmitter {
     let enabledMcpConfig: ReturnType<typeof buildEnabledMcpConfig> = null
     if (!config.disableMcp) {
       try {
-        enabledMcpConfig = buildEnabledMcpConfig()
+        enabledMcpConfig = buildEnabledMcpConfig(config.cwd)
       } catch (err) {
         warn('SessionProcess', `Failed to load MCP config: ${err}`)
       }

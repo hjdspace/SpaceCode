@@ -30,6 +30,8 @@ const H = vi.hoisted(() => ({
   getSkills: vi.fn(async (_cwd?: string): Promise<SkillListPayload> => null),
   getBundledSkills: vi.fn(async (): Promise<SkillListPayload> => null),
   fetchServers: vi.fn(async () => undefined),
+  fetchClaudeState: vi.fn(async (_projectRoot?: string) => undefined),
+  claudeState: null as { servers?: Array<{ name: string; enabled: boolean; config: { command?: string; url?: string } }> } | null,
   serverList: [] as Array<{
     name: string
     command: string
@@ -47,7 +49,7 @@ vi.mock('vue-i18n', () => ({
 }))
 
 vi.mock('@/stores/app', () => ({
-  useAppStore: () => ({ closeInfoTab: vi.fn() }),
+  useAppStore: () => ({ closeInfoTab: vi.fn(), projectRoot: '' }),
 }))
 
 vi.mock('@/stores/team', () => ({
@@ -71,6 +73,8 @@ vi.mock('@/stores/settings', () => ({
 vi.mock('@/stores/mcp', () => ({
   useMcpStore: () => ({
     fetchServers: H.fetchServers,
+    fetchClaudeState: H.fetchClaudeState,
+    claudeState: H.claudeState,
     serverList: H.serverList,
   }),
 }))

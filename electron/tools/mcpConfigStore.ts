@@ -14,6 +14,7 @@ import { existsSync, readFileSync, writeFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { warn, error as logError } from '../infra/logger'
 import { builtinNameFromServerKey, resolveBuiltinMcp, usesPackageManagerLauncher } from './mcpConfigResolver'
+import { readClaudeMcpState, readEnabledPluginMcpEntries } from './claudeMcpState'
 
 /** MCP 服务器在持久化文件中可能携带的额外元字段（仅供 SpaceCode 内部使用） */
 export interface PersistedMcpServer {
@@ -180,7 +181,14 @@ export interface EnabledMcpConfig {
  *
  * @returns `null` 表示没有任何启用的服务器，调用方应跳过 `--mcp-config` 参数
  */
-export function buildEnabledMcpConfig(): EnabledMcpConfig | null {
+function isWindowsNpxWrapper(config: McpJsonConfig['mcpServers'][string]): boolean {
+  return config.command === 'cmd'
+    && Array.isArray(config.args)
+    && config.args[0] === '/c'
+    && config.args[1] === 'npx'
+}
+
+export function buildEnabledMcpConfig(projectRoot?: string): EnabledMcpConfig | null {
   const raw = loadMcpConfig()
   const mcpServers: McpJsonConfig['mcpServers'] = {}
   let usesLauncher = false
@@ -229,6 +237,28 @@ export function buildEnabledMcpConfig(): EnabledMcpConfig | null {
       })) {
         usesLauncher = true
       }
+    }
+  }
+
+  // 已启用插件的 MCP 由引擎自己从 ~/.claude/plugins 发现；这里只对 Windows 上
+  // 被包成 `cmd /c npx` 的条目注入同名覆盖项（CLI 合并时 --mcp-config 优先），
+  // 其余插件条目保持引擎原样解析（含 user_config / 环境变量展开），不覆盖。
+  const disabledClaude = projectRoot !== undefined
+    ? new Set(readClaudeMcpState(projectRoot).disabled)
+    : new Set<string>()
+  for (const pluginEntry of readEnabledPluginMcpEntries()) {
+    if (mcpServers[pluginEntry.name]) continue
+    if (disabledClaude.has(pluginEntry.name)) continue
+    const cliConfig = toCliMcpServerConfig(pluginEntry.config)
+    if (!cliConfig || !isWindowsNpxWrapper(cliConfig)) continue
+    mcpServers[pluginEntry.name] = cliConfig
+    if (usesPackageManagerLauncher({
+      type: cliConfig.type ?? 'stdio',
+      command: cliConfig.command,
+      args: cliConfig.args,
+      url: cliConfig.url,
+    })) {
+      usesLauncher = true
     }
   }
 

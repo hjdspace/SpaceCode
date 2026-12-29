@@ -47,8 +47,10 @@ vi.mock('../../infra/logger', () => ({
 
 import {
   readClaudeMcpState,
+  readEnabledPluginMcpEntries,
   resolveClaudeProjectKey,
   setClaudeMcpEnabled,
+  wrapPluginMcpConfig,
 } from '../claudeMcpState'
 
 const HOME = '/fake-home'
@@ -175,6 +177,104 @@ describe('readClaudeMcpState', () => {
   it('ignores corrupt files instead of throwing', () => {
     store.files.set(CLAUDE_JSON, '{broken')
     expect(readClaudeMcpState(REPO, { homeDir: HOME }).servers).toEqual([])
+  })
+})
+
+describe('plugin MCP servers', () => {
+  const PLUGIN_ROOT = '/plugins/playwright/unknown'
+
+  function seedPlugin(): void {
+    store.files.set(
+      join(HOME, '.claude', 'settings.json'),
+      JSON.stringify({
+        enabledPlugins: {
+          'playwright@claude-plugins-official': true,
+          'disabled-plugin@market': false,
+        },
+      }),
+    )
+    store.files.set(
+      join(HOME, '.claude', 'plugins', 'installed_plugins.json'),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          'playwright@claude-plugins-official': [{ scope: 'user', installPath: PLUGIN_ROOT }],
+          'disabled-plugin@market': [{ scope: 'user', installPath: '/plugins/disabled' }],
+        },
+      }),
+    )
+    store.files.set(
+      join(PLUGIN_ROOT, '.mcp.json'),
+      JSON.stringify({ playwright: { command: 'npx', args: ['@playwright/mcp@latest'] } }),
+    )
+    store.files.set(
+      join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'playwright', description: 'Browser automation' }),
+    )
+  }
+
+  it('reads enabled plugin MCP servers with scoped names and plugin env', () => {
+    seedPlugin()
+    const entries = readEnabledPluginMcpEntries(HOME)
+    expect(entries).toHaveLength(1)
+    const isWin = process.platform === 'win32'
+    expect(entries[0]).toMatchObject({
+      name: 'plugin:playwright:playwright',
+      pluginName: 'playwright',
+      pluginSource: 'claude-plugins-official',
+      config: {
+        type: 'stdio',
+        command: isWin ? 'cmd' : 'npx',
+        args: isWin ? ['/c', 'npx', '@playwright/mcp@latest'] : ['@playwright/mcp@latest'],
+        env: {
+          CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT,
+          CLAUDE_PLUGIN_DATA: join(HOME, '.claude', 'plugins', 'data', 'playwright-claude-plugins-official'),
+        },
+      },
+    })
+  })
+
+  it('resolves ${CLAUDE_PLUGIN_ROOT} in plugin config values', () => {
+    seedPlugin()
+    store.files.set(
+      join(PLUGIN_ROOT, '.mcp.json'),
+      JSON.stringify({
+        local: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/server.js'] },
+      }),
+    )
+    expect(readEnabledPluginMcpEntries(HOME)[0].config.args).toEqual([`${PLUGIN_ROOT}/server.js`])
+  })
+
+  it('wraps npx plugin launchers into cmd /c npx on Windows only', () => {
+    const original = { type: 'stdio' as const, command: 'npx', args: ['@playwright/mcp@latest'] }
+    expect(wrapPluginMcpConfig(original, 'win32')).toEqual({
+      type: 'stdio',
+      command: 'cmd',
+      args: ['/c', 'npx', '@playwright/mcp@latest'],
+    })
+    expect(wrapPluginMcpConfig(original, 'linux')).toBe(original)
+
+    const remote = { type: 'http' as const, url: 'https://example.com/mcp' }
+    expect(wrapPluginMcpConfig(remote, 'win32')).toBe(remote)
+
+    const node = { type: 'stdio' as const, command: 'node', args: ['server.js'] }
+    expect(wrapPluginMcpConfig(node, 'win32')).toBe(node)
+  })
+
+  it('includes plugin servers in state with plugin scope and disabledMcpServers state', () => {
+    seedPlugin()
+    seedClaudeJson({
+      projects: { [REPO]: { disabledMcpServers: ['plugin:playwright:playwright'] } },
+    })
+
+    const state = readClaudeMcpState(REPO, { homeDir: HOME })
+    expect(state.servers).toEqual([
+      expect.objectContaining({
+        name: 'plugin:playwright:playwright',
+        scope: 'plugin',
+        enabled: false,
+      }),
+    ])
   })
 })
 

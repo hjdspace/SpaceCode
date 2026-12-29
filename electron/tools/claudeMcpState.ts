@@ -22,7 +22,7 @@ import type { PersistedMcpServer } from './mcpConfigStore'
 
 const TAG = 'ClaudeMcpState'
 
-export type ClaudeMcpScope = 'user' | 'local'
+export type ClaudeMcpScope = 'user' | 'local' | 'plugin'
 
 export interface ClaudeMcpServerEntry {
   name: string
@@ -123,6 +123,161 @@ function readDisabledList(
   return project.disabledMcpServers.filter((item): item is string => typeof item === 'string')
 }
 
+export interface PluginMcpEntry {
+  /** 引擎使用的 scoped 名：plugin:<pluginName>:<serverName> */
+  name: string
+  pluginId: string
+  pluginName: string
+  pluginSource: string
+  config: PersistedMcpServer
+}
+
+function resolvePluginValue(value: string, root: string, dataDir: string): string {
+  return value
+    .replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, root)
+    .replace(/\$\{CLAUDE_PLUGIN_DATA\}/g, dataDir)
+}
+
+function isNpxCommand(command: string | undefined): boolean {
+  if (!command) return false
+  const base = command.replace(/[\\/]/g, '/').split('/').pop()?.toLowerCase()
+  return base === 'npx' || base === 'npx.cmd'
+}
+
+/**
+ * 插件自带的 stdio MCP 在 Windows 上常用 `npx` 启动，而引擎以 shell:false
+ * spawn，裸 `npx`（实际是 npx.cmd）会 ENOENT，SDK 连接不 reject 一直挂到
+ * MCP_TIMEOUT。包成 `cmd /c npx …` 后引擎、面板探测与注入配置三处口径一致。
+ */
+export function wrapPluginMcpConfig(
+  config: PersistedMcpServer,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMcpServer {
+  if (platform !== 'win32') return config
+  if ((config.type ?? 'stdio') !== 'stdio') return config
+  if (!isNpxCommand(config.command)) return config
+  return {
+    ...config,
+    command: 'cmd',
+    args: ['/c', 'npx', ...(config.args ?? [])],
+  }
+}
+
+function resolvePluginConfig(
+  config: PersistedMcpServer,
+  installPath: string,
+  dataDir: string,
+): PersistedMcpServer | null {
+  const type = config.type || 'stdio'
+  const resolved: PersistedMcpServer = { ...config, type }
+
+  if (resolved.command) resolved.command = resolvePluginValue(resolved.command, installPath, dataDir)
+  if (Array.isArray(resolved.args)) {
+    resolved.args = resolved.args.map(arg => resolvePluginValue(String(arg), installPath, dataDir))
+  }
+  if (isRecord(resolved.env)) {
+    const env: Record<string, string> = {
+      CLAUDE_PLUGIN_ROOT: installPath,
+      CLAUDE_PLUGIN_DATA: dataDir,
+    }
+    for (const [key, value] of Object.entries(resolved.env)) {
+      env[key] = resolvePluginValue(String(value), installPath, dataDir)
+    }
+    resolved.env = env
+  } else if (type === 'stdio') {
+    resolved.env = { CLAUDE_PLUGIN_ROOT: installPath, CLAUDE_PLUGIN_DATA: dataDir }
+  }
+  if (resolved.url) resolved.url = resolvePluginValue(resolved.url, installPath, dataDir)
+  if (isRecord(resolved.headers)) {
+    const headers: Record<string, string> = {}
+    for (const [key, value] of Object.entries(resolved.headers)) {
+      headers[key] = resolvePluginValue(String(value), installPath, dataDir)
+    }
+    resolved.headers = headers
+  }
+
+  if (type === 'stdio' && !resolved.command) return null
+  if ((type === 'http' || type === 'sse') && !resolved.url) return null
+  return wrapPluginMcpConfig(resolved)
+}
+
+function readPluginServerConfigs(installPath: string): Map<string, PersistedMcpServer> {
+  const result = new Map<string, PersistedMcpServer>()
+  const addFrom = (value: unknown) => {
+    const map = isRecord(value) && isRecord(value.mcpServers) ? value.mcpServers : value
+    for (const [name, config] of extractServerMap(map)) result.set(name, config)
+  }
+
+  const mcpFile = readJsonRecord(join(installPath, '.mcp.json'))
+  if (mcpFile) addFrom(mcpFile)
+
+  const manifest = readJsonRecord(join(installPath, '.claude-plugin', 'plugin.json'))
+  const spec = manifest?.mcpServers
+  if (typeof spec === 'string') {
+    const file = readJsonRecord(join(installPath, spec))
+    if (file) addFrom(file)
+  } else if (Array.isArray(spec)) {
+    for (const item of spec) {
+      if (typeof item === 'string') {
+        const file = readJsonRecord(join(installPath, item))
+        if (file) addFrom(file)
+      } else if (isRecord(item)) {
+        addFrom(item)
+      }
+    }
+  } else if (isRecord(spec)) {
+    addFrom(spec)
+  }
+
+  return result
+}
+
+/**
+ * 读取已启用插件里声明的 MCP 服务器（`~/.claude/plugins`）。
+ *
+ * 这些服务器由引擎按 `plugin:<插件名>:<服务器名>` 自动加载，不在
+ * `~/.claude.json` 里。面板要展示它们，Windows 上的 npx 启动也要由宿主
+ * 注入一份包装后的同名配置覆盖（见 buildEnabledMcpConfig）。
+ */
+export function readEnabledPluginMcpEntries(homeDir: string = homedir()): PluginMcpEntry[] {
+  const settings = readJsonRecord(join(homeDir, '.claude', 'settings.json'))
+  const enabledPlugins = settings && isRecord(settings.enabledPlugins) ? settings.enabledPlugins : null
+  if (!enabledPlugins) return []
+
+  const installed = readJsonRecord(join(homeDir, '.claude', 'plugins', 'installed_plugins.json'))
+  const plugins = installed && isRecord(installed.plugins) ? installed.plugins : null
+  if (!plugins) return []
+
+  const result: PluginMcpEntry[] = []
+  for (const [pluginId, rawEntries] of Object.entries(plugins)) {
+    if (!(pluginId in enabledPlugins) || enabledPlugins[pluginId] === false) continue
+
+    const entries = Array.isArray(rawEntries) ? rawEntries : [rawEntries]
+    const installPath = entries
+      .map(entry => (isRecord(entry) && typeof entry.installPath === 'string' ? entry.installPath : null))
+      .find((value): value is string => !!value)
+    if (!installPath) continue
+
+    const at = pluginId.lastIndexOf('@')
+    const pluginName = at > 0 ? pluginId.slice(0, at) : pluginId
+    const pluginSource = at > 0 ? pluginId.slice(at + 1) : ''
+    const dataDir = join(homeDir, '.claude', 'plugins', 'data', `${pluginName}-${pluginSource}`)
+
+    for (const [serverName, config] of readPluginServerConfigs(installPath)) {
+      const resolved = resolvePluginConfig(config, installPath, dataDir)
+      if (!resolved) continue
+      result.push({
+        name: `plugin:${pluginName}:${serverName}`,
+        pluginId,
+        pluginName,
+        pluginSource,
+        config: resolved,
+      })
+    }
+  }
+  return result
+}
+
 export interface ReadClaudeMcpStateOptions {
   homeDir?: string
   /** 当前 SpaceCode 托管配置，用于标记同名覆盖（实际生效的是托管那条） */
@@ -166,10 +321,21 @@ export function readClaudeMcpState(
   const local = extractServerMap(localProject && isRecord(localProject.mcpServers) ? localProject.mcpServers : null)
 
   const managed = options.managed ?? {}
-  const names = Array.from(new Set([...user.keys(), ...local.keys()])).sort()
+  const pluginEntries = new Map(readEnabledPluginMcpEntries(homeDir).map(entry => [entry.name, entry]))
+  const names = Array.from(new Set([...user.keys(), ...local.keys(), ...pluginEntries.keys()])).sort()
   const servers: ClaudeMcpServerEntry[] = names.map(name => {
-    const scope: ClaudeMcpScope = local.has(name) ? 'local' : 'user'
-    const config = (local.get(name) ?? user.get(name)) as PersistedMcpServer
+    let scope: ClaudeMcpScope
+    let config: PersistedMcpServer
+    if (local.has(name)) {
+      scope = 'local'
+      config = local.get(name) as PersistedMcpServer
+    } else if (user.has(name)) {
+      scope = 'user'
+      config = user.get(name) as PersistedMcpServer
+    } else {
+      scope = 'plugin'
+      config = pluginEntries.get(name)!.config
+    }
     const managedEntry = managed[name]
     return {
       name,
