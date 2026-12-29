@@ -45,14 +45,11 @@
                 <div class="card-title-row">
                   <span class="card-name">{{ item.name }}</span>
                   <span v-if="item.isPreset" class="local-tag">{{ t('extensions.mcp.presetTag') }}</span>
-                  <span v-else-if="item.readonly" class="local-tag">{{ t('extensions.mcp.userConfigTag') }}</span>
                   <span v-if="!item.enabled" class="badge muted">{{ t('extensions.mcp.disabled') }}</span>
                 </div>
                 <p class="card-desc">{{ item.summary || t('extensions.mcp.noCommandOrUrl') }}</p>
               </div>
-              <span v-if="item.readonly" class="local-tag readonly-tag">{{ t('extensions.mcp.readonly') }}</span>
               <button
-                v-else
                 class="card-add-btn"
                 :class="{ added: item.enabled }"
                 :disabled="mcpStore.loading"
@@ -69,6 +66,97 @@
               </button>
             </div>
           </div>
+        </section>
+
+        <section v-if="!isPiEngine && claudeServers.length" class="card-section">
+          <div class="section-title">
+            <span>{{ t('extensions.mcp.claudeConfig') }}</span>
+            <span class="section-count">{{ claudeServers.length }}</span>
+          </div>
+          <p class="section-hint">
+            {{ t('extensions.mcp.claudeConfigHint', { path: mcpStore.claudeState?.path || '~/.claude.json' }) }}
+          </p>
+          <div class="card-grid">
+            <div
+              v-for="item in claudeServers"
+              :key="item.name"
+              class="ext-card"
+              @click="openClaudeDetail(item.name)"
+            >
+              <div class="card-icon">
+                <Plug :size="18" />
+              </div>
+              <div class="card-body">
+                <div class="card-title-row">
+                  <span class="card-name">{{ item.name }}</span>
+                  <span class="local-tag">{{ t(`extensions.mcp.claudeScope.${item.scope}`) }}</span>
+                  <span v-if="item.shadowedByManaged" class="local-tag">{{ t('extensions.mcp.shadowedByManaged') }}</span>
+                  <span v-if="!item.enabled" class="badge muted">{{ t('extensions.mcp.disabled') }}</span>
+                </div>
+                <p class="card-desc">{{ claudeSummary(item) || t('extensions.mcp.noCommandOrUrl') }}</p>
+              </div>
+              <button
+                class="card-add-btn"
+                :class="{ added: item.enabled }"
+                :disabled="mcpStore.loading"
+                @click.stop="toggleClaude(item)"
+              >
+                <Check v-if="item.enabled" :size="12" />
+                <Plus v-else :size="12" />
+                {{ item.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="isPiEngine && piForeignServers.length" class="card-section">
+          <div class="section-title">
+            <span>{{ t('extensions.mcp.piConfig') }}</span>
+            <span class="section-count">{{ piForeignServers.length }}</span>
+          </div>
+          <p class="section-hint">
+            {{ t('extensions.mcp.piConfigHint', { path: mcpStore.piState?.path || '~/.pi/agent/mcp.json' }) }}
+          </p>
+          <div class="card-grid">
+            <div v-for="server in piForeignServers" :key="server.name" class="ext-card">
+              <div class="card-icon">
+                <Plug :size="18" />
+              </div>
+              <div class="card-body">
+                <div class="card-title-row">
+                  <span class="card-name">{{ server.name }}</span>
+                  <span class="local-tag">{{ server.transport }}</span>
+                  <span v-if="!server.enabled" class="badge muted">{{ t('extensions.mcp.disabled') }}</span>
+                </div>
+                <p class="card-desc">{{ server.target || t('extensions.mcp.noCommandOrUrl') }}</p>
+                <p v-if="server.invalid" class="card-warn">
+                  {{ t(`mcpSettings.piForeignInvalid.${server.invalid}`) }}
+                </p>
+              </div>
+              <button
+                class="card-add-btn"
+                :class="{ added: server.enabled }"
+                @click.stop="togglePiForeign(server.name, !server.enabled)"
+              >
+                <Check v-if="server.enabled" :size="12" />
+                <Plus v-else :size="12" />
+                {{ server.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="isPiEngine && piSkippedItems.length" class="card-section">
+          <div class="section-title">
+            <span>{{ t('extensions.mcp.piSkipped') }}</span>
+            <span class="section-count">{{ piSkippedItems.length }}</span>
+          </div>
+          <ul class="warn-list">
+            <li v-for="item in piSkippedItems" :key="item.key" class="warn-row">
+              <span class="warn-name">{{ item.key }}</span>
+              <span class="warn-reason">{{ t(`mcpSettings.piSkipReason.${item.reason}`) }}</span>
+            </li>
+          </ul>
         </section>
 
         <section v-if="desktopBuiltinItems.length" class="card-section">
@@ -198,7 +286,7 @@
                     <span class="section-count">{{ detailTools.length }}</span>
                   </div>
                   <button
-                    v-if="detailTarget?.kind === 'installed'"
+                    v-if="detailTarget?.kind === 'installed' || detailTarget?.kind === 'claude'"
                     class="ghost-btn"
                     :disabled="detailProbe?.status === 'probing'"
                     @click="refreshProbe"
@@ -213,11 +301,11 @@
                   {{ t('extensions.mcp.desktopBuiltinHint') }}
                 </p>
 
-                <div v-if="detailTarget?.kind === 'installed' && detailProbe?.status === 'probing'" class="tools-state">
+                <div v-if="(detailTarget?.kind === 'installed' || detailTarget?.kind === 'claude') && detailProbe?.status === 'probing'" class="tools-state">
                   <Loader2 :size="14" class="spin" />
                   <span>{{ t('extensions.mcp.loadingTools') }}</span>
                 </div>
-                <div v-else-if="detailTarget?.kind === 'installed' && detailProbe?.status === 'failed'" class="tools-state error">
+                <div v-else-if="(detailTarget?.kind === 'installed' || detailTarget?.kind === 'claude') && detailProbe?.status === 'failed'" class="tools-state error">
                   <span>{{ t('extensions.mcp.toolsFailed', { error: detailProbe.error || t('extensions.mcp.connectionFailed') }) }}</span>
                 </div>
                 <div v-else-if="!detailTools.length" class="tools-state">
@@ -232,7 +320,7 @@
               </section>
             </div>
 
-            <footer v-if="detailInstalledItem && detailInstalledItem.editable" class="detail-footer">
+            <footer v-if="detailInstalledItem" class="detail-footer">
               <button class="ghost-btn" @click="editDetail">
                 <Pencil :size="14" />
                 {{ t('extensions.mcp.edit') }}
@@ -243,6 +331,14 @@
                 {{ detailInstalledItem.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
               </button>
             </footer>
+            <footer v-else-if="detailClaudeItem" class="detail-footer">
+              <span class="detail-footer-hint">{{ t('extensions.mcp.claudeToggleHint') }}</span>
+              <button class="card-add-btn" @click="toggleDetailClaude">
+                <Check v-if="detailClaudeItem.enabled" :size="12" />
+                <Plus v-else :size="12" />
+                {{ detailClaudeItem.enabled ? t('extensions.mcp.installedBadge') : t('extensions.mcp.install') }}
+              </button>
+            </footer>
           </div>
         </div>
       </Transition>
@@ -251,7 +347,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Search,
@@ -267,8 +363,11 @@ import {
 } from 'lucide-vue-next'
 import { useMcpStore, type MCPServer, type McpToolInfo } from '@/stores/mcp'
 import { useDialog } from '@/composables/useDialog'
+import { useAppStore } from '@/stores/app'
+import { useSettingsStore } from '@/stores/settings'
 import { BUILTIN_MCP_PRESETS } from '@/lib/builtinMcp'
 import { DESKTOP_BUILTIN_MCP_SERVERS } from '@/shared/desktopMcpServers'
+import type { ClaudeMcpServerInfo, PiForeignServerInfo } from '@/types/electron'
 import McpServerEditor from '@/components/mcp/McpServerEditor.vue'
 
 interface InstalledItem {
@@ -277,8 +376,6 @@ interface InstalledItem {
   summary: string
   transport: string
   enabled: boolean
-  editable: boolean
-  readonly: boolean
   isPreset: boolean
 }
 
@@ -291,13 +388,17 @@ interface DesktopBuiltinItem {
 
 const { t } = useI18n()
 const mcpStore = useMcpStore()
+const appStore = useAppStore()
+const settingsStore = useSettingsStore()
 const { showAlert } = useDialog()
+
+const isPiEngine = computed(() => settingsStore.engineType === 'pi')
 
 const search = ref('')
 const editorOpen = ref(false)
 const editingName = ref<string | undefined>()
 const editingServer = ref<MCPServer | undefined>()
-const detailTarget = ref<{ kind: 'installed' | 'desktop'; name: string } | null>(null)
+const detailTarget = ref<{ kind: 'installed' | 'desktop' | 'claude'; name: string } | null>(null)
 
 const query = computed(() => search.value.trim().toLowerCase())
 
@@ -315,16 +416,19 @@ function serverTransport(server: MCPServer): string {
   return server.type || 'stdio'
 }
 
+function claudeSummary(item: ClaudeMcpServerInfo): string {
+  const config = item.config
+  if (config.type === 'http' || config.type === 'sse' || (!config.command && config.url)) return config.url || ''
+  return [config.command, ...(config.args || [])].filter(Boolean).join(' ')
+}
+
 function toInstalledItem(server: MCPServer): InstalledItem {
-  const readonly = server._source === 'claude.json'
   return {
     name: server.name,
     server,
     summary: serverSummary(server),
     transport: serverTransport(server),
     enabled: server.enabled !== false,
-    editable: !readonly,
-    readonly,
     isPreset: server._source === 'builtin',
   }
 }
@@ -339,6 +443,22 @@ const installedItems = computed(() =>
     .filter(isInstalledServer)
     .map(toInstalledItem)
     .filter(item => matchesQuery(item.name, item.summary, item.transport)),
+)
+
+const claudeServers = computed(() =>
+  (mcpStore.claudeState?.servers ?? [])
+    .filter(item => matchesQuery(item.name, claudeSummary(item), item.scope)),
+)
+
+const piForeignServers = computed<PiForeignServerInfo[]>(() =>
+  (mcpStore.piState?.foreign ?? [])
+    .filter(item => matchesQuery(item.name, item.target, item.transport)),
+)
+
+const piSkippedItems = computed(() =>
+  (mcpStore.piState?.skipped ?? [])
+    .filter(item => mcpStore.servers[item.key]?.enabled !== false)
+    .filter(item => matchesQuery(item.key)),
 )
 
 const desktopBuiltinItems = computed<DesktopBuiltinItem[]>(() =>
@@ -379,17 +499,30 @@ const detailDesktopItem = computed<DesktopBuiltinItem | null>(() => {
   return desktopBuiltinItems.value.find(item => item.name === detailTarget.value?.name) ?? null
 })
 
+const detailClaudeItem = computed<ClaudeMcpServerInfo | null>(() => {
+  if (detailTarget.value?.kind !== 'claude') return null
+  return mcpStore.claudeState?.servers.find(item => item.name === detailTarget.value?.name) ?? null
+})
+
 const detailProbe = computed(() => {
-  if (detailTarget.value?.kind !== 'installed') return undefined
+  if (detailTarget.value?.kind !== 'installed' && detailTarget.value?.kind !== 'claude') return undefined
   return mcpStore.getProbeResult(detailTarget.value.name)
 })
 
-const detailName = computed(() => detailInstalledItem.value?.name ?? detailDesktopItem.value?.name ?? '')
-const detailDescription = computed(() =>
-  detailInstalledItem.value?.summary || detailDesktopItem.value?.description || '',
+const detailName = computed(() =>
+  detailInstalledItem.value?.name ?? detailClaudeItem.value?.name ?? detailDesktopItem.value?.name ?? '',
 )
-const detailTransport = computed(() => detailInstalledItem.value?.transport || '')
+const detailDescription = computed(() =>
+  detailInstalledItem.value?.summary
+    || (detailClaudeItem.value ? claudeSummary(detailClaudeItem.value) : '')
+    || detailDesktopItem.value?.description
+    || '',
+)
+const detailTransport = computed(() =>
+  detailInstalledItem.value?.transport || detailClaudeItem.value?.config.type || (detailClaudeItem.value ? 'stdio' : ''),
+)
 const detailCommand = computed(() => {
+  if (detailClaudeItem.value) return claudeSummary(detailClaudeItem.value)
   const server = detailInstalledItem.value?.server
   if (!server) return ''
   if (server.type === 'http' || server.type === 'sse') return server.url || ''
@@ -397,9 +530,11 @@ const detailCommand = computed(() => {
 })
 const detailSourceLabel = computed(() => {
   if (detailTarget.value?.kind === 'desktop') return t('extensions.mcp.builtin')
+  if (detailClaudeItem.value) {
+    return t(`extensions.mcp.claudeScope.${detailClaudeItem.value.scope}`)
+  }
   const item = detailInstalledItem.value
   if (!item) return ''
-  if (item.readonly) return t('extensions.mcp.userConfigTag')
   if (item.isPreset) return t('extensions.mcp.presetTag')
   return t('extensions.mcp.custom')
 })
@@ -409,9 +544,8 @@ const detailStatus = computed<'connected' | 'failed' | 'probing' | 'idle'>(() =>
   if (probe?.status === 'probing') return 'probing'
   if (probe?.status === 'connected') return 'connected'
   if (probe?.status === 'failed') return 'failed'
-  const runtime = detailInstalledItem.value
-    ? mcpStore.getRuntimeStatusForServer(detailInstalledItem.value.name)
-    : undefined
+  const name = detailInstalledItem.value?.name ?? detailClaudeItem.value?.name
+  const runtime = name ? mcpStore.getRuntimeStatusForServer(name) : undefined
   if (runtime?.status === 'connected') return 'connected'
   if (runtime?.status === 'failed') return 'failed'
   return 'idle'
@@ -421,8 +555,9 @@ const detailTools = computed<McpToolInfo[]>(() => {
   if (detailProbe.value?.status === 'connected' && detailProbe.value.tools?.length) {
     return detailProbe.value.tools
   }
-  if (detailInstalledItem.value) {
-    const runtime = mcpStore.getRuntimeStatusForServer(detailInstalledItem.value.name)
+  const name = detailInstalledItem.value?.name ?? detailClaudeItem.value?.name
+  if (name) {
+    const runtime = mcpStore.getRuntimeStatusForServer(name)
     if (runtime?.tools?.length) return runtime.tools
   }
   return []
@@ -430,6 +565,14 @@ const detailTools = computed<McpToolInfo[]>(() => {
 
 function openDetail(name: string) {
   detailTarget.value = { kind: 'installed', name }
+  const existing = mcpStore.getProbeResult(name)
+  if (!existing || existing.status === 'failed') {
+    void mcpStore.probeServer(name)
+  }
+}
+
+function openClaudeDetail(name: string) {
+  detailTarget.value = { kind: 'claude', name }
   const existing = mcpStore.getProbeResult(name)
   if (!existing || existing.status === 'failed') {
     void mcpStore.probeServer(name)
@@ -445,19 +588,25 @@ function closeDetail() {
 }
 
 async function refreshProbe() {
-  if (detailTarget.value?.kind !== 'installed') return
+  if (detailTarget.value?.kind !== 'installed' && detailTarget.value?.kind !== 'claude') return
   await mcpStore.probeServer(detailTarget.value.name)
 }
 
 async function toggleDetail() {
   const item = detailInstalledItem.value
-  if (!item || !item.editable) return
+  if (!item) return
   await toggleInstalled(item)
+}
+
+async function toggleDetailClaude() {
+  const item = detailClaudeItem.value
+  if (!item) return
+  await toggleClaude(item)
 }
 
 async function editDetail() {
   const item = detailInstalledItem.value
-  if (!item || !item.editable) return
+  if (!item) return
   closeDetail()
   handleEdit(item.name, item.server)
 }
@@ -471,9 +620,30 @@ async function toggleBuiltin(key: string, enabled: boolean) {
 }
 
 async function toggleInstalled(item: InstalledItem) {
-  if (!item.editable) return
   try {
     await mcpStore.toggleServerEnabled(item.name, !item.enabled)
+  } catch (err) {
+    await showAlert(err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function toggleClaude(item: ClaudeMcpServerInfo) {
+  try {
+    const result = await mcpStore.toggleClaudeServer(item.name, !item.enabled)
+    if (!result.ok) {
+      await showAlert(t(`extensions.mcp.claudeToggleFailed.${result.reason ?? 'write-failed'}`))
+    }
+  } catch (err) {
+    await showAlert(err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function togglePiForeign(name: string, enabled: boolean) {
+  try {
+    const result = await mcpStore.togglePiForeignServer(name, enabled)
+    if (!result.ok) {
+      await showAlert(t(`mcpSettings.piToggleFailed.${result.reason ?? 'write-failed'}`))
+    }
   } catch (err) {
     await showAlert(err instanceof Error ? err.message : String(err))
   }
@@ -511,8 +681,22 @@ async function handleSave(name: string, server: Omit<MCPServer, 'id' | 'name'>) 
   }
 }
 
+function loadEngineNativeState() {
+  if (isPiEngine.value) {
+    void mcpStore.fetchPiState()
+  } else {
+    void mcpStore.fetchClaudeState(appStore.projectRoot)
+  }
+}
+
 onMounted(() => {
   void mcpStore.fetchServers()
+  loadEngineNativeState()
+})
+
+watch(() => settingsStore.engineType, () => loadEngineNativeState())
+watch(() => appStore.projectRoot, () => {
+  if (!isPiEngine.value) void mcpStore.fetchClaudeState(appStore.projectRoot)
 })
 </script>
 
@@ -535,10 +719,54 @@ onMounted(() => {
   color: var(--text-secondary);
   font-size: var(--text-2xs);
   flex-shrink: 0;
+}
 
-  &.readonly-tag {
-    color: var(--text-muted);
-  }
+.section-hint {
+  margin: 0 0 10px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.card-warn {
+  margin: 5px 0 0;
+  font-size: var(--text-xs);
+  color: var(--error);
+}
+
+.warn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.warn-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.warn-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.warn-reason {
+  color: var(--text-muted);
+}
+
+.detail-footer-hint {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  margin-right: auto;
 }
 
 .card-add-btn.added {

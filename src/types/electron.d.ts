@@ -267,6 +267,33 @@ export interface PiMcpState {
   foreign: PiForeignServerInfo[]
 }
 
+/** ~/.claude.json 里一条由 Claude Code 自己发现的 MCP server */
+export interface ClaudeMcpServerInfo {
+  name: string
+  scope: 'user' | 'local'
+  enabled: boolean
+  /** 与 SpaceCode 托管配置同名且托管侧启用时，实际生效的是托管那条 */
+  shadowedByManaged: boolean
+  config: {
+    type?: 'stdio' | 'sse' | 'http'
+    command?: string
+    args?: string[]
+    env?: Record<string, string>
+    url?: string
+    headers?: Record<string, string>
+    [key: string]: unknown
+  }
+}
+
+/** Claude 原生 MCP 状态（user/local scope + 当前项目的 disabledMcpServers） */
+export interface ClaudeMcpState {
+  path: string
+  /** ~/.claude.json 里当前项目条目使用的 key（git root 归一化） */
+  projectKey: string
+  servers: ClaudeMcpServerInfo[]
+  disabled: string[]
+}
+
 export interface ElectronMcpAPI {
   getServers: () => Promise<unknown>
   addServer: (name: string, server: unknown) => Promise<void>
@@ -291,6 +318,8 @@ export interface ElectronMcpAPI {
   getActiveMcpNames: () => Promise<string[]>
   getPiState: () => Promise<PiMcpState>
   setPiServerEnabled: (name: string, enabled: boolean) => Promise<{ ok: boolean; reason?: string }>
+  getClaudeState: (projectRoot?: string) => Promise<ClaudeMcpState>
+  setClaudeServerEnabled: (name: string, enabled: boolean, projectRoot?: string) => Promise<{ ok: boolean; reason?: string }>
 }
 
 export interface ElectronPetAPI {

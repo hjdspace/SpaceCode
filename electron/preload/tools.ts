@@ -82,6 +82,10 @@ export function createToolsApi(ipcRenderer: PreloadIpc) {
       // pi 引擎的 MCP 实况：投影结果 + 用户级 mcp.json 里不由本项目管理的条目 (#53)
       getPiState: () => ipcRenderer.invoke('mcp:getPiState'),
       setPiServerEnabled: (name: string, enabled: boolean) => ipcRenderer.invoke('mcp:setPiServerEnabled', name, enabled),
+      // Claude 原生 MCP（~/.claude.json user/local scope）的状态与开关
+      getClaudeState: (projectRoot?: string) => ipcRenderer.invoke('mcp:getClaudeState', projectRoot),
+      setClaudeServerEnabled: (name: string, enabled: boolean, projectRoot?: string) =>
+        ipcRenderer.invoke('mcp:setClaudeServerEnabled', name, enabled, projectRoot),
     },
 
     // Computer Use API — cua-driver 二进制管理、健康检查、权限管理

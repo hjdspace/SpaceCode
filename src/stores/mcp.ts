@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { PiMcpState } from '@/types/electron'
+import type { ClaudeMcpState, PiMcpState } from '@/types/electron'
 import {
   BUILTIN_MCP_PRESETS,
   BUILTIN_MCP_SOURCE,
@@ -341,6 +341,37 @@ export const useMcpStore = defineStore('mcp', () => {
     if (piState.value !== null) fetchPiState().catch(() => {})
   }
 
+  // ── Claude 引擎原生配置（~/.claude.json user/local scope）──
+  const claudeState = ref<ClaudeMcpState | null>(null)
+  const claudeProjectRoot = ref('')
+
+  async function fetchClaudeState(projectRoot: string): Promise<void> {
+    claudeProjectRoot.value = projectRoot
+    try {
+      const state = await api.mcp.getClaudeState(projectRoot)
+      claudeState.value = state && typeof state === 'object' ? state : null
+    } catch (err) {
+      console.warn('Failed to fetch Claude MCP state:', err)
+      claudeState.value = null
+    }
+  }
+
+  /** 开关一条 Claude 原生 server（写项目级 disabledMcpServers）；失败原因原样带回 */
+  async function toggleClaudeServer(
+    name: string,
+    enabled: boolean,
+  ): Promise<{ ok: boolean; reason?: string }> {
+    const result = await api.mcp.setClaudeServerEnabled(name, enabled, claudeProjectRoot.value)
+    if (!result?.ok) return { ok: false, reason: result?.reason || 'write-failed' }
+    await fetchClaudeState(claudeProjectRoot.value)
+    return { ok: true }
+  }
+
+  /** 托管配置变动会影响「同名覆盖」标记，正在展示时刷新一次 */
+  function refreshClaudeStateIfShown(): void {
+    if (claudeState.value !== null) fetchClaudeState(claudeProjectRoot.value).catch(() => {})
+  }
+
   async function checkAllBuiltinDependencies() {
     const commands = new Set<string>()
     for (const preset of BUILTIN_MCP_PRESETS) {
@@ -513,6 +544,7 @@ export const useMcpStore = defineStore('mcp', () => {
       servers.value = { ...servers.value, [name]: newServer }
       localStorage.setItem(MCP_STORAGE_KEY, JSON.stringify(servers.value))
       refreshPiStateIfShown()
+      refreshClaudeStateIfShown()
     } catch (err) {
       console.error('Failed to add MCP server:', err)
       throw err
@@ -536,6 +568,7 @@ export const useMcpStore = defineStore('mcp', () => {
       servers.value = updated
       localStorage.setItem(MCP_STORAGE_KEY, JSON.stringify(servers.value))
       refreshPiStateIfShown()
+      refreshClaudeStateIfShown()
       return true
     } catch (err) {
       console.error('Failed to update MCP server:', err)
@@ -559,6 +592,7 @@ export const useMcpStore = defineStore('mcp', () => {
       servers.value = updated
       localStorage.setItem(MCP_STORAGE_KEY, JSON.stringify(servers.value))
       refreshPiStateIfShown()
+      refreshClaudeStateIfShown()
       return true
     } catch (err) {
       console.error('Failed to delete MCP server:', err)
@@ -586,6 +620,7 @@ export const useMcpStore = defineStore('mcp', () => {
       // 启用/禁用会改变下次 CLI spawn 时实际加载的 MCP 列表，立刻刷新一次
       fetchActiveMcpNames().catch(() => {})
       refreshPiStateIfShown()
+      refreshClaudeStateIfShown()
       // 启用内置预设 = 用户授权这条预设在这台机器上跑。顺手把它从 uvx/npx 形态
       // 一次性本地化，免掉以后每次 spawn 都要付的包解析握手。后台跑，不 await：
       // 装不装得上都不该影响这个开关本身。
@@ -641,6 +676,7 @@ export const useMcpStore = defineStore('mcp', () => {
       servers.value = merged
       localStorage.setItem(MCP_STORAGE_KEY, JSON.stringify(servers.value))
       refreshPiStateIfShown()
+      refreshClaudeStateIfShown()
     } catch (err) {
       console.error('Failed to save MCP config:', err)
       throw err
@@ -657,7 +693,8 @@ export const useMcpStore = defineStore('mcp', () => {
 
   async function probeServer(name: string) {
     const server = servers.value[name]
-    if (!server) return
+    const claudeEntry = claudeState.value?.servers.find(item => item.name === name)
+    if (!server && !claudeEntry) return
 
     probeResults.value = {
       ...probeResults.value,
@@ -665,13 +702,14 @@ export const useMcpStore = defineStore('mcp', () => {
     }
 
     try {
+      const source = server ?? claudeEntry!.config
       const config = {
-        type: server.type || 'stdio',
-        command: server.command || undefined,
-        args: server.args || [],
-        env: server.env || {},
-        url: server.url || undefined,
-        headers: server.headers || {},
+        type: source.type || 'stdio',
+        command: source.command || undefined,
+        args: source.args || [],
+        env: source.env || {},
+        url: source.url || undefined,
+        headers: source.headers || {},
       }
 
       const result = await api.mcp.probeServer(toPlain(config))
@@ -787,5 +825,9 @@ export const useMcpStore = defineStore('mcp', () => {
     piActiveNames,
     fetchPiState,
     togglePiForeignServer,
+    // Claude 引擎原生 MCP（~/.claude.json user/local scope）
+    claudeState,
+    fetchClaudeState,
+    toggleClaudeServer,
   }
 })

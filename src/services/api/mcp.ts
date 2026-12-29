@@ -1,5 +1,5 @@
 import { electronAPI } from './_context'
-import type { PiMcpState } from '@/types/electron'
+import type { ClaudeMcpState, PiMcpState } from '@/types/electron'
 import type { InstallProgress } from '@/services/electronAPI'
 
 /** mcp:getServers 响应 — 主进程 servers.json 原样透传，键名动态 */
@@ -70,4 +70,13 @@ export const mcp = {
     electronAPI?.mcp?.getPiState?.() || Promise.resolve(null),
   setPiServerEnabled: (name: string, enabled: boolean): Promise<{ ok: boolean; reason?: string }> =>
     electronAPI?.mcp?.setPiServerEnabled?.(name, enabled) || Promise.resolve({ ok: false, error: 'electronAPI unavailable' }),
+  getClaudeState: (projectRoot?: string): Promise<ClaudeMcpState | null> =>
+    electronAPI?.mcp?.getClaudeState?.(projectRoot) || Promise.resolve(null),
+  setClaudeServerEnabled: (
+    name: string,
+    enabled: boolean,
+    projectRoot?: string,
+  ): Promise<{ ok: boolean; reason?: string }> =>
+    electronAPI?.mcp?.setClaudeServerEnabled?.(name, enabled, projectRoot)
+      || Promise.resolve({ ok: false, reason: 'electronAPI-unavailable' }),
 }

@@ -38,6 +38,8 @@ const mocks = vi.hoisted(() => ({
   localizeBuiltin: vi.fn(),
   getActiveMcpNames: vi.fn(),
   onInstallProgress: vi.fn(),
+  getClaudeState: vi.fn(),
+  setClaudeServerEnabled: vi.fn(),
   getActiveSessions: vi.fn(),
   getMcpStatus: vi.fn(),
 }))
@@ -63,6 +65,8 @@ vi.mock('@/services/electronAPI', () => ({
       localizeBuiltin: mocks.localizeBuiltin,
       getActiveMcpNames: mocks.getActiveMcpNames,
       onInstallProgress: mocks.onInstallProgress,
+      getClaudeState: mocks.getClaudeState,
+      setClaudeServerEnabled: mocks.setClaudeServerEnabled,
     },
     claudeCode: {
       getActiveSessions: mocks.getActiveSessions,
@@ -131,6 +135,8 @@ beforeEach(() => {
   mocks.localizeBuiltin.mockResolvedValue({ status: 'not-applicable' })
   mocks.getActiveMcpNames.mockResolvedValue([])
   mocks.onInstallProgress.mockReturnValue(mocks.unsub)
+  mocks.getClaudeState.mockResolvedValue(null)
+  mocks.setClaudeServerEnabled.mockResolvedValue({ ok: true })
   mocks.getActiveSessions.mockResolvedValue([])
   mocks.getMcpStatus.mockResolvedValue({ mcpServers: [] })
 })
@@ -776,5 +782,74 @@ describe('mcp 内置预设本地化（启用即后台一次性安装）', () => 
       command: 'npx',
       args: [],
     })
+  })
+})
+
+describe('mcp Claude 原生配置（~/.claude.json）', () => {
+  const claudeState = {
+    path: 'C:/Users/me/.claude.json',
+    projectKey: 'D:/repo',
+    servers: [
+      {
+        name: 'native',
+        scope: 'user' as const,
+        enabled: true,
+        shadowedByManaged: false,
+        config: { command: 'native-cmd', args: ['serve'] },
+      },
+    ],
+    disabled: [],
+  }
+
+  it('fetchClaudeState 拉取并记录 projectRoot；失败清空', async () => {
+    mocks.getClaudeState.mockResolvedValueOnce(claudeState)
+    const store = await loadStore()
+    await store.fetchClaudeState('D:/repo')
+
+    expect(mocks.getClaudeState).toHaveBeenCalledWith('D:/repo')
+    expect(store.claudeState).toEqual(claudeState)
+
+    mocks.getClaudeState.mockRejectedValueOnce(new Error('ipc'))
+    await store.fetchClaudeState('D:/repo')
+    expect(store.claudeState).toBeNull()
+  })
+
+  it('toggleClaudeServer 成功时用当前 projectRoot 写 disabled 并刷新', async () => {
+    mocks.getClaudeState.mockResolvedValue(claudeState)
+    const store = await loadStore()
+    await store.fetchClaudeState('D:/repo')
+
+    await expect(store.toggleClaudeServer('native', false)).resolves.toEqual({ ok: true })
+    expect(mocks.setClaudeServerEnabled).toHaveBeenCalledWith('native', false, 'D:/repo')
+    expect(mocks.getClaudeState).toHaveBeenCalledTimes(2)
+  })
+
+  it('toggleClaudeServer 失败时原样带回原因且不刷新', async () => {
+    mocks.getClaudeState.mockResolvedValue(claudeState)
+    mocks.setClaudeServerEnabled.mockResolvedValueOnce({ ok: false, reason: 'unreadable' })
+    const store = await loadStore()
+    await store.fetchClaudeState('D:/repo')
+
+    await expect(store.toggleClaudeServer('native', false)).resolves.toEqual({
+      ok: false,
+      reason: 'unreadable',
+    })
+    expect(mocks.getClaudeState).toHaveBeenCalledTimes(1)
+  })
+
+  it('probeServer 对不在托管列表里的 Claude 原生条目也能探测', async () => {
+    mocks.getClaudeState.mockResolvedValue(claudeState)
+    const store = await loadStore()
+    await store.fetchClaudeState('D:/repo')
+
+    await store.probeServer('native')
+    expect(mocks.probeServer).toHaveBeenCalledWith({
+      type: 'stdio',
+      command: 'native-cmd',
+      args: ['serve'],
+      env: {},
+      headers: {},
+    })
+    expect(store.getProbeResult('native')?.status).toBe('connected')
   })
 })

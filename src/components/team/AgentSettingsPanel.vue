@@ -877,8 +877,10 @@ async function openMcpPicker(): Promise<void> {
   mcpGroups.value = []
   try {
     await mcpStore.fetchServers()
+    await mcpStore.fetchClaudeState(appStore.projectRoot)
     const builtin: TeamPickerItem[] = []
     const user: TeamPickerItem[] = []
+    const managedNames = new Set(mcpStore.serverList.map(server => server.name))
     for (const server of mcpStore.serverList) {
       const item: TeamPickerItem = {
         value: server.name,
@@ -894,6 +896,16 @@ async function openMcpPicker(): Promise<void> {
       } else {
         user.push(item)
       }
+    }
+    for (const server of mcpStore.claudeState?.servers ?? []) {
+      if (managedNames.has(server.name)) continue
+      user.push({
+        value: server.name,
+        label: server.name,
+        description: server.config.command || server.config.url || '',
+        local: true,
+        hint: server.enabled ? undefined : t('team.mcpDisabled'),
+      })
     }
     mcpGroups.value = [
       { label: t('team.mcpSource.builtin'), items: builtin },

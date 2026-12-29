@@ -18,7 +18,8 @@ import {
 } from './cliDetector'
 import { proxyManager } from '../infra/proxyManager'
 import { probeMcpServer, type McpProbeConfig, type McpProbeResult } from '../tools/mcpProbe'
-import { loadMcpConfig, loadClaudeUserMcpServers, saveMcpConfig, buildEnabledMcpConfig, type PersistedMcpServer } from '../tools/mcpConfigStore'
+import { loadMcpConfig, saveMcpConfig, buildEnabledMcpConfig, type PersistedMcpServer } from '../tools/mcpConfigStore'
+import { readClaudeMcpState, setClaudeMcpEnabled } from '../tools/claudeMcpState'
 import { findCuaDriverBinary, getCuaDriverVersion } from '../tools/cuaDriverService'
 import {
   detectBuiltinFromConfig,
@@ -392,12 +393,17 @@ ipcMain.handle('mcp:checkDependency', async (_, command: string) => {
   // 文件路径与加载/保存逻辑共享自 mcpConfigStore，供 sessionProcess 的
   // --mcp-config 注入路径复用，避免两边各自实现导致行为分歧。
 
-  ipcMain.handle('mcp:getServers', async () => {
-    // 合并用户级 ~/.claude* 配置只用于页面展示与工具探测；SpaceCode 托管配置优先。
-    const managed = loadMcpConfig()
-    const claudeUser = loadClaudeUserMcpServers()
-    return { mcpServers: { ...claudeUser, ...managed } }
-  })
+  ipcMain.handle('mcp:getServers', async () => ({ mcpServers: loadMcpConfig() }))
+
+  // Claude 原生 MCP（~/.claude.json user/local scope）的状态与开关。
+  // 这些条目由 Claude CLI 自己发现，不落进 mcp-servers.json，所以走单独一条账。
+  ipcMain.handle('mcp:getClaudeState', async (_event, projectRoot?: string) =>
+    readClaudeMcpState(projectRoot ?? '', { managed: loadMcpConfig() }),
+  )
+
+  ipcMain.handle('mcp:setClaudeServerEnabled', async (_event, name: string, enabled: boolean, projectRoot?: string) =>
+    setClaudeMcpEnabled(name, enabled, projectRoot ?? ''),
+  )
 
   ipcMain.handle('mcp:addServer', async (_event, name: string, server: PersistedMcpServer) => {
     const servers = loadMcpConfig()
