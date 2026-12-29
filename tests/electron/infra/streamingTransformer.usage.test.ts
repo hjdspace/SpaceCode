@@ -16,7 +16,7 @@ import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
 
 import { OpenAIToAnthropicStreamTransformer } from '../../../electron/proxy/streamingTransformer.ts'
-import { estimateInputTokens } from '../../../electron/proxy/transformer.ts'
+import { estimateInputTokens, openAIToAnthropicResponse } from '../../../electron/proxy/transformer.ts'
 
 function collect(events: { data: string }[], estimate = 0) {
   const t = new OpenAIToAnthropicStreamTransformer(estimate)
@@ -69,6 +69,76 @@ describe('streamingTransformer usage', () => {
     const parsed = collect(events, 999)
     const delta = parsed.find(e => e.type === 'message_delta')
     assert.equal(delta.usage.input_tokens, 999, 'estimate kept when no real usage arrives')
+  })
+
+  it('emits Anthropic-native usage: input_tokens excludes cached_tokens', () => {
+    const events = [
+      sse({ id: 'c', model: 'm', choices: [{ index: 0, delta: { content: 'x' } }] }),
+      sse({ id: 'c', model: 'm', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+      sse({
+        choices: [],
+        usage: { prompt_tokens: 5000, completion_tokens: 42, prompt_tokens_details: { cached_tokens: 4800 } },
+      }),
+      { data: '[DONE]' },
+    ]
+    const parsed = collect(events)
+    const delta = parsed.find(e => e.type === 'message_delta')
+    assert.equal(delta.usage.input_tokens, 200, 'prompt_tokens minus cached_tokens')
+    assert.equal(delta.usage.cache_read_input_tokens, 4800)
+    assert.equal(
+      delta.usage.input_tokens + delta.usage.cache_read_input_tokens + delta.usage.output_tokens,
+      5000 + 42,
+      'engine sum equals real prompt + output (no double count)',
+    )
+  })
+
+  it('uses uncached prompt tokens in message_start when the first chunk carries cached usage', () => {
+    const events = [
+      sse({
+        id: 'c',
+        model: 'm',
+        usage: { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 900 } },
+        choices: [{ index: 0, delta: { content: 'x' } }],
+      }),
+      sse({ id: 'c', model: 'm', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+      { data: '[DONE]' },
+    ]
+    const parsed = collect(events, 1234)
+    const start = parsed.find(e => e.type === 'message_start')
+    assert.equal(start.message.usage.input_tokens, 100)
+    assert.equal(start.message.usage.cache_read_input_tokens, 900)
+  })
+
+  it('clamps input_tokens to 0 when cached_tokens exceeds prompt_tokens', () => {
+    const events = [
+      sse({ id: 'c', model: 'm', choices: [{ index: 0, delta: { content: 'x' } }] }),
+      sse({ id: 'c', model: 'm', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+      sse({
+        choices: [],
+        usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 120 } },
+      }),
+      { data: '[DONE]' },
+    ]
+    const parsed = collect(events)
+    const delta = parsed.find(e => e.type === 'message_delta')
+    assert.equal(delta.usage.input_tokens, 0)
+    assert.equal(delta.usage.cache_read_input_tokens, 120)
+  })
+})
+
+describe('openAIToAnthropicResponse usage', () => {
+  it('emits Anthropic-native usage: input_tokens excludes cached_tokens', () => {
+    const response = openAIToAnthropicResponse({
+      id: 'chatcmpl-1',
+      model: 'm',
+      choices: [{ message: { content: 'hi' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 5000, completion_tokens: 42, prompt_tokens_details: { cached_tokens: 4800 } },
+    })
+    const usage = (response as { usage: Record<string, number> }).usage
+    assert.equal(usage.input_tokens, 200)
+    assert.equal(usage.cache_read_input_tokens, 4800)
+    assert.equal(usage.output_tokens, 42)
+    assert.equal(usage.input_tokens + usage.cache_read_input_tokens + usage.output_tokens, 5042)
   })
 })
 

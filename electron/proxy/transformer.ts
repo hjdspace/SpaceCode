@@ -278,6 +278,10 @@ export function openAIToAnthropicResponse(
     contentBlocks.push({ type: 'text', text: '' })
   }
 
+  // prompt_tokens 已含 cached_tokens；Anthropic 口径下 input_tokens 与 cache_read 不相交。
+  const promptTokens = usage?.prompt_tokens || 0
+  const cachedTokens = usage?.prompt_tokens_details?.cached_tokens || 0
+
   return {
     id: id?.replace('chatcmpl-', 'msg_') || `msg_${Date.now()}`,
     type: 'message',
@@ -287,10 +291,10 @@ export function openAIToAnthropicResponse(
     stop_reason: mapFinishReason(choice?.finish_reason),
     stop_sequence: null,
     usage: {
-      input_tokens: usage?.prompt_tokens || 0,
+      input_tokens: Math.max(0, promptTokens - cachedTokens),
       output_tokens: usage?.completion_tokens || 0,
       cache_creation_input_tokens: 0,
-      cache_read_input_tokens: usage?.prompt_tokens_details?.cached_tokens || 0,
+      cache_read_input_tokens: cachedTokens,
     },
   }
 }

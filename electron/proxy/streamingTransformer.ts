@@ -34,10 +34,12 @@ export class OpenAIToAnthropicStreamTransformer {
   private model = ''
   private messageId = ''
   // Track usage — all four Anthropic fields, populated from OpenAI usage fields:
-  //   prompt_tokens                       → input_tokens
-  //   completion_tokens                   → output_tokens
-  //   prompt_tokens_details.cached_tokens → cache_read_input_tokens
-  //   (no OpenAI equivalent)              → cache_creation_input_tokens (always 0)
+  //   prompt_tokens - cached_tokens        → input_tokens
+  //   completion_tokens                    → output_tokens
+  //   prompt_tokens_details.cached_tokens  → cache_read_input_tokens
+  //   (no OpenAI equivalent)               → cache_creation_input_tokens (always 0)
+  // prompt_tokens 已含 cached_tokens；Anthropic 的 input_tokens 与 cache_read 不相交，
+  // 不减掉缓存部分会让引擎（input+cc+cr+output）把缓存读计两遍、在约一半占用时误触发压缩。
   private inputTokens = 0
   private outputTokens = 0
   private cachedReadTokens = 0
@@ -107,7 +109,9 @@ export class OpenAIToAnthropicStreamTransformer {
       this.messageId = chunk.id?.replace('chatcmpl-', 'msg_') || `msg_${Date.now()}`
       // Seed with the real prompt_tokens if this first chunk already carries usage;
       // otherwise fall back to the request-body estimate so message_start is never 0.
-      const startInputTokens = this.inputTokens > 0 ? this.inputTokens : this.estimatedInputTokens
+      const startInputTokens = this.inputTokens > 0
+        ? Math.max(0, this.inputTokens - this.cachedReadTokens)
+        : this.estimatedInputTokens
       output.push(this.formatSSE('message_start', {
         type: 'message_start',
         message: {
@@ -382,7 +386,9 @@ export class OpenAIToAnthropicStreamTransformer {
         stop_sequence: null,
       },
       usage: {
-        input_tokens: this.inputTokens > 0 ? this.inputTokens : this.estimatedInputTokens,
+        input_tokens: this.inputTokens > 0
+          ? Math.max(0, this.inputTokens - this.cachedReadTokens)
+          : this.estimatedInputTokens,
         output_tokens: this.outputTokens,
         cache_read_input_tokens: this.cachedReadTokens,
         cache_creation_input_tokens: 0,
