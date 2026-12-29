@@ -331,10 +331,7 @@ export function stripLargeAttachmentData(sessions: Session[]): Session[] {
 // ============================================================
 
 export function buildStoragePayload(sessions: Session[]): { payload: string; compressed: boolean } {
-  const jsonData = JSON.stringify(sessions)
-  const compressed = compressData(jsonData)
-  const payload = compressed.length < jsonData.length ? compressed : jsonData
-  return { payload, compressed: payload !== jsonData }
+  return buildCachedStoragePayload(sessions)
 }
 
 // ============================================================
@@ -345,15 +342,16 @@ export function buildStoragePayload(sessions: Session[]): { payload: string; com
 // 两份大字符串同时驻留。改为按会话分片 stringify 后 join，峰值内存减半，
 // 与数组级 stringify 逐字节等价（无缩进时数组序列化的分隔符就是 ',',
 // Session 内无 null/undefined 顶层值的差异）。
+//
+// compressData 的替换规则会把原匹配原样保留再前置长度标记，产物恒比原文长，
+// 永远走 'R:' 分支 —— 此前每次保存都在整串 payload 上跑一遍大正则并再拷一份
+// 字符串，纯属白耗主线程；这里直接落原文（读取侧对无标记 JSON 本就兼容）。
 // ============================================================
 
 function buildCachedStoragePayload(sessions: Session[]): { payload: string; compressed: boolean } {
   const parts: string[] = new Array(sessions.length)
   for (let i = 0; i < sessions.length; i++) parts[i] = JSON.stringify(sessions[i])
-  const jsonData = '[' + parts.join(',') + ']'
-  const compressed = compressData(jsonData)
-  const payload = compressed.length < jsonData.length ? compressed : jsonData
-  return { payload, compressed: payload !== jsonData }
+  return { payload: '[' + parts.join(',') + ']', compressed: false }
 }
 
 /**
@@ -631,19 +629,19 @@ export function saveSessionsToStorage(sessions: Session[]): boolean {
     if (estimateUtf16Bytes(payload) > SESSION_PAYLOAD_LIMIT) {
       logStorageMaintenance('Session payload over limit, applying aggressive trim')
       prepared = prepareSessionsForStorage(sessions, true)
-      ;({ payload, compressed } = buildStoragePayload(prepared))
+      ;({ payload, compressed } = buildCachedStoragePayload(prepared))
     }
 
     if (estimateUtf16Bytes(payload) > SESSION_PAYLOAD_LIMIT) {
       logStorageMaintenance('Session payload still large after trim, keeping only recent messages')
       prepared = keepRecentSessionMessages(prepared, 3)
-      ;({ payload, compressed } = buildStoragePayload(prepared))
+      ;({ payload, compressed } = buildCachedStoragePayload(prepared))
     }
 
     if (estimateUtf16Bytes(payload) > SESSION_PAYLOAD_LIMIT) {
       logStorageMaintenance('Session payload over limit, keeping index only')
       prepared = clearSessionMessages(prepared)
-      ;({ payload, compressed } = buildStoragePayload(prepared))
+      ;({ payload, compressed } = buildCachedStoragePayload(prepared))
     }
 
     localStorage.setItem(STORAGE_KEY, payload)

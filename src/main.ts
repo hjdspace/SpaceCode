@@ -8,9 +8,11 @@ import './styles/mobile.scss'
 import { isH5Mode } from './services/h5ApiClient'
 import { fetchDesktopConfig } from './services/h5Bootstrap'
 import { installRandomUUIDFallback } from './utils/uuid'
+import { installPerfDiagnostics } from './lib/perfDiagnostics'
 import { useTurnStore } from '@/stores/turn'
 
 installRandomUUIDFallback()
+installPerfDiagnostics()
 
 async function bootstrap(): Promise<void> {
   // 语言包按需：默认语言随入口打包，另一语言先补拉再挂载，避免首帧语言闪烁。

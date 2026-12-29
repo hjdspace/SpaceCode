@@ -5,7 +5,7 @@
  * all window configuration, splash screen, dev-server polling, and
  * web-contents event wiring live behind that interface.
  */
-import { BrowserWindow, app, net } from 'electron'
+import { BrowserWindow, app, dialog, net } from 'electron'
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { info, warn, error, isDebugMode } from '../infra/logger'
@@ -160,6 +160,9 @@ export function createWindow(
 ): void {
   const debugMode = isDebugMode()
   const preloadPath = join(__dirname, 'preload.js')
+  const UNRESPONSIVE_RECOVERY_DELAY_MS = 10_000
+  let unresponsiveTimer: ReturnType<typeof setTimeout> | null = null
+  let recoveryDialogOpen = false
 
   const windowOptions: Electron.BrowserWindowConstructorOptions = {
     width: 1400,
@@ -217,6 +220,9 @@ export function createWindow(
     mainWindow?.show()
     mainWindow?.focus()
     closeSplashScreen()
+    // getAppMetrics 的 CPU 占用是「距上次调用」的平均值：启动时先拍一次基线，
+    // 否则 unresponsive 时第一次采集拿到的是恒为 0 的无效值。
+    try { app.getAppMetrics() } catch { /* metrics unavailable */ }
   })
 
   mainWindow.webContents.on('did-finish-load', () => {
@@ -241,6 +247,10 @@ export function createWindow(
   }
 
   mainWindow.on('closed', async () => {
+    if (unresponsiveTimer) {
+      clearTimeout(unresponsiveTimer)
+      unresponsiveTimer = null
+    }
     info('Window', 'Main window closed')
     try {
       info('App', 'Killing all terminal processes on window close')
@@ -301,10 +311,63 @@ export function createWindow(
   })
 
   // 崩溃前的"卡住"阶段也要留证据：renderer 无响应 ≠ 进程死了，但两者的修法不同。
+  // 记录进程 CPU/内存快照（定位是渲染线程空转、GPU 进程还是内存问题），
+  // 持续无响应超过阈值时给用户一个恢复出口（重载渲染层，不杀引擎进程）。
+  const logUnresponsiveMetrics = () => {
+    try {
+      const metrics = app.getAppMetrics()
+        .map(m => ({
+          type: m.type,
+          pid: m.pid,
+          cpu: Math.round(m.cpu.percentCPUUsage * 10) / 10,
+          memoryMB: Math.round(m.memory.workingSetSize / 1024),
+        }))
+        .sort((a, b) => b.cpu - a.cpu)
+        .slice(0, 5)
+      warn('Renderer', 'Process metrics at unresponsive', metrics)
+    } catch (err) {
+      warn('Renderer', 'Failed to collect process metrics', err)
+    }
+  }
+
   mainWindow.on('unresponsive', () => {
     warn('Renderer', 'Window unresponsive — renderer event loop is blocked')
+    logUnresponsiveMetrics()
+    if (unresponsiveTimer || recoveryDialogOpen) return
+    unresponsiveTimer = setTimeout(async () => {
+      unresponsiveTimer = null
+      if (recoveryDialogOpen || !mainWindow || mainWindow.isDestroyed()) return
+      recoveryDialogOpen = true
+      try {
+        const isZh = app.getLocale().toLowerCase().startsWith('zh')
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'warning',
+          buttons: isZh ? ['重新加载界面', '继续等待'] : ['Reload interface', 'Keep waiting'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+          title: 'SpaceCode',
+          message: isZh ? '界面长时间无响应' : 'The interface is not responding',
+          detail: isZh
+            ? '重新加载会保留已保存的会话并从引擎恢复历史，正在运行的引擎任务不受影响。'
+            : 'Reloading keeps saved sessions and restores history from the engine. Running engine tasks are not affected.',
+        })
+        if (response === 0 && mainWindow && !mainWindow.isDestroyed()) {
+          info('Renderer', 'Reloading renderer from unresponsive recovery dialog')
+          mainWindow.webContents.reload()
+        }
+      } catch (err) {
+        warn('Renderer', 'Unresponsive recovery dialog failed', err)
+      } finally {
+        recoveryDialogOpen = false
+      }
+    }, UNRESPONSIVE_RECOVERY_DELAY_MS)
   })
   mainWindow.on('responsive', () => {
+    if (unresponsiveTimer) {
+      clearTimeout(unresponsiveTimer)
+      unresponsiveTimer = null
+    }
     info('Renderer', 'Window responsive again')
   })
 

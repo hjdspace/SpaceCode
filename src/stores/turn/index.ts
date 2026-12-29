@@ -698,6 +698,9 @@ export function useTurnStore(injectedApi?: unknown) {
         for (const listener of turnOutcomeListeners) {
           try { listener(sessionId, outcome) } catch { /* listener 错误不影响 turn 流程 */ }
         }
+        // 回合收口是最终状态（用时/用量/卡片提交状态等前端 metadata 只在 localStorage）：
+        // 立即落盘，不留在后台合批窗口里等待（崩溃/强杀会丢最后一轮收口信息）。
+        sessionStore.flushSaveNow()
       },
       // 工具状态变化后判断插话是否已到安全点（工具全部收尾）
       onToolSettled: (sessionId: string) => maybeAbortForSteer(sessionId),

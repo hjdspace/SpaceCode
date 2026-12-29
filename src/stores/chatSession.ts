@@ -197,6 +197,13 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   // 会话在 selectSession 切换时按需恢复，避免启动阶段读取 JSONL 文件并
   // 解析重建消息阻塞首屏。
   const hydratedSessionIds = new Set<string>()
+  /**
+   * 已确认引擎转录可读（启动对账命中 / hydrate 成功）的会话。
+   * evictHydratedSessions 只淘汰这些会话：开工时打上 transcriptBacked 的运行中会话
+   * 只参与落盘瘦身，未验证 JSONL 可读前不得把内存消息体替换成瘦身态（否则转录缺失/
+   * 无 workingDirectory 时正文会永久丢失）。
+   */
+  const transcriptConfirmedIds = new Set<string>()
   const hydratingSessionIds = new Set<string>()
   /** 被 LRU 收敛成瘦身态、等待重新水合的会话（active 期间跳过覆盖，空闲后重试）。 */
   const needsHydrationIds = reactive(new Set<string>())
@@ -255,7 +262,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     const candidates = sessions.value.map((s) => ({
       id: s.id,
       hydrated: hydratedSessionIds.has(s.id),
-      canRehydrate: s.transcriptBacked === true || !!s.engineSessionId,
+      canRehydrate: transcriptConfirmedIds.has(s.id) || !!s.engineSessionId,
       pinned: pinned.has(s.id)
         || hydratingSessionIds.has(s.id)
         || s.observedSession === true
@@ -290,6 +297,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     }
     hydratedSessionIds.add(sessionId)
     hydratingSessionIds.add(sessionId)
+    const hydrateStartedAt = nowMs()
     // ★ 快照 hydrate 启动时的消息 id 集合。hydrate 期间用户可能发送新消息，
     // 这些消息不在后续读取的 JSONL 快照里，回写时必须保留（见 hydrateSessionsFromJsonl）。
     const messageIdsAtStart = new Set(session.messages.map(m => m.id))
@@ -303,10 +311,19 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     } catch (err) {
       console.error('[ChatStore] hydrateSingleSession failed:', err)
     } finally {
+      const hydrateCost = nowMs() - hydrateStartedAt
+      if (hydrateCost >= 500) {
+        logger.warn('ChatStore', `slow session hydrate | id=${sessionId.slice(0, 8)} | cost=${Math.round(hydrateCost)}ms | messages=${session.messages.length}`, {
+          costMs: Math.round(hydrateCost),
+          messages: session.messages.length,
+          completed,
+        })
+      }
       hydratingSessionIds.delete(sessionId)
       touchHydrationAccess(sessionId)
       if (completed) {
         needsHydrationIds.delete(sessionId)
+        transcriptConfirmedIds.add(sessionId)
       } else if (wasTrimmed) {
         // 瘦身态未被 JSONL 覆盖成功（active 跳过 / 快照缺失 / 失败）：撤销已水合标记，
         // 保持待水合，等空闲或下次选中重试，避免永久停留在空壳消息
@@ -544,6 +561,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   }
 
   // 节流持久化
+  let _saveTimer: ReturnType<typeof setTimeout> | null = null
+  let _saveTimerDueAt = 0
   let _saveScheduled = false
   let _saveTrailing = false
   let _lastSaveAt = 0
@@ -552,6 +571,45 @@ export const useChatSessionStore = defineStore('chatSession', () => {
   // 压缩并 localStorage.setItem（同步阻塞主线程）。
   // 600ms 节流在长会话中仍会导致明显卡顿，提升到 2000ms 可将写入频率降低 3 倍。
   const SAVE_INTERVAL_MS = 2000
+  /** 回合/流式事件（sink.persist）触发的后台落盘间隔：合并成批，不在事件风暴中抢占主线程。 */
+  const BACKGROUND_SAVE_INTERVAL_MS = 5_000
+  /** 后台落盘的延迟上限：自适应间隔只防连续长保存饿死渲染，不该把回合态推迟到几十秒。 */
+  const BACKGROUND_SAVE_MAX_INTERVAL_MS = 10_000
+  const MAX_SAVE_INTERVAL_MS = 30_000
+  /** 单次落盘耗时达到该阈值即自适应拉长间隔，避免长保存首尾相接把主线程钉死（饿死渲染 → UI 冻结）。 */
+  const SLOW_SAVE_MS = 250
+  let _saveIntervalMs = SAVE_INTERVAL_MS
+
+  function nowMs(): number {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now()
+  }
+
+  function runSave(trigger: string) {
+    const startedAt = nowMs()
+    let ok = false
+    try {
+      ok = saveSessionsToStorage(sessions.value)
+    } finally {
+      const cost = nowMs() - startedAt
+      if (cost >= SLOW_SAVE_MS) {
+        const next = Math.min(MAX_SAVE_INTERVAL_MS, Math.max(SAVE_INTERVAL_MS, Math.ceil(cost * 3)))
+        if (next > _saveIntervalMs) _saveIntervalMs = next
+        const activeCount = sessions.value.filter(
+          s => s.processStatus === 'active' || s.processStatus === 'starting',
+        ).length
+        logger.warn('ChatStore', `slow persistence save | trigger=${trigger} | cost=${Math.round(cost)}ms | nextInterval=${_saveIntervalMs}ms | sessions=${sessions.value.length} | active=${activeCount} | ok=${ok}`, {
+          costMs: Math.round(cost),
+          nextIntervalMs: _saveIntervalMs,
+          activeCount,
+        })
+      } else if (cost < 80 && _saveIntervalMs > SAVE_INTERVAL_MS) {
+        _saveIntervalMs = Math.max(SAVE_INTERVAL_MS, Math.floor(_saveIntervalMs / 2))
+      }
+    }
+  }
+
   /**
    * 流式正文更新（updateMessage）的落盘延迟。
    *
@@ -570,44 +628,70 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     }
   }
 
+  function clearSaveTimer() {
+    if (_saveTimer) {
+      clearTimeout(_saveTimer)
+      _saveTimer = null
+    }
+    _saveTimerDueAt = 0
+  }
+
   function scheduleDeferredSave() {
     if (_deferredSaveTimer) return
     _deferredSaveTimer = setTimeout(() => {
       _deferredSaveTimer = null
+      if (_saveScheduled) return
       _lastSaveAt = Date.now()
-      saveSessionsToStorage(sessions.value)
+      runSave('deferred')
     }, DEFERRED_SAVE_MS)
   }
 
   function flushSaveNow() {
+    clearSaveTimer()
     _saveScheduled = false
     _saveTrailing = false
     clearDeferredSave()
     _lastSaveAt = Date.now()
-    saveSessionsToStorage(sessions.value)
+    runSave('flush')
   }
 
-  function saveToStorage() {
+  function scheduleTrailingSave(wait: number) {
+    _saveTrailing = true
+    const dueAt = Date.now() + wait
+    if (_saveTimer) {
+      // 已排的后台落盘等待更长时，前景操作触发的更早落盘要能把它提前
+      if (dueAt >= _saveTimerDueAt) return
+      clearTimeout(_saveTimer)
+      _saveTimer = null
+    }
+    _saveScheduled = true
+    _saveTimerDueAt = dueAt
+    _saveTimer = setTimeout(() => {
+      _saveTimer = null
+      _saveTimerDueAt = 0
+      _saveScheduled = false
+      if (!_saveTrailing) return
+      _saveTrailing = false
+      _lastSaveAt = Date.now()
+      runSave('trailing')
+    }, wait)
+  }
+
+  function saveToStorage(options?: { background?: boolean }) {
     clearDeferredSave()
     const now = Date.now()
     const elapsed = now - _lastSaveAt
-    if (elapsed >= SAVE_INTERVAL_MS && !_saveScheduled) {
+    // 后台路径（turn sink 事件）不做同步前导落盘，统一进定时器合批执行，
+    // 让当前事件循环先把流式更新/交互渲染让出去。
+    if (!options?.background && elapsed >= _saveIntervalMs && !_saveScheduled) {
       _lastSaveAt = now
-      saveSessionsToStorage(sessions.value)
+      runSave('sync')
       return
     }
-    _saveTrailing = true
-    if (_saveScheduled) return
-    _saveScheduled = true
-    const wait = Math.max(0, SAVE_INTERVAL_MS - elapsed)
-    setTimeout(() => {
-      _saveScheduled = false
-      if (_saveTrailing) {
-        _saveTrailing = false
-        _lastSaveAt = Date.now()
-        saveSessionsToStorage(sessions.value)
-      }
-    }, wait)
+    const interval = options?.background
+      ? Math.min(BACKGROUND_SAVE_MAX_INTERVAL_MS, Math.max(_saveIntervalMs, BACKGROUND_SAVE_INTERVAL_MS))
+      : _saveIntervalMs
+    scheduleTrailingSave(Math.max(0, interval - elapsed))
   }
 
   if (typeof window !== 'undefined') {
@@ -653,6 +737,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         // 历史清单来自引擎转录目录：命中的会话都有 JSONL 真相源，打标后落盘
         // 走转录瘦身（老会话可能没有 engineSessionId，但转录按会话 id 存在）。
         session.transcriptBacked = true
+        transcriptConfirmedIds.add(session.id)
         if (!session.engineType && entry.engineType) {
           session.engineType = entry.engineType
           if (entry.engineSessionId) session.engineSessionId = entry.engineSessionId
@@ -703,6 +788,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
           sessionType: entry.sessionType,
         })
         knownIds.add(id)
+        transcriptConfirmedIds.add(id)
         recovered++
 
         if (projectPath && !projects.value.includes(projectPath)) {
@@ -1025,6 +1111,12 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         session._resumeSessionId = cwdRestart ? undefined : (resumeId || undefined)
       } else {
         logger.info('ChatStore', `initClaudeCodeSession: session already running | id=${sessionId.slice(0, 8)}`)
+        // 进程已在运行 = 引擎侧有转录真相源：打标让落盘走转录瘦身，
+        // 避免运行中的大会话每次保存都全量深拷贝/序列化。
+        if (!session.transcriptBacked) {
+          session.transcriptBacked = true
+          saveToStorage()
+        }
         // 已在运行的会话：若后端模式与用户偏好不一致，则下发用户偏好
         await syncPermissionMode(sessionId, status, 'initClaudeCodeSession')
         return
@@ -1153,6 +1245,11 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       session.engineSource = settingsStore.engineSource
       session.provider = config.provider
       session.baseUrl = config.baseUrl || ''
+      // 引擎已成功拉起：此后转录落在引擎侧，落盘只需保留前端 metadata 与尾部正文。
+      // 运行中新建的会话此前没有打标（hydratedSessionIds 又挡住了 hydrate 补标），
+      // 导致并行会话流式期间每次保存都把整段消息体重新深拷贝 + 序列化 + 压缩，
+      // 三个并行任务即可把渲染主线程钉死在连续保存里（UI 完全冻结）。
+      session.transcriptBacked = true
       // cwd 不在启动配置对账范围内，调用方（设计切换工作目录）只能显式传 overrides.cwd。
       // 而 init 的 cwd 兜底链、selectSession 恢复项目根、JSONL 历史与产物扫描都以
       // session.workingDirectory 为准 —— 引擎起来后必须把它对齐到实际 cwd，
@@ -1419,7 +1516,8 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     }
   }
   // sink.persist 的实现：当前持久化无 per-session 粒度（saveToStorage 落全量），保留 sessionId 参数为任务 3 的细粒度持久化预留 seam。
-  function saveToStorageForSession(_sessionId: string) { saveToStorage() }
+  // 回合事件（多会话并行流式）走后台合批，不触发同步前导落盘。
+  function saveToStorageForSession(_sessionId: string) { saveToStorage({ background: true }) }
   // ↑ 持久化仍是全量 save：saveSessionsToStorage 内部已改为按会话分片
   // stringify（见 sessionPersistence.buildCachedStoragePayload），prepare 的
   // 18ms + 分片 stringify 在 226 会话实测 <40ms，不值得为省它引入脏集合
@@ -1679,6 +1777,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       }
       hydratedSessionIds.delete(sessionId)
       needsHydrationIds.delete(sessionId)
+      transcriptConfirmedIds.delete(sessionId)
       hydrationPinCounts.delete(sessionId)
       hydrationAccessAt.delete(sessionId)
       clearSessionToolUseMappings(sessionId)

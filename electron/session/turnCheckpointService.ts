@@ -315,10 +315,8 @@ function findSnapshotForTarget(
 
 async function readFileContent(filePath: string): Promise<string | null> {
   try {
-    if (!fs.existsSync(filePath)) {
-      return null
-    }
-    return fs.readFileSync(filePath, 'utf8')
+    // 异步读：checkpoint 扫描会顺序读取多份备份/工作区文件，同步读会把主进程事件循环整段堵住。
+    return await fs.promises.readFile(filePath, 'utf8')
   } catch {
     return null
   }
@@ -537,6 +535,30 @@ async function computeFileDiff(
   return { insertions, deletions, diff: diffOutput }
 }
 
+/**
+ * 只统计增删行数，不构造 hunks/行对象。
+ * 轮次卡片列表只需要 insertions/deletions，此前复用 computeFileDiff 会把整份
+ * diff 文本拼出来再丢掉 —— 大文件 × 多轮时是切换会话最重的纯 CPU 开销。
+ */
+async function computeLineStats(
+  beforeContent: string | null,
+  afterContent: string | null
+): Promise<{ insertions: number; deletions: number }> {
+  if (beforeContent === null && afterContent === null) {
+    return { insertions: 0, deletions: 0 }
+  }
+  const changes = diffLines(beforeContent ?? '', afterContent ?? '')
+  let insertions = 0
+  let deletions = 0
+  for (const change of changes) {
+    const lines = change.value.split('\n')
+    if (lines[lines.length - 1] === '') lines.pop()
+    if (change.added) insertions += lines.length
+    else if (change.removed) deletions += lines.length
+  }
+  return { insertions, deletions }
+}
+
 async function buildTurnCodePreview(
   sessionId: string,
   targetSnapshot: FileHistorySnapshotEntry,
@@ -578,7 +600,7 @@ async function buildTurnCodePreview(
       afterContent = await readFileContent(filePath)
     }
 
-    const { insertions, deletions } = await computeFileDiff(beforeContent, afterContent)
+    const { insertions, deletions } = await computeLineStats(beforeContent, afterContent)
 
     if (insertions > 0 || deletions > 0) {
       filesChanged.push({
@@ -597,6 +619,51 @@ async function buildTurnCodePreview(
     insertions: totalInsertions,
     deletions: totalDeletions,
   }
+}
+
+/**
+ * 轮次卡片列表的结果缓存：同一会话反复切换（转录与相关文件都未变）时
+ * 跳过全部备份读取 + diff 计算。键里带上最后一个快照之后会读到的所有跟踪
+ * 文件 stat，工作区文件被外部改动时自动失效。
+ */
+const checkpointListCache = new Map<string, { cacheKey: string; checkpoints: TurnCheckpoint[] }>()
+const MAX_CHECKPOINT_LIST_CACHE = 16
+
+function buildCheckpointCacheKey(
+  sessionId: string,
+  sessionPath: string,
+  stat: fs.Stats,
+  snapshots: FileHistorySnapshotEntry[],
+  workDir: string,
+): string {
+  const trackedPaths = new Set<string>()
+  const backupNames = new Set<string>()
+  for (const snapshot of snapshots) {
+    for (const [trackingPath, backup] of Object.entries(snapshot.snapshot?.trackedFileBackups ?? {})) {
+      trackedPaths.add(trackingPath)
+      if (backup?.backupFileName) backupNames.add(backup.backupFileName)
+    }
+  }
+  const fileSignatures = [...trackedPaths].sort().map((trackingPath) => {
+    const filePath = path.isAbsolute(trackingPath) ? trackingPath : path.join(workDir, trackingPath)
+    try {
+      const s = fs.statSync(filePath)
+      return `${trackingPath}=${s.mtimeMs}:${s.size}`
+    } catch {
+      return `${trackingPath}=missing`
+    }
+  })
+  // 备份文件被清理/替换同样会让统计失真（lost 判定依赖它们），一并纳入失效键。
+  const backupDir = getFileHistoryDir(sessionId)
+  const backupSignatures = [...backupNames].sort().map((name) => {
+    try {
+      const s = fs.statSync(path.join(backupDir, name))
+      return `${name}=${s.mtimeMs}:${s.size}`
+    } catch {
+      return `${name}=missing`
+    }
+  })
+  return `${workDir}|${sessionPath}|${stat.mtimeMs}:${stat.size}|${fileSignatures.join(';')}|${backupSignatures.join(';')}`
 }
 
 export async function listSessionTurnCheckpoints(
@@ -626,6 +693,16 @@ export async function listSessionTurnCheckpoints(
   }
 
   const workDir = projectPath
+  let cacheKey = ''
+  try {
+    cacheKey = buildCheckpointCacheKey(sessionId, sessionPath, fs.statSync(sessionPath), snapshots, workDir)
+    const cached = checkpointListCache.get(sessionPath)
+    if (cached && cached.cacheKey === cacheKey) {
+      return cached.checkpoints
+    }
+  } catch {
+    // stat 失败（文件刚被删除等）按未命中处理，走原路径
+  }
   const checkpoints: TurnCheckpoint[] = []
 
   for (const userMsg of userMessages) {
@@ -672,6 +749,17 @@ export async function listSessionTurnCheckpoints(
         error: String(err),
       })
     }
+  }
+
+  if (cacheKey) {
+    // 先删后写：已有条目刷新 LRU 顺序，且不误淘汰其他会话
+    if (checkpointListCache.has(sessionPath)) {
+      checkpointListCache.delete(sessionPath)
+    } else if (checkpointListCache.size >= MAX_CHECKPOINT_LIST_CACHE) {
+      const oldest = checkpointListCache.keys().next().value
+      if (oldest) checkpointListCache.delete(oldest)
+    }
+    checkpointListCache.set(sessionPath, { cacheKey, checkpoints })
   }
 
   info('TurnCheckpoint', `Found ${checkpoints.length} turn checkpoints for session ${sessionId}`)

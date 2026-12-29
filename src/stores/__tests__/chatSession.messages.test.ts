@@ -179,6 +179,22 @@ describe('chatSession updateMessage', () => {
     expect(() => store.updateMessage('m1', { content: 'x' })).not.toThrow()
   })
 
+  it('saveToStorageForSession 走后台合批，不同步阻塞当前事件，flushSaveNow 落盘', async () => {
+    seedSession('bg', [{ id: 'm1', role: 'assistant', content: 'old', timestamp: 1 }])
+    const store = await loadStore()
+
+    store.getSession('bg')!.messages[0].content = 'changed'
+    store.saveToStorageForSession('bg')
+
+    // 后台路径不在当前调用栈里同步写 localStorage（流式事件风暴中让出渲染）
+    const before = JSON.parse(localStorage.getItem('chat_sessions_v2') || '[]')
+    expect(before[0]?.messages?.[0]?.content).toBe('old')
+
+    store.flushSaveNow()
+    const after = JSON.parse(localStorage.getItem('chat_sessions_v2') || '[]')
+    expect(after[0]?.messages?.[0]?.content).toBe('changed')
+  })
+
   it('流式正文更新延迟落盘，flushSaveNow 才真正写入', async () => {
     seedSession('a', [{ id: 'm1', role: 'assistant', content: 'old', timestamp: 1 }])
     const store = await loadStore()

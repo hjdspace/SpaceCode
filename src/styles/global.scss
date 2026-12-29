@@ -27,6 +27,16 @@ html, body {
   text-rendering: optimizeLegibility;
 }
 
+/*
+ * 窗口不可见（最小化/被遮挡）时暂停所有无限动画：
+ * 后台仍挂着的 spinner/pulse 会持续驱动合成器与 GPU，纯属空转。
+ */
+html[data-window-inactive] *,
+html[data-window-inactive] *::before,
+html[data-window-inactive] *::after {
+  animation-play-state: paused !important;
+}
+
 #app {
   width: 100%;
   height: 100%;

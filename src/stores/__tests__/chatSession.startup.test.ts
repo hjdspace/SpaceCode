@@ -731,4 +731,61 @@ describe('chat session startup', () => {
     expect(mocks.stop).not.toHaveBeenCalled()
     expect(mocks.startSession).not.toHaveBeenCalled()
   })
+
+  it('引擎启动成功后给会话打 transcriptBacked 标，落盘只保留瘦身快照', async () => {
+    const { useSettingsStore } = await import('../settings')
+    const settings = useSettingsStore()
+    settings.authMethod = 'anthropic_compatible'
+    settings.anthropicConfig = { baseUrl: '', apiKey: 'key-A', haikuModel: '', sonnetModel: 'claude-sonnet', opusModel: '' }
+    const { useChatSessionStore } = await import('../chatSession')
+    const store = useChatSessionStore()
+    const session = store.createSession('Big task', 'D:/repo', 'tagged-session')
+
+    mocks.getSessionStatus.mockResolvedValueOnce({ isRunning: false })
+    await store.initClaudeCodeSession(session.id)
+    expect(session.transcriptBacked).toBe(true)
+
+    // 运行中累积 10 条消息（超过尾部保留窗口）
+    for (let i = 0; i < 10; i++) {
+      store.addMessage({ role: i % 2 ? 'user' : 'assistant', content: `msg-${i}` }, session.id)
+    }
+    store.flushSaveNow()
+
+    const persisted = (JSON.parse(localStorage.getItem('chat_sessions_v2') || '[]') as Array<{
+      id: string
+      transcriptBacked?: boolean
+      messages: Array<{ content: string }>
+    }>).find(s => s.id === 'tagged-session')!
+    expect(persisted.transcriptBacked).toBe(true)
+    // 非尾部消息被瘦身（正文由引擎 JSONL 重建），尾部保留兜底正文
+    expect(persisted.messages[0].content).toBe('')
+    expect(persisted.messages[9].content).toBe('msg-9')
+  })
+
+  it('未确认转录可读的引擎会话切走后不会被内存淘汰成瘦身态', async () => {
+    const { useSettingsStore } = await import('../settings')
+    const settings = useSettingsStore()
+    settings.authMethod = 'anthropic_compatible'
+    settings.anthropicConfig = { baseUrl: '', apiKey: 'key-A', haikuModel: '', sonnetModel: 'claude-sonnet', opusModel: '' }
+    const { useChatSessionStore } = await import('../chatSession')
+    const store = useChatSessionStore()
+
+    for (const id of ['evict-a', 'evict-b', 'evict-c', 'evict-d']) {
+      const session = store.createSession(`Task ${id}`, 'D:/repo', id)
+      mocks.getSessionStatus.mockResolvedValueOnce({ isRunning: false })
+      await store.initClaudeCodeSession(id)
+      expect(session.transcriptBacked).toBe(true)
+      for (let i = 0; i < 8; i++) {
+        store.addMessage({ role: i % 2 ? 'user' : 'assistant', content: `${id}-msg-${i}` }, id)
+      }
+    }
+
+    // 切到新会话会触发 setTimeout(evictHydratedSessions)：若把刚打标的会话当成可重水合，
+    // 4 个候选会被淘汰到最近 3 个，最旧的 evict-a 正文在内存里直接清空。
+    store.createSession('Viewer', 'D:/repo', 'evict-viewer')
+    await store.selectSession('evict-viewer')
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(store.getSession('evict-a')!.messages[0].content).toBe('evict-a-msg-0')
+  })
 })

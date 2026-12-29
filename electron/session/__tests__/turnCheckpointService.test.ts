@@ -926,4 +926,29 @@ describe('turnCheckpointService transcript read caching (perf)', () => {
     const third = await listSessionTurnCheckpoints('s1', projectDir)
     expect(third[0].target.userMessageCount).toBe(2)
   })
+
+  it('caches preview results for an unchanged transcript and invalidates when the work file changes', async () => {
+    writeSession([userMsg('u1'), assistantMsg('a1'), snapshot('u1', { 'a.ts': backup('b1') })])
+    putBackup('s1', 'b1', 'line-1\nline-2\n')
+    putWork('a.ts', 'line-1\nline-2\nline-3\n')
+
+    const first = await listSessionTurnCheckpoints('s1', projectDir)
+    expect(first).toHaveLength(1)
+    expect(first[0].code.insertions).toBe(1)
+    expect(first[0].code.deletions).toBe(0)
+
+    // 工作区文件被外部改写（stat 变化）→ 缓存失效，统计随之更新
+    fs.writeFileSync(path.join(projectDir, 'a.ts'), 'line-1\nchanged\n')
+    const second = await listSessionTurnCheckpoints('s1', projectDir)
+    expect(second).toHaveLength(1)
+    expect(second[0].code.insertions).toBe(1)
+    expect(second[0].code.deletions).toBe(1)
+
+    // 备份文件被清理（stat 变为 missing）→ 同样失效，不再拿旧缓存冒充完整 diff
+    fs.rmSync(path.join(backupDir('s1'), 'b1'))
+    const third = await listSessionTurnCheckpoints('s1', projectDir)
+    expect(third).toHaveLength(1)
+    expect(third[0].code.deletions).toBe(0)
+    expect(third[0].code.insertions).toBe(2)
+  })
 })
