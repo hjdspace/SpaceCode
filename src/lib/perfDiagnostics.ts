@@ -59,7 +59,6 @@ export function installPerfDiagnostics(): void {
           containerName: attribution?.containerName,
           containerSrc: attribution?.containerSrc,
         }
-        console.warn('[Perf] long task', detail)
         try {
           api.trace?.event?.({
             source: 'renderer',
