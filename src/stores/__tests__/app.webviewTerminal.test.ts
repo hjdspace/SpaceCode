@@ -62,11 +62,16 @@ beforeEach(() => {
     deleteSession: vi.fn(),
   })
   probe.terminal = reactive({
-    tabs: [] as Array<{ id: string; label: string }>,
-    createTab: vi.fn(() => {
+    tabs: [] as Array<{ id: string; label: string; cwd?: string }>,
+    activeTabId: null as string | null,
+    createTab: vi.fn((options?: { cwd?: string }) => {
       const id = `terminal-${++probe.termCount}`
-      probe.terminal.tabs.push({ id, label: `Terminal ${probe.termCount}` })
+      probe.terminal.tabs.push({ id, label: `Terminal ${probe.termCount}`, cwd: options?.cwd })
+      probe.terminal.activeTabId = id
       return id
+    }),
+    switchToTab: vi.fn((id: string) => {
+      probe.terminal.activeTabId = id
     }),
     closeTab: vi.fn(),
   })
@@ -249,6 +254,72 @@ describe('终端停靠面板', () => {
     store.toggleTerminalDock()
     expect(probe.terminal.createTab).toHaveBeenCalledTimes(1)
     expect(store.terminalDockVisible).toBe(true)
+  })
+
+  it('toggleTerminalDock：其他项目已有终端标签时，为当前工作目录新建并激活终端', () => {
+    const store = useAppStore()
+    probe.session.workingDirectory = '/proj-a'
+    store.toggleTerminalDock()
+    expect(probe.terminal.activeTabId).toBe('terminal-1')
+
+    store.toggleTerminalDock()
+    probe.session.workingDirectory = '/proj-b'
+    store.toggleTerminalDock()
+
+    expect(probe.terminal.createTab).toHaveBeenCalledTimes(2)
+    expect(probe.terminal.createTab).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: '/proj-b' }))
+    expect(probe.terminal.activeTabId).toBe('terminal-2')
+  })
+
+  it('toggleTerminalDock：已有当前工作目录的终端时复用并激活，不重复创建', () => {
+    const store = useAppStore()
+    probe.session.workingDirectory = '/proj-a'
+    store.toggleTerminalDock()
+    store.toggleTerminalDock()
+
+    probe.session.workingDirectory = '/proj-b'
+    store.toggleTerminalDock()
+    store.toggleTerminalDock()
+    probe.session.workingDirectory = '/proj-a'
+    store.toggleTerminalDock()
+
+    expect(probe.terminal.createTab).toHaveBeenCalledTimes(2)
+    expect(probe.terminal.activeTabId).toBe('terminal-1')
+  })
+
+  it('toggleTerminalDock：同目录多个终端时保留当前激活标签', () => {
+    const store = useAppStore()
+    probe.session.workingDirectory = '/proj-a'
+    store.toggleTerminalDock()
+    store.createTerminalTab()
+    const secondId = probe.terminal.activeTabId
+    expect(secondId).toBe('terminal-2')
+
+    store.toggleTerminalDock()
+    store.toggleTerminalDock()
+
+    expect(probe.terminal.createTab).toHaveBeenCalledTimes(2)
+    expect(probe.terminal.activeTabId).toBe('terminal-2')
+  })
+
+  it('切换工作目录且终端面板可见时，自动切到/创建当前目录的终端', async () => {
+    const store = useAppStore()
+    probe.session.workingDirectory = '/proj-a'
+    store.openTerminalInPanel()
+    expect(probe.terminal.activeTabId).toBe('terminal-1')
+
+    probe.session.workingDirectory = '/proj-b'
+    await nextTick()
+
+    expect(probe.terminal.createTab).toHaveBeenCalledTimes(2)
+    expect(probe.terminal.createTab).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: '/proj-b' }))
+    expect(probe.terminal.activeTabId).toBe('terminal-2')
+
+    probe.session.workingDirectory = '/proj-a'
+    await nextTick()
+
+    expect(probe.terminal.createTab).toHaveBeenCalledTimes(2)
+    expect(probe.terminal.activeTabId).toBe('terminal-1')
   })
 
   it('所有终端标签关闭后自动收起并卸载停靠面板', async () => {

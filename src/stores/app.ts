@@ -9,6 +9,7 @@ import { useSplitLayoutStore } from './splitLayout'
 import { api } from '@/services/electronAPI'
 import { i18n } from '@/i18n'
 import { resolveOfficePreviewMode, isImagePreviewPath } from '@/utils/artifactFormat'
+import { pathsEqual } from '@/utils/recentProjectRoots'
 
 export interface FileInfo {
   path: string
@@ -722,19 +723,47 @@ export const useAppStore = defineStore('app', () => {
     })
   }
 
+  /**
+   * 让当前会话工作目录对应的终端成为激活项。
+   * 终端标签全局共享，但不同项目的终端不能互相顶替：
+   * 当前激活标签已匹配则保留，否则按 cwd 匹配已有标签，找不到时为当前目录新建一个。
+   */
+  function ensureTerminalForCurrentWorkspace(): string | null {
+    const terminalStore = useTerminalStore()
+    const cwd = getEffectiveWorkspaceRoot()
+    const activeTab = terminalStore.tabs.find(tab => tab.id === terminalStore.activeTabId)
+    if (activeTab && pathsEqual(activeTab.cwd || '', cwd || '')) {
+      return activeTab.id
+    }
+    const existing = terminalStore.tabs.find(tab => pathsEqual(tab.cwd || '', cwd || ''))
+    if (existing) {
+      terminalStore.switchToTab(existing.id)
+      return existing.id
+    }
+    return createTerminalTab({ cwd })
+  }
+
   function toggleTerminalDock() {
     if (terminalDockVisible.value) {
       terminalDockVisible.value = false
     } else {
-      // 确保至少有一个终端标签
-      const terminalStore = useTerminalStore()
-      if (terminalStore.tabs.length === 0) {
-        createTerminalTab()
-      }
+      // 确保当前工作目录有对应终端，避免沿用上一个项目的 cwd
+      ensureTerminalForCurrentWorkspace()
       terminalDockMounted.value = true
       terminalDockVisible.value = true
     }
   }
+
+  // 切换会话 / 工作目录时，终端面板或底部 dock 仍可见则切到对应目录的终端
+  watch(
+    () => getEffectiveWorkspaceRoot(),
+    () => {
+      const terminalVisible =
+        (infoPanelVisible.value && infoPanelMode.value === 'terminal') ||
+        terminalDockVisible.value
+      if (terminalVisible) ensureTerminalForCurrentWorkspace()
+    },
+  )
 
   function setTerminalDockHeight(h: number) {
     terminalDockHeight.value = Math.min(Math.max(h, TERMINAL_DOCK_MIN), TERMINAL_DOCK_MAX)
@@ -831,11 +860,8 @@ export const useAppStore = defineStore('app', () => {
 
   /** 在右侧面板打开终端 */
   function openTerminalInPanel() {
-    // 确保至少有一个终端标签存在
-    const terminalStore = useTerminalStore()
-    if (terminalStore.tabs.length === 0) {
-      createTerminalTab()
-    }
+    // 确保当前工作目录有对应终端，避免沿用上一个项目的 cwd
+    ensureTerminalForCurrentWorkspace()
     openInfoTab({
       id: 'terminal-panel',
       type: 'terminal',

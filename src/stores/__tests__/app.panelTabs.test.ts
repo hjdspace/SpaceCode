@@ -79,11 +79,16 @@ beforeEach(() => {
     deleteSession: vi.fn(),
   })
   probe.terminal = reactive({
-    tabs: [] as Array<{ id: string; label: string }>,
-    createTab: vi.fn(() => {
+    tabs: [] as Array<{ id: string; label: string; cwd?: string }>,
+    activeTabId: null as string | null,
+    createTab: vi.fn((options?: { cwd?: string }) => {
       const id = `terminal-${++probe.termCount}`
-      probe.terminal.tabs.push({ id, label: `Terminal ${probe.termCount}` })
+      probe.terminal.tabs.push({ id, label: `Terminal ${probe.termCount}`, cwd: options?.cwd })
+      probe.terminal.activeTabId = id
       return id
+    }),
+    switchToTab: vi.fn((id: string) => {
+      probe.terminal.activeTabId = id
     }),
     closeTab: vi.fn(),
   })
@@ -711,6 +716,23 @@ describe('面板快捷入口', () => {
     store.closeInfoTab('terminal-panel')
     store.openTerminalInPanel()
     expect(probe.terminal.createTab).not.toHaveBeenCalled()
+  })
+
+  it('openTerminalInPanel：切到其他项目会话后为当前目录新建终端，不沿用上一个项目的终端', () => {
+    const store = useAppStore()
+    probe.session.workingDirectory = '/proj-a'
+    store.openTerminalInPanel()
+    expect(probe.terminal.createTab).toHaveBeenCalledTimes(1)
+    expect(probe.terminal.activeTabId).toBe('terminal-1')
+
+    probe.session.currentSessionId = 'session-b'
+    probe.session.workingDirectory = '/proj-b'
+    store.openTerminalInPanel()
+
+    expect(probe.terminal.createTab).toHaveBeenCalledTimes(2)
+    expect(probe.terminal.createTab).toHaveBeenLastCalledWith(expect.objectContaining({ cwd: '/proj-b' }))
+    expect(probe.terminal.activeTabId).toBe('terminal-2')
+    expect(store.activeInfoTabId).toBe('terminal-panel')
   })
 
   it('openBlankWebview：新 tab 历史为空；已存在时只激活', () => {
