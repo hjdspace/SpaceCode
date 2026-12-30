@@ -74,6 +74,7 @@ onMounted(async () => {
   // Polling as fallback (event-driven refresh is primary via git:statusChanged)
   refreshTimer = setInterval(() => {
     scmStore.refresh()
+    scmStore.refreshLog(50)
   }, 60000)
 })
 

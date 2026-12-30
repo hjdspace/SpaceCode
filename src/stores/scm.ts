@@ -189,6 +189,7 @@ export const useScmStore = defineStore('scm', () => {
     if (result.success) {
       commitMessage.value = ''
       await refresh()
+      await refreshLog(50)
     } else {
       error.value = result.error || 'Commit failed'
     }
@@ -442,7 +443,8 @@ export const useScmStore = defineStore('scm', () => {
       api.git.watchProject(cwd).catch(() => {})
     }
     removeStatusChangeListener = api.git.onStatusChanged(() => {
-      refresh()
+      // .git 变更可能是外部/LLM 提交或切分支，状态与图形日志都要刷新
+      void refresh().then(() => refreshLog(50)).catch(() => {})
     })
 
     // Listen for explicit SCM refresh requests from the chat stream (e.g. after

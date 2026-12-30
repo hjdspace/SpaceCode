@@ -191,6 +191,7 @@ describe('scm store — commitChanges', () => {
 
   it('commit succeeds: clears commitMessage, refreshes', async () => {
     apiMocks.git.commit.mockResolvedValue({ success: true, hash: 'abc1234' })
+    apiMocks.git.getLog.mockResolvedValue([])
     const store = useScmStore()
     store.commitMessage = 'feat: new thing'
     const result = await store.commitChanges()
@@ -199,6 +200,7 @@ describe('scm store — commitChanges', () => {
     expect(result!.success).toBe(true)
     expect(store.commitMessage).toBe('')
     expect(store.error).toBeNull()
+    expect(apiMocks.git.getLog).toHaveBeenCalledWith('/repo', 50)
   })
 
   it('commit fails: sets error, keeps commitMessage', async () => {

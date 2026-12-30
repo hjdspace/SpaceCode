@@ -218,7 +218,9 @@ async function handleRefreshGraph(): Promise<void> {
   align-items: center;
   gap: 3px;
   flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
   overflow: hidden;
 }
 

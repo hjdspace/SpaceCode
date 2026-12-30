@@ -15,7 +15,7 @@ const apiMocks = vi.hoisted(() => ({
     unstageHunks: vi.fn(),
     watchProject: vi.fn().mockResolvedValue(true),
     stopWatch: vi.fn().mockResolvedValue(true),
-    onStatusChanged: vi.fn(() => () => {}),
+    onStatusChanged: vi.fn((_cb: () => void) => () => {}),
   },
 }))
 
@@ -161,5 +161,29 @@ describe('scm store — resetTo / hunk 级暂存', () => {
     const store = useScmStore()
     const result = await store.unstageHunks('a.ts', 'patch')
     expect(result).toEqual({ success: false, error: 'apply failed' })
+  })
+})
+
+describe('scm store — 外部提交（git:statusChanged）', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+    apiMocks.git.getStatus.mockResolvedValue({ isRepo: true, branch: 'main', staged: [], unstaged: [], untracked: [], conflicted: [] })
+    apiMocks.git.getLog.mockResolvedValue([])
+    setActivePinia(createPinia())
+  })
+
+  it('watcher 通知时同时刷新状态与图形日志', async () => {
+    let onChanged: (() => void) | null = null
+    apiMocks.git.onStatusChanged.mockImplementation((fn: () => void) => {
+      onChanged = fn
+      return () => {}
+    })
+    const store = useScmStore()
+    await store.refresh()
+    expect(onChanged).not.toBeNull()
+
+    onChanged!()
+    await vi.waitFor(() => expect(apiMocks.git.getLog).toHaveBeenCalledWith('/repo', 50))
   })
 })
