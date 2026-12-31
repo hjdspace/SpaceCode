@@ -148,13 +148,13 @@ interface SessionLiteSidecar {
 
 const liteSidecarCache = new Map<string, SessionLiteSidecar>()
 
-function readSessionLiteSidecar(sessionPath: string, stat: fs.Stats): SessionLiteSidecar | null {
+async function readSessionLiteSidecar(sessionPath: string, stat: fs.Stats): Promise<SessionLiteSidecar | null> {
   const sidecarPath = `${sessionPath}.lite.json`
   try {
-    const sidecarStat = fs.statSync(sidecarPath)
+    const sidecarStat = await fs.promises.stat(sidecarPath)
     // 侧车比转录新才可信（转录写完之后生成的）；否则视为过期。
     if (sidecarStat.mtimeMs < stat.mtimeMs) return null
-    const cached = JSON.parse(fs.readFileSync(sidecarPath, 'utf8')) as SessionLiteSidecar
+    const cached = JSON.parse(await fs.promises.readFile(sidecarPath, 'utf8')) as SessionLiteSidecar
     if (cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached
     return null
   } catch {
@@ -220,33 +220,90 @@ function scanSessionLiteFromContent(
   return { firstUserMessage, lastMessageTimestamp, realProjectPath }
 }
 
-async function readSessionLiteFromFile(
-  sessionPath: string,
-  projectPathHint: string
-): Promise<SessionLite | undefined> {
-  const sessionId = path.basename(sessionPath, '.jsonl')
+/**
+ * 会话摘要的进程内缓存：转录与 metadata 的 mtime + size 都未变时，再次列出会话
+ * 不再读侧车与 metadata。列出一次的成本主要是每个会话的文件系统调用，所以
+ * 同一目录下的会话并行读取，且只在目录里确有 metadata 文件时才去查它。
+ */
+interface CachedSessionLite {
+  mtimeMs: number
+  size: number
+  metadataMtimeMs?: number
+  metadataSize?: number
+  realProjectPath?: string
+  lite: SessionLite
+}
+const sessionLiteCache = new Map<string, CachedSessionLite>()
 
-  let stat: fs.Stats
+async function statIfExists(filePath: string): Promise<fs.Stats | undefined> {
   try {
-    stat = fs.statSync(sessionPath)
+    return await fs.promises.stat(filePath)
   } catch {
-    debug('SessionHistory', `Session file not found: ${sessionPath}`)
     return undefined
   }
+}
+
+async function readSessionLiteFromFile(
+  sessionPath: string,
+  projectPathHint: string,
+  dirEntries: ReadonlySet<string>
+): Promise<SessionLite | undefined> {
+  const stat = await statIfExists(sessionPath)
+  if (!stat) {
+    debug('SessionHistory', `Session file not found: ${sessionPath}`)
+    sessionLiteCache.delete(sessionPath)
+    return undefined
+  }
+  const sessionId = path.basename(sessionPath, '.jsonl')
+  const metadataName = `${sessionId}.metadata.json`
+  const metadataStat = dirEntries.has(metadataName)
+    ? await statIfExists(path.join(path.dirname(sessionPath), metadataName))
+    : undefined
+
+  const cached = sessionLiteCache.get(sessionPath)
+  if (
+    cached
+    && cached.mtimeMs === stat.mtimeMs
+    && cached.size === stat.size
+    && cached.metadataMtimeMs === metadataStat?.mtimeMs
+    && cached.metadataSize === metadataStat?.size
+  ) {
+    return { ...cached.lite, projectPath: cached.realProjectPath || projectPathHint }
+  }
+
+  const lite = await readSessionLiteUncached(sessionPath, projectPathHint, stat, metadataStat)
+  if (lite) {
+    sessionLiteCache.set(sessionPath, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      metadataMtimeMs: metadataStat?.mtimeMs,
+      metadataSize: metadataStat?.size,
+      realProjectPath: lite.projectPath === projectPathHint ? undefined : lite.projectPath,
+      lite,
+    })
+  }
+  return lite
+}
+
+async function readSessionLiteUncached(
+  sessionPath: string,
+  projectPathHint: string,
+  stat: fs.Stats,
+  metadataStat: fs.Stats | undefined
+): Promise<SessionLite | undefined> {
+  const sessionId = path.basename(sessionPath, '.jsonl')
 
   let firstUserMessage: string | undefined
   let lastMessageTimestamp: number | undefined
   let metadata: SessionMetadata | undefined
   let realProjectPath: string | undefined
 
-  const metadataPath = path.join(
-    path.dirname(sessionPath),
-    `${sessionId}.metadata.json`
-  )
-
-  if (fs.existsSync(metadataPath)) {
+  if (metadataStat) {
     try {
-      const raw = fs.readFileSync(metadataPath, 'utf8')
+      const raw = fs.readFileSync(
+        path.join(path.dirname(sessionPath), `${sessionId}.metadata.json`),
+        'utf8'
+      )
       metadata = JSON.parse(raw)
       debug('SessionHistory', `Loaded metadata for session ${sessionId}`)
     } catch (e) {
@@ -255,7 +312,7 @@ async function readSessionLiteFromFile(
   }
 
   // 侧车命中：转录自上次扫描后未变，零全文读取。
-  const sidecar = readSessionLiteSidecar(sessionPath, stat) ?? liteSidecarCache.get(sessionPath)
+  const sidecar = (await readSessionLiteSidecar(sessionPath, stat)) ?? liteSidecarCache.get(sessionPath)
   if (sidecar && sidecar.mtimeMs === stat.mtimeMs && sidecar.size === stat.size) {
     return {
       projectPath: sidecar.realProjectPath || projectPathHint,
@@ -315,24 +372,24 @@ async function listSessionsInProjectDir(
   projectDir: string,
   projectPathHint: string
 ): Promise<SessionLite[]> {
-  const sessions: SessionLite[] = []
+  let sessions: SessionLite[] = []
 
   try {
     const entries = fs.readdirSync(projectDir)
     info('SessionHistory', `Found ${entries.length} entries in ${projectDir}`)
+    const dirEntries = new Set(entries)
 
-    for (const entry of entries) {
-      if (!entry.endsWith('.jsonl')) continue
-
+    const sessionFiles = entries.filter(entry => {
+      if (!entry.endsWith('.jsonl')) return false
       const sessionId = entry.slice(0, -'.jsonl'.length)
-
-      if (sessionId.startsWith('.') || sessionId.endsWith('.tmp')) continue
-
-      const session = await readSessionLiteFromFile(path.join(projectDir, entry), projectPathHint)
-      if (session) {
-        sessions.push(session)
-      }
-    }
+      return !sessionId.startsWith('.') && !sessionId.endsWith('.tmp')
+    })
+    // 并行读取：每个会话都要查文件状态，逐个同步等待是列表耗时的大头
+    sessions = (
+      await Promise.all(
+        sessionFiles.map(entry => readSessionLiteFromFile(path.join(projectDir, entry), projectPathHint, dirEntries))
+      )
+    ).filter((session): session is SessionLite => !!session)
   } catch (e) {
     error('SessionHistory', `Failed to load sessions from directory ${projectDir}`, { error: String(e) })
   }
