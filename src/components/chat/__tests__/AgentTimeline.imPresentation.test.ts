@@ -79,9 +79,11 @@ describe('AgentTimeline IM 展示模式', () => {
     expect(wrapper.text()).not.toContain('super-agent:route')
   })
 
-  it('默认模式保持原样：推理、工具、协议原文都可见', () => {
+  it('默认模式保持原样：推理、工具、协议原文都可见', async () => {
     const wrapper = mountTimeline([routerTurn()])
 
+    // 回合已结束，推理与工具收在折叠组里；展开后默认模式仍渲染它们（IM 模式是直接过滤掉）
+    await wrapper.find('.tool-group__summary .tool-group__toggle').trigger('click')
     expect(wrapper.findAllComponents({ name: 'ReasoningCard' }).length).toBeGreaterThan(0)
     const body = textContents(wrapper).join('')
     expect(body).toContain('收到，这就安排。')

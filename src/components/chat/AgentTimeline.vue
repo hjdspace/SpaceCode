@@ -113,7 +113,8 @@
               :ref="(el) => setGroupClipRef(item.groupId!, el)"
               @scroll.passive="handleGroupScroll(item.groupId!, $event)"
             >
-              <div class="tool-group__events">
+              <!-- 折叠即卸载组内卡片：折叠只是 CSS 压高度时，大会话的几百张卡片仍全部挂载 -->
+              <div v-if="isGroupContentMounted(item.groupId!)" class="tool-group__events">
                 <template v-for="event in item.events!" :key="event.id">
                   <!-- 推理：沿用原思考块 UI，放入组内 -->
                   <ReasoningCard
@@ -826,6 +827,31 @@ function toggleToolGroup(groupId: string) {
   groupPinnedToBottom.set(groupId, true)
   nextTick(() => pinGroupToBottom(groupId))
 }
+
+// ── 折叠组的卡片挂载 ──
+// 折叠的组不渲染组内卡片（一个大会话可有几十个折叠组、几百张卡片）。收起有高度
+// 过渡动画，动画期间保留卡片，结束后再卸载。
+const GROUP_COLLAPSE_ANIMATION_MS = 300
+const collapsingGroups = reactive(new Set<string>())
+
+function isGroupContentMounted(groupId: string): boolean {
+  return !isToolGroupCollapsed(groupId) || collapsingGroups.has(groupId)
+}
+
+watch(
+  () => Object.fromEntries(
+    displayItems.value
+      .filter(item => item.type === 'tool-group')
+      .map(item => [item.groupId!, isToolGroupCollapsed(item.groupId!)]),
+  ),
+  (collapsedNow, collapsedBefore) => {
+    for (const [groupId, collapsed] of Object.entries(collapsedNow)) {
+      if (!collapsed || collapsedBefore?.[groupId] !== false || collapsingGroups.has(groupId)) continue
+      collapsingGroups.add(groupId)
+      setTimeout(() => collapsingGroups.delete(groupId), GROUP_COLLAPSE_ANIMATION_MS)
+    }
+  },
+)
 
 // ── 展开组内部滚动跟随 ──
 // 展开组限高后自身滚动；流式期间新事件追加到底部，用户没主动往上翻时滚动条
