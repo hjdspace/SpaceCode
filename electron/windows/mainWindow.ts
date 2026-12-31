@@ -143,6 +143,7 @@ function createSplashScreen(): void {
 
   splashWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(splashHtml))
   splashWindow.on('closed', () => { splashWindow = null })
+  info('Startup', `Splash created | elapsed=${Date.now() - startTime}ms`)
 }
 
 function closeSplashScreen(): void {

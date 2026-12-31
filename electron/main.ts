@@ -328,6 +328,10 @@ app.whenReady().then(async () => {
   initLogger()
   info('Startup', `App ready | elapsed=${Date.now() - startTime}ms | isDev=${isDev} | isPackaged=${app.isPackaged} | debugMode=${isDebugMode()}`)
 
+  // 启动画面先于团队库初始化与启动恢复出现：这几步在开窗之前同步执行，期间用户
+  // 否则只能看到空白。
+  createSplashScreen()
+
   const sweptTempArtifacts = sweepStaleTempArtifacts()
   if (sweptTempArtifacts.removed > 0 || sweptTempArtifacts.failed > 0) {
     info('Startup', `Stale temp artifacts swept | removed=${sweptTempArtifacts.removed} | failed=${sweptTempArtifacts.failed}`)
@@ -364,6 +368,7 @@ app.whenReady().then(async () => {
     // 在 detail 里；不透出来线上就只剩一句无从下手的错误。
     const detail = formatTeamDatabaseErrorDetail(err)
     error('Startup', `Team storage initialization failed | code=${code} | ${reason}${detail ? ` | detail=${detail}` : ''}`, err)
+    closeSplashScreen()
     dialog.showErrorBox(
       'SpaceCode 启动失败',
       `团队数据库初始化失败（${code}）。\n旧数据目录已保留，可升级或回退后再试。\n\n${reason}${detail ? `\n${detail}` : ''}`,
@@ -405,8 +410,9 @@ app.whenReady().then(async () => {
     warn('Startup', `Queue boot recovery failed | ${err instanceof Error ? err.message : String(err)}`)
   }
 
-  // Splash + main window
-  createSplashScreen()
+  info('Startup', `Boot recovery done | elapsed=${Date.now() - startTime}ms`)
+
+  // Main window（启动画面已在 whenReady 开头创建）
   const { createMenu } = await import('./windows/menu')
   createWindow(terminalManager, createMenu)
   info('Startup', `Window created | elapsed=${Date.now() - startTime}ms`)
