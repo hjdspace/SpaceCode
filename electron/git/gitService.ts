@@ -18,27 +18,32 @@ import { gitChannels } from '@/shared/channels/git'
 import { registerHandlers } from '@/shared/handlerRegistry'
 
 const GIT_TIMEOUT = 10000
+// Remote operations talk over the network and routinely run longer than local
+// reads; killing them at GIT_TIMEOUT leaves an empty stderr the UI cannot show.
+const GIT_NETWORK_TIMEOUT = 120000
 const GIT_BINARY = process.platform === 'win32' ? 'git.exe' : 'git'
 
 interface ExecResult {
   stdout: string
   stderr: string
   code: number | string
+  timedOut: boolean
 }
 
-function gitExec(args: string[], cwd?: string): Promise<ExecResult> {
+function gitExec(args: string[], cwd?: string, timeout: number = GIT_TIMEOUT): Promise<ExecResult> {
   return new Promise((resolve) => {
     childProcess.execFile(
       GIT_BINARY,
       args,
       {
         cwd,
-        timeout: GIT_TIMEOUT,
+        timeout,
         maxBuffer: 10 * 1024 * 1024,
         env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
       },
       (error, stdout, stderr) => {
         let code: number | string = 0
+        const timedOut = !!(error && (error as { killed?: boolean }).killed)
         if (error) {
           // Node.js may set error.code to a string (e.g. 'ENOENT', 'ETIMEDOUT')
           // or a number (process exit code). Normalize to number when possible.
@@ -56,10 +61,21 @@ function gitExec(args: string[], cwd?: string): Promise<ExecResult> {
           stdout: stdout || '',
           stderr: stderr || '',
           code,
+          timedOut,
         })
       }
     )
   })
+}
+
+/** Turn a completed network git command into the renderer's {success,error} shape. */
+function networkResult(result: ExecResult): { success: boolean; error?: string } {
+  if (result.code === 0) return { success: true }
+  const detail = result.stderr.trim()
+  return {
+    success: false,
+    error: detail || (result.timedOut ? 'Git operation timed out' : 'Git command failed'),
+  }
 }
 
 // ============================================================================
@@ -1249,13 +1265,13 @@ async function discardChanges(cwd: string, paths: string[]): Promise<GitDiscardR
 }
 
 async function pull(cwd: string): Promise<{ success: boolean; error?: string }> {
-  const result = await gitExec(['pull'], cwd)
-  return { success: result.code === 0, error: result.code !== 0 ? result.stderr : undefined }
+  const result = await gitExec(['pull'], cwd, GIT_NETWORK_TIMEOUT)
+  return networkResult(result)
 }
 
 async function push(cwd: string): Promise<{ success: boolean; error?: string }> {
-  const result = await gitExec(['push'], cwd)
-  return { success: result.code === 0, error: result.code !== 0 ? result.stderr : undefined }
+  const result = await gitExec(['push'], cwd, GIT_NETWORK_TIMEOUT)
+  return networkResult(result)
 }
 
 async function stash(cwd: string): Promise<{ success: boolean; error?: string }> {
@@ -1670,8 +1686,8 @@ export function registerGitIPCHandlers() {
     stash: async (cwd: string) => stash(cwd),
     stashPop: async (cwd: string) => stashPop(cwd),
     fetchAll: async (cwd: string) => {
-      const result = await gitExec(['fetch', '--all', '--prune'], cwd)
-      return { success: result.code === 0, error: result.code !== 0 ? result.stderr : undefined }
+      const result = await gitExec(['fetch', '--all', '--prune'], cwd, GIT_NETWORK_TIMEOUT)
+      return networkResult(result)
     },
     getFullDiff: async (cwd: string) => getFullDiff(cwd),
     getReviewDiff: async (cwd: string, path: string) => getReviewDiff(cwd, path),

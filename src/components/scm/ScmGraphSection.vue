@@ -10,14 +10,14 @@
       <button class="graph-tool-btn" :class="{ active: graphViewMode === 'linear' }" @click.stop="graphViewMode = 'linear'" :title="t('scm.linearViewAria')" :aria-label="t('scm.linearViewAria')">
         <CircleDot :size="13" />
       </button>
-      <button class="graph-tool-btn" @click.stop="actions.fetchAll()" :title="t('scm.fetchAllAria')" :aria-label="t('scm.fetchAllAria')">
-        <ArrowDownToLine :size="13" />
+      <button class="graph-tool-btn" :disabled="scmStore.remoteBusy === 'fetchAll'" @click.stop="actions.fetchAll()" :title="t('scm.fetchAllAria')" :aria-label="t('scm.fetchAllAria')">
+        <ArrowDownToLine :size="13" :class="{ spinning: scmStore.remoteBusy === 'fetchAll' }" />
       </button>
-      <button class="graph-tool-btn" @click.stop="actions.pull()" :title="t('scm.pullAria2')" :aria-label="t('scm.pullAria2')">
-        <ArrowDown :size="13" />
+      <button class="graph-tool-btn" :disabled="scmStore.remoteBusy === 'pull'" @click.stop="actions.pull()" :title="t('scm.pullAria2')" :aria-label="t('scm.pullAria2')">
+        <ArrowDown :size="13" :class="{ spinning: scmStore.remoteBusy === 'pull' }" />
       </button>
-      <button class="graph-tool-btn" @click.stop="actions.push()" :title="t('scm.pushAria2')" :aria-label="t('scm.pushAria2')">
-        <ArrowUp :size="13" />
+      <button class="graph-tool-btn" :disabled="scmStore.remoteBusy === 'push'" @click.stop="actions.push()" :title="t('scm.pushAria2')" :aria-label="t('scm.pushAria2')">
+        <ArrowUp :size="13" :class="{ spinning: scmStore.remoteBusy === 'push' }" />
       </button>
       <button class="graph-tool-btn" @click.stop="handleRefreshGraph" :title="t('scm.refreshGraphAria')" :aria-label="t('scm.refreshGraphAria')">
         <RefreshCw :size="13" :class="{ spinning: graphLoading }" />
@@ -143,6 +143,7 @@ async function handleRefreshGraph(): Promise<void> {
   transition: all var(--transition-fast);
 
   &:hover { background: var(--surface-glass-hover); color: var(--text-primary); }
+  &:disabled { opacity: 0.5; cursor: default; }
   &.active { color: var(--accent-primary); background: rgba(var(--accent-primary-rgb, 59,130,246), 0.08); }
 
   .spinning { animation: spin 1s linear infinite; }

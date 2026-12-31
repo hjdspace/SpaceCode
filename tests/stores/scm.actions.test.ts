@@ -388,12 +388,56 @@ describe('scm store — discard, pull, push, stash', () => {
     expect(apiMocks.git.getStatus).toHaveBeenCalled()
   })
 
-  it('pull fails: sets error', async () => {
+  it('pull fails: sets actionError (not the refresh-cleared error)', async () => {
     apiMocks.git.pull.mockResolvedValue({ success: false, error: 'merge conflict' })
     const store = useScmStore()
     const result = await store.pull()
     expect(result!.success).toBe(false)
-    expect(store.error).toBe('merge conflict')
+    expect(store.actionError).toBe('merge conflict')
+    expect(store.error).toBeNull()
+  })
+
+  it('push failure with an empty error still surfaces a message', async () => {
+    apiMocks.git.push.mockResolvedValue({ success: false, error: '' })
+    const store = useScmStore()
+    await store.push()
+    expect(store.actionError).toBeTruthy()
+  })
+
+  it('push failure banner survives a refresh triggered by the file watcher', async () => {
+    apiMocks.git.push.mockResolvedValue({ success: false, error: 'rejected' })
+    const store = useScmStore()
+    await store.push()
+    await store.refresh()
+    expect(store.actionError).toBe('rejected')
+  })
+
+  it('fetchAll failure sets actionError and skips refreshing branches/log', async () => {
+    apiMocks.git.fetchAll.mockResolvedValue({ success: false, error: 'no remote' })
+    const store = useScmStore()
+    const result = await store.fetchAll()
+    expect(result!.success).toBe(false)
+    expect(store.actionError).toBe('no remote')
+    expect(apiMocks.git.getBranches).not.toHaveBeenCalled()
+    expect(apiMocks.git.getLog).not.toHaveBeenCalled()
+  })
+
+  it('stash failure sets actionError', async () => {
+    apiMocks.git.stash.mockResolvedValue({ success: false, error: 'nothing to stash' })
+    const store = useScmStore()
+    await store.stash()
+    expect(store.actionError).toBe('nothing to stash')
+  })
+
+  it('remoteBusy tracks an in-flight push and clears when it settles', async () => {
+    let resolvePush!: (value: { success: boolean }) => void
+    apiMocks.git.push.mockReturnValue(new Promise(resolve => { resolvePush = resolve }))
+    const store = useScmStore()
+    const pending = store.push()
+    expect(store.remoteBusy).toBe('push')
+    resolvePush({ success: true })
+    await pending
+    expect(store.remoteBusy).toBeNull()
   })
 
   it('push succeeds and refreshes', async () => {

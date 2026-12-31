@@ -18,20 +18,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { LOG_FIELD_SEP } from '../gitParsers'
 
 const probe = vi.hoisted(() => ({
-  calls: [] as Array<{ args: string[] }>,
-  queue: [] as Array<{ stdout: string; stderr: string; code: number | string }>,
+  calls: [] as Array<{ args: string[]; opts?: { timeout?: number } }>,
+  queue: [] as Array<{ stdout: string; stderr: string; code: number | string; timedOut?: boolean }>,
 }))
 
 vi.mock('child_process', () => ({
   execFile: (
     _cmd: string,
     args: string[],
-    _opts: unknown,
+    opts: unknown,
     cb: (err: unknown, stdout: string, stderr: string) => void,
   ) => {
-    probe.calls.push({ args })
+    probe.calls.push({ args, opts: opts as { timeout?: number } })
     const r = probe.queue.shift() ?? { stdout: '', stderr: '', code: 0 }
-    if (r.code === 0) cb(null, r.stdout, r.stderr)
+    if (r.timedOut) {
+      // Shape Node's execFile produces when its timeout kills the child.
+      cb(Object.assign(new Error('killed'), { code: null, killed: true, signal: 'SIGTERM' }), r.stdout, r.stderr)
+    } else if (r.code === 0) cb(null, r.stdout, r.stderr)
     else cb(Object.assign(new Error(r.stderr || 'git failed'), { code: r.code }), r.stdout, r.stderr)
   },
 }))
@@ -62,9 +65,14 @@ vi.mock('@/shared/handlerRegistry', () => ({
 
 import { registerGitIPCHandlers, type GitDiscardResult } from '../gitService'
 
-function seed(...results: Array<{ stdout?: string; stderr?: string; code?: number | string }>) {
+function seed(...results: Array<{ stdout?: string; stderr?: string; code?: number | string; timedOut?: boolean }>) {
   probe.queue.push(
-    ...results.map(r => ({ stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.code ?? 0 })),
+    ...results.map(r => ({
+      stdout: r.stdout ?? '',
+      stderr: r.stderr ?? '',
+      code: r.code ?? 0,
+      timedOut: r.timedOut,
+    })),
   )
 }
 function lastArgs(): string[] {
@@ -163,6 +171,36 @@ describe('remote commands', () => {
     seed({ code: 0 })
     await expect(call('fetchAll', '/repo')).resolves.toEqual({ success: true })
     expect(lastArgs()).toEqual(['fetch', '--all', '--prune'])
+  })
+
+  it.each(['pull', 'push', 'fetchAll'] as const)(
+    '%s gets a network timeout far longer than local reads',
+    async (fn) => {
+      seed({ code: 0 })
+      await call(fn, '/repo')
+      expect(probe.calls[probe.calls.length - 1].opts?.timeout).toBeGreaterThan(10000)
+
+      seed({ code: 0 })
+      await call('stage', '/repo', ['a.ts'])
+      expect(probe.calls[probe.calls.length - 1].opts?.timeout).toBe(10000)
+    },
+  )
+
+  it.each(['pull', 'push', 'fetchAll'] as const)(
+    '%s reports a timeout even when git wrote nothing to stderr',
+    async (fn) => {
+      seed({ timedOut: true })
+      const res = await call(fn, '/repo') as { success: boolean; error?: string }
+      expect(res.success).toBe(false)
+      expect(res.error).toBeTruthy()
+    },
+  )
+
+  it('falls back to a generic error when a failed network command has empty stderr', async () => {
+    seed({ code: 1 })
+    const res = await call('push', '/repo') as { success: boolean; error?: string }
+    expect(res.success).toBe(false)
+    expect(res.error).toBeTruthy()
   })
 })
 

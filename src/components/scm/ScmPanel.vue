@@ -25,18 +25,18 @@
       <p>{{ t('scm.scmOpenFolder') }}</p>
     </div>
 
-    <!-- Error. Discard failures live in their own ref because `error` is cleared
-         by every refresh, including the one the file watcher fires right after. -->
-    <div v-if="scmStore.error || scmStore.discardError" class="scm-error">
+    <!-- Error. Discard/action failures live in their own refs because `error` is
+         cleared by every refresh, including the one the file watcher fires right after. -->
+    <div v-if="scmStore.error || scmStore.discardError || scmStore.actionError" class="scm-error">
       <AlertCircle :size="14" />
-      <span>{{ scmStore.discardError ?? scmStore.error }}</span>
+      <span>{{ scmStore.discardError ?? scmStore.actionError ?? scmStore.error }}</span>
       <button
-        v-if="scmStore.discardError"
+        v-if="scmStore.discardError || scmStore.actionError"
         type="button"
         class="scm-error-close"
         :title="t('common.close')"
         :aria-label="t('common.close')"
-        @click="scmStore.discardError = null"
+        @click="dismissActionError"
       >×</button>
     </div>
   </div>
@@ -58,6 +58,11 @@ const scmStore = useScmStore()
 const appStore = useAppStore()
 const { t } = useI18n()
 const { isResizing, changesFlex, graphFlex, startResize } = useScmSplit()
+
+function dismissActionError(): void {
+  scmStore.discardError = null
+  scmStore.actionError = null
+}
 
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 

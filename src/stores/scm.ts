@@ -76,6 +76,10 @@ export const useScmStore = defineStore('scm', () => {
   // Discard failures outlive `error`, which every refresh clears — including the
   // one the main-process watcher fires ~300ms after the discard itself.
   const discardError = ref<string | null>(null)
+  // Remote/stash failures share the same problem: a worktree write triggers
+  // git:statusChanged → refresh() → error cleared before the user sees it.
+  const actionError = ref<string | null>(null)
+  const remoteBusy = ref<'fetchAll' | 'pull' | 'push' | null>(null)
 
   // Selected file for diff viewing
   const selectedFile = ref<ScmFile | null>(null)
@@ -276,33 +280,48 @@ export const useScmStore = defineStore('scm', () => {
   async function pull() {
     const cwd = appStore.projectRoot
     if (!cwd) return
-    const result = await api.git.pull(cwd)
-    if (result.success) {
-      await refresh()
-    } else {
-      error.value = result.error ?? null
+    actionError.value = null
+    remoteBusy.value = 'pull'
+    try {
+      const result = await api.git.pull(cwd)
+      if (result.success) {
+        await refresh()
+      } else {
+        actionError.value = result.error || 'Pull failed'
+      }
+      return result
+    } finally {
+      remoteBusy.value = null
     }
-    return result
   }
 
   async function push() {
     const cwd = appStore.projectRoot
     if (!cwd) return
-    const result = await api.git.push(cwd)
-    if (result.success) {
-      await refresh()
-    } else {
-      error.value = result.error ?? null
+    actionError.value = null
+    remoteBusy.value = 'push'
+    try {
+      const result = await api.git.push(cwd)
+      if (result.success) {
+        await refresh()
+      } else {
+        actionError.value = result.error || 'Push failed'
+      }
+      return result
+    } finally {
+      remoteBusy.value = null
     }
-    return result
   }
 
   async function stash() {
     const cwd = appStore.projectRoot
     if (!cwd) return
+    actionError.value = null
     const result = await api.git.stash(cwd)
     if (result.success) {
       await refresh()
+    } else {
+      actionError.value = result.error || 'Stash failed'
     }
     return result
   }
@@ -310,9 +329,12 @@ export const useScmStore = defineStore('scm', () => {
   async function stashPop() {
     const cwd = appStore.projectRoot
     if (!cwd) return
+    actionError.value = null
     const result = await api.git.stashPop(cwd)
     if (result.success) {
       await refresh()
+    } else {
+      actionError.value = result.error || 'Stash pop failed'
     }
     return result
   }
@@ -320,10 +342,21 @@ export const useScmStore = defineStore('scm', () => {
   async function fetchAll() {
     const cwd = appStore.projectRoot
     if (!cwd) return
-    await api.git.fetchAll(cwd)
-    await refresh()
-    await refreshBranches()
-    await refreshLog(50)
+    actionError.value = null
+    remoteBusy.value = 'fetchAll'
+    try {
+      const result = await api.git.fetchAll(cwd)
+      if (!result.success) {
+        actionError.value = result.error || 'Fetch failed'
+        return result
+      }
+      await refresh()
+      await refreshBranches()
+      await refreshLog(50)
+      return result
+    } finally {
+      remoteBusy.value = null
+    }
   }
 
   function selectFile(file: ScmFile | null, isStaged: boolean = false) {
@@ -512,6 +545,8 @@ export const useScmStore = defineStore('scm', () => {
     commitMessage,
     error,
     discardError,
+    actionError,
+    remoteBusy,
     selectedFile,
     selectedFileStaged,
     viewMode,

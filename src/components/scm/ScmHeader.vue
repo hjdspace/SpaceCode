@@ -9,11 +9,11 @@
       <button class="scm-action-btn" @click="actions.refresh()" :title="t('scm.refresh')" :aria-label="t('scm.refreshAria')">
         <RefreshCw :size="14" :class="{ spinning: scmStore.isLoading }" />
       </button>
-      <button class="scm-action-btn" @click="actions.pull()" :title="t('scm.pull')" :aria-label="t('scm.pullAria')">
-        <ArrowDown :size="14" />
+      <button class="scm-action-btn" :disabled="scmStore.remoteBusy === 'pull'" @click="actions.pull()" :title="t('scm.pull')" :aria-label="t('scm.pullAria')">
+        <ArrowDown :size="14" :class="{ spinning: scmStore.remoteBusy === 'pull' }" />
       </button>
-      <button class="scm-action-btn" @click="actions.push()" :title="t('scm.push')" :aria-label="t('scm.pushAria')">
-        <ArrowUp :size="14" />
+      <button class="scm-action-btn" :disabled="scmStore.remoteBusy === 'push'" @click="actions.push()" :title="t('scm.push')" :aria-label="t('scm.pushAria')">
+        <ArrowUp :size="14" :class="{ spinning: scmStore.remoteBusy === 'push' }" />
       </button>
       <button class="scm-action-btn" @click="actions.toggleStash()" :title="t('scm.stash')" :aria-label="t('scm.stashAria')">
         <Archive :size="14" />
@@ -147,6 +147,8 @@ function onBranchCreated(): void {
     background: var(--surface-glass-hover);
     color: var(--accent-primary);
   }
+
+  &:disabled { opacity: 0.5; cursor: default; }
 
   .spinning { animation: spin 1s linear infinite; }
 }
