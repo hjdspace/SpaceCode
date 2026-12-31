@@ -217,6 +217,60 @@ describe('chatSession hydrate race protection', () => {
     })
   })
 
+  it('does not drop restored history when appending new messages past the 500 cap', async () => {
+    const history = Array.from({ length: 502 }, (_, i) => ({
+      type: 'user',
+      uuid: `u-${i}`,
+      timestamp: new Date(1_700_000_000_000 + i * 1000).toISOString(),
+      message: { role: 'user', content: `u-${i}` },
+    }))
+    mocks.getFullSession.mockResolvedValue({ messages: history })
+
+    seedSession('long-history')
+    const store = useChatSessionStore()
+    await store.selectSession('long-history')
+    await flushMicrotasks()
+
+    const session = store.sessions.find(s => s.id === 'long-history')!
+    expect(session.messages).toHaveLength(502)
+
+    store.addMessage({ role: 'user', content: 'new question' }, 'long-history')
+    store.addMessage({ role: 'assistant', content: '' }, 'long-history')
+
+    expect(session.messages).toHaveLength(504)
+    expect(session.messages[0].content).toBe('u-0')
+    expect(session.messages[502].content).toBe('new question')
+  })
+
+  it('retries hydration after a transient in-flight turn skip instead of staying marked hydrated', async () => {
+    const gate = deferred<{ messages: unknown[] }>()
+    const history = [
+      { type: 'user', uuid: 'u-hist', timestamp: '2026-08-20T11:33:53.117Z', message: { role: 'user', content: '完整历史首条' } },
+    ]
+    mocks.getFullSession
+      .mockImplementationOnce(() => gate.promise)
+      .mockResolvedValue({ messages: history })
+
+    seedSession('skip-retry', {
+      messages: [{ id: 'stale', role: 'user', content: '截断旧消息', timestamp: 123 }],
+    })
+    const store = useChatSessionStore()
+    await store.selectSession('skip-retry')
+    const session = store.sessions.find(s => s.id === 'skip-retry')!
+
+    // 预热把 processStatus 置为 starting，本次 hydration 只能跳过覆盖
+    session.processStatus = 'starting'
+    gate.resolve({ messages: history })
+    await flushMicrotasks()
+    expect(session.messages.map(m => m.content)).toEqual(['截断旧消息'])
+
+    // 预热完成回到 idle：应自动重试并恢复完整历史
+    session.processStatus = 'idle'
+    await flushMicrotasks()
+    expect(session.messages.map(m => m.content)).toEqual(['完整历史首条'])
+    expect(mocks.getFullSession).toHaveBeenCalledTimes(2)
+  })
+
   /**
    * 转录瘦身的回归：localStorage 里落盘的 slim 记录（content=''，只留
    * role+timestamp+metadata）仍要驱动 hydrate 的前端 metadata 位置合并 ——

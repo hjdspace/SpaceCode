@@ -295,7 +295,6 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       // 回合进行中不能整体覆盖本地最新消息；被瘦身过的会话挂起，等空闲后重试
       if (wasTrimmed) return
     }
-    hydratedSessionIds.add(sessionId)
     hydratingSessionIds.add(sessionId)
     const hydrateStartedAt = nowMs()
     // ★ 快照 hydrate 启动时的消息 id 集合。hydrate 期间用户可能发送新消息，
@@ -322,12 +321,16 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       hydratingSessionIds.delete(sessionId)
       touchHydrationAccess(sessionId)
       if (completed) {
+        hydratedSessionIds.add(sessionId)
         needsHydrationIds.delete(sessionId)
         transcriptConfirmedIds.add(sessionId)
-      } else if (wasTrimmed) {
-        // 瘦身态未被 JSONL 覆盖成功（active 跳过 / 快照缺失 / 失败）：撤销已水合标记，
-        // 保持待水合，等空闲或下次选中重试，避免永久停留在空壳消息
+      } else {
+        // 未被 JSONL 覆盖成功：撤销已水合标记，下次选中还会重试；
+        // 因回合/预热进行中跳过或被瘦身过的会话再挂进待水合队列，空闲后自动补一次
         hydratedSessionIds.delete(sessionId)
+        if (wasTrimmed || session.processStatus === 'starting' || session.processStatus === 'active') {
+          needsHydrationIds.add(sessionId)
+        }
       }
       evictHydratedSessions()
     }
@@ -1396,8 +1399,11 @@ export const useChatSessionStore = defineStore('chatSession', () => {
       }
 
       // 限制单会话内存中的消息数量，防止长时间运行任务导致消息无限堆积 → OOM
-      // 从头部移除最旧的消息（保留最近的消息，确保 retryLastMessage 能找到最后一条用户消息）
-      if (session.messages.length > MAX_MESSAGES_PER_SESSION) {
+      // 从头部移除最旧的消息（保留最近的消息，确保 retryLastMessage 能找到最后一条用户消息）。
+      // 转录型会话的完整历史由 hydration 从 JSONL 全量重建，渲染窗口化 + 落盘瘦身
+      // 已各自兜底；这里若按 500 裁剪，会把恢复出来的首条用户消息等历史整段丢掉。
+      const hasTranscriptSource = session.transcriptBacked === true || !!session.engineSessionId
+      if (!hasTranscriptSource && session.messages.length > MAX_MESSAGES_PER_SESSION) {
         const removeCount = session.messages.length - MAX_MESSAGES_PER_SESSION
         session.messages.splice(0, removeCount)
       }
