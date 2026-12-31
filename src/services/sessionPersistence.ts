@@ -1,4 +1,5 @@
 import type { Session, Message, ImageAttachment, Attachment } from '@/types'
+import { toRaw } from 'vue'
 import { normalizeAbsolutePath } from '@/utils/normalizePath'
 import { applyGenuiCardBudget, sanitizeGenuiSession } from '@/lib/genui/cardLifecycle'
 
@@ -41,6 +42,30 @@ const TRANSCRIPT_BACKED_TAIL = 6
 const TRANSCRIPT_TAIL_CONTENT_LIMIT = 2_000
 /** 转录尾部每条消息保留的工具调用条数（每条输出再截到上面的上限）。 */
 const TRANSCRIPT_TAIL_TOOL_CALLS = 3
+/**
+ * 每个会话保留转录尾部的队友数（按最后一条消息的时间取最近的）。
+ * 尾部只承担重开面板瞬间的显示连续性，完整转录由 hydrate 从 JSONL 重建；
+ * 按每个队友各留一份时，子代理多的会话一个就有 95 个「队友」、3MB 尾部，
+ * 每次保存都要把它们全部序列化一遍来比较。
+ */
+const TRANSCRIPT_TAIL_TEAMMATES = 4
+
+/**
+ * 有转录真相源的会话：消息骨架与队友转录的落盘位置（每个会话一个 key）。
+ *
+ * 这部分数据按会话独立，而索引里全部会话的骨架 + 队友转录尾部合计可达 12M 字符，
+ * 每次保存整体重写要阻塞渲染主线程 1.5s。分键后索引只剩会话级字段，保存时只写
+ * 内容有变化的会话体。非引擎会话没有转录真相源，消息仍完整留在索引里。
+ */
+const SESSION_BODY_PREFIX = 'chat_session_body_v1:'
+
+interface SessionBody {
+  messages: Message[]
+  teammateTranscripts?: Session['teammateTranscripts']
+}
+
+/** 已写出（或已确认在存储里）的会话体序列化结果：内容未变就不重写。 */
+const storedSessionBodies = new Map<string, string>()
 
 // ============================================================
 // Types
@@ -408,11 +433,22 @@ function slimTeammateTranscripts(transcripts: NonNullable<Session['teammateTrans
     maxReasoning: TRANSCRIPT_TAIL_CONTENT_LIMIT,
     maxTimelineContent: 400,
   }
-  for (const [teammateId, messages] of Object.entries(transcripts)) {
+  const entries = Object.entries(transcripts)
+  const tailedTeammateIds = new Set(
+    entries
+      .map(([teammateId, messages]) => ({
+        teammateId,
+        lastAt: messages?.length ? messages[messages.length - 1].timestamp || 0 : 0,
+      }))
+      .sort((a, b) => b.lastAt - a.lastAt)
+      .slice(0, TRANSCRIPT_TAIL_TEAMMATES)
+      .map(entry => entry.teammateId),
+  )
+  for (const [teammateId, messages] of entries) {
     if (!messages?.length) continue
     const count = messages.length
     out[teammateId] = messages.map((msg, index) => {
-      if (index < count - TRANSCRIPT_BACKED_TAIL) return slimPersistedMessage(msg)
+      if (index < count - TRANSCRIPT_BACKED_TAIL || !tailedTeammateIds.has(teammateId)) return slimPersistedMessage(msg)
       const tail = truncatePersistedMessage(msg, tailLimits)
       // 工具调用条数封顶：单条 agent 消息可携带几十个调用，每条输出即使截到
       // 2KB，20 条仍是 40KB —— 尾部只要「最近在干什么」的连续性。
@@ -598,6 +634,7 @@ export function loadSessionsFromStorage(): Session[] {
           ? { workingDirectory: normalizeAbsolutePath(s.workingDirectory) }
           : {}),
       })) as Session[]
+      for (const session of loaded) attachSessionBody(session)
       // 卡片 metadata 是前端特有字段，坏形状不能让会话打不开：读侧兜底收敛成可用记录。
       // 丢了多少要留一行 —— 否则「卡片怎么不见了」只能靠猜。
       for (const session of loaded) {
@@ -621,9 +658,70 @@ export function loadSessionsFromStorage(): Session[] {
   return []
 }
 
+/**
+ * 把有转录真相源的会话的消息骨架与队友转录写到各自的 key，并把它们从索引条目上摘掉。
+ * 单个会话体写失败（配额）不影响其余会话与索引：保留存储里的上一版，下次保存重试。
+ */
+function writeSessionBodies(sessions: Session[]): void {
+  const savedIds = new Set<string>()
+  for (const session of sessions) {
+    if (!isTranscriptBacked(session)) continue
+    savedIds.add(session.id)
+    const body: SessionBody = { messages: session.messages }
+    // 读回时会把缺失的队友转录补成 {}，空对象不写，否则每次保存都会被当成内容变化
+    if (session.teammateTranscripts && Object.keys(session.teammateTranscripts).length > 0) {
+      body.teammateTranscripts = session.teammateTranscripts
+    }
+    const json = JSON.stringify(body)
+    const key = SESSION_BODY_PREFIX + session.id
+    // 索引条目不带会话体：无论下面的会话体是否需要重写都摘掉
+    session.messages = []
+    delete session.teammateTranscripts
+    if (storedSessionBodies.get(session.id) === json) continue
+    try {
+      // 本次进程首次保存该会话：上一轮运行已写出同样内容时不必重写。
+      if (!storedSessionBodies.has(session.id) && localStorage.getItem(key) === json) {
+        storedSessionBodies.set(session.id, json)
+      } else {
+        localStorage.setItem(key, json)
+        storedSessionBodies.set(session.id, json)
+      }
+    } catch (e) {
+      _logger.warn('ChatStore', `Failed to save session body | id=${session.id}`, e)
+    }
+  }
+  // 不再保存的会话（已删除 / 已失去转录真相源）留下的会话体一并清掉
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (!key?.startsWith(SESSION_BODY_PREFIX)) continue
+    const id = key.slice(SESSION_BODY_PREFIX.length)
+    if (savedIds.has(id)) continue
+    localStorage.removeItem(key)
+    storedSessionBodies.delete(id)
+    i--
+  }
+}
+
+/** 索引条目不带会话体时，从该会话的 key 读回骨架与队友转录。 */
+function attachSessionBody(session: Session): void {
+  if (!isTranscriptBacked(session) || session.messages.length > 0) return
+  const raw = localStorage.getItem(SESSION_BODY_PREFIX + session.id)
+  if (!raw) return
+  try {
+    const body = JSON.parse(raw) as Partial<SessionBody>
+    if (Array.isArray(body.messages)) session.messages = body.messages
+    if (body.teammateTranscripts) session.teammateTranscripts = body.teammateTranscripts
+  } catch (e) {
+    _logger.warn('ChatStore', `Failed to read session body | id=${session.id}`, e)
+  }
+}
+
 export function saveSessionsToStorage(sessions: Session[]): boolean {
   try {
-    let prepared = prepareSessionsForStorage(sessions)
+    // 经响应式代理逐层读取会话数据是落盘最重的一步（实测 383 个会话每次 700ms+）；
+    // 读取普通对象，产出内容相同。
+    let prepared = prepareSessionsForStorage(sessions.map(toRaw))
+    writeSessionBodies(prepared)
     let { payload, compressed } = buildCachedStoragePayload(prepared)
 
     if (estimateUtf16Bytes(payload) > SESSION_PAYLOAD_LIMIT) {

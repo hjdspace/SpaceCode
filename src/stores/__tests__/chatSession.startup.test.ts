@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { loadSessionsFromStorage } from '@/services/sessionPersistence'
 
 const mocks = vi.hoisted(() => ({
   listAllSessions: vi.fn().mockResolvedValue([]),
@@ -751,11 +752,7 @@ describe('chat session startup', () => {
     }
     store.flushSaveNow()
 
-    const persisted = (JSON.parse(localStorage.getItem('chat_sessions_v2') || '[]') as Array<{
-      id: string
-      transcriptBacked?: boolean
-      messages: Array<{ content: string }>
-    }>).find(s => s.id === 'tagged-session')!
+    const persisted = loadSessionsFromStorage().find(s => s.id === 'tagged-session')!
     expect(persisted.transcriptBacked).toBe(true)
     // 非尾部消息被瘦身（正文由引擎 JSONL 重建），尾部保留兜底正文
     expect(persisted.messages[0].content).toBe('')
